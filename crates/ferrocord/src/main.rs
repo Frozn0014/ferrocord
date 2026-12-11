@@ -1,17 +1,8 @@
+use ferrocord_core::DISCORD_DOMAINS;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional};
 use tokio::net::{TcpListener, TcpStream};
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
-
-/// Hosts we care about. For now everything is tunnelled untouched; milestone 2
-/// will intercept TLS only for these, so the allowlist already lives here.
-const DISCORD_SUFFIXES: &[&str] = &[
-    "discord.com",
-    "discord.gg",
-    "discordapp.com",
-    "discordapp.net",
-    "discord.media",
-];
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -108,7 +99,7 @@ fn parse_connect_target(header: &str) -> Option<&str> {
 /// True if the tunnel target is one of Discord's hosts.
 fn is_discord_host(target: &str) -> bool {
     let host = target.rsplit_once(':').map_or(target, |(h, _)| h);
-    DISCORD_SUFFIXES
+    DISCORD_DOMAINS
         .iter()
         .any(|s| host == *s || host.ends_with(&format!(".{s}")))
 }

@@ -1,0 +1,200 @@
+//! Per-install root CA and on-demand leaf certificates for TLS interception.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use anyhow::{Context, Result};
+use parking_lot::Mutex;
+use rcgen::{
+    BasicConstraints, CertificateParams, CidrSubnet, DnType, ExtendedKeyUsagePurpose,
+    GeneralSubtree, IsCa, Issuer, KeyPair, KeyUsagePurpose, NameConstraints, date_time_ymd,
+};
+
+use crate::DISCORD_DOMAINS;
+
+/// A minted leaf certificate (DER) and its private key (PKCS#8 DER), ready to
+/// hand to rustls.
+pub struct Leaf {
+    pub cert_der: Vec<u8>,
+    pub key_der: Vec<u8>,
+}
+
+/// The local signing CA plus a per-host cache of minted leaves.
+pub struct CertAuthority {
+    ca_cert_pem: String,
+    issuer: Issuer<'static, KeyPair>,
+    cache: Mutex<HashMap<String, Arc<Leaf>>>,
+}
+
+impl CertAuthority {
+    /// Load the CA from `dir`, or generate and persist one on first run.
+    /// Files: `ca-cert.pem` (public, importable into the OS store) and
+    /// `ca-key.pem` (private key, written 0600 on Unix).
+    pub fn load_or_create(dir: &Path) -> Result<Self> {
+        std::fs::create_dir_all(dir)
+            .with_context(|| format!("creating CA dir {}", dir.display()))?;
+        let cert_path = dir.join("ca-cert.pem");
+        let key_path = dir.join("ca-key.pem");
+
+        let (ca_cert_pem, key) = if cert_path.exists() && key_path.exists() {
+            let pem = std::fs::read_to_string(&cert_path)?;
+            let key = KeyPair::from_pem(&std::fs::read_to_string(&key_path)?)?;
+            (pem, key)
+        } else {
+            let key = KeyPair::generate()?;
+            let cert = ca_params()?.self_signed(&key)?;
+            let pem = cert.pem();
+            write_private(&key_path, &key.serialize_pem())?;
+            std::fs::write(&cert_path, &pem)?;
+            (pem, key)
+        };
+
+        let issuer = Issuer::from_ca_cert_pem(&ca_cert_pem, key)?;
+        Ok(Self {
+            ca_cert_pem,
+            issuer,
+            cache: Mutex::new(HashMap::new()),
+        })
+    }
+
+    /// The CA certificate in PEM form, for the OS trust store.
+    pub fn ca_cert_pem(&self) -> &str {
+        &self.ca_cert_pem
+    }
+
+    /// A leaf certificate valid for `host`, signed by the CA. Minted once per
+    /// host and cached.
+    pub fn leaf_for(&self, host: &str) -> Result<Arc<Leaf>> {
+        if let Some(leaf) = self.cache.lock().get(host) {
+            return Ok(leaf.clone());
+        }
+
+        let key = KeyPair::generate()?;
+        let mut p = CertificateParams::new(vec![host.to_string()])?;
+        p.distinguished_name.push(DnType::CommonName, host);
+        p.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+        p.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+        p.not_before = date_time_ymd(2025, 1, 1);
+        p.not_after = date_time_ymd(2035, 1, 1);
+        let cert = p.signed_by(&key, &self.issuer)?;
+
+        let leaf = Arc::new(Leaf {
+            cert_der: cert.der().to_vec(),
+            key_der: key.serialize_der(),
+        });
+        self.cache.lock().insert(host.to_string(), leaf.clone());
+        Ok(leaf)
+    }
+}
+
+/// Default CA directory: the user's config dir + `ferrocord`.
+pub fn default_ca_dir() -> Result<PathBuf> {
+    let base = dirs::config_dir().context("no config directory for this platform")?;
+    Ok(base.join("ferrocord"))
+}
+
+/// Parameters for the root CA: a signing CA constrained to Discord's DNS names,
+/// with every IP address excluded so a cert for an IP literal can never
+/// validate (Ashcord bug #1).
+fn ca_params() -> Result<CertificateParams> {
+    let mut p = CertificateParams::new(Vec::<String>::new())?;
+    p.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    p.key_usages = vec![
+        KeyUsagePurpose::KeyCertSign,
+        KeyUsagePurpose::CrlSign,
+        KeyUsagePurpose::DigitalSignature,
+    ];
+    p.distinguished_name
+        .push(DnType::CommonName, "Ferrocord Local CA");
+    p.name_constraints = Some(NameConstraints {
+        permitted_subtrees: DISCORD_DOMAINS
+            .iter()
+            .map(|d| GeneralSubtree::DnsName((*d).to_string()))
+            .collect(),
+        excluded_subtrees: vec![
+            GeneralSubtree::IpAddress(CidrSubnet::from_v4_prefix([0, 0, 0, 0], 0)),
+            GeneralSubtree::IpAddress(CidrSubnet::from_v6_prefix([0u8; 16], 0)),
+        ],
+    });
+    p.not_before = date_time_ymd(2025, 1, 1);
+    p.not_after = date_time_ymd(2045, 1, 1);
+    Ok(p)
+}
+
+/// Write a secret file, 0600 on Unix.
+fn write_private(path: &Path, contents: &str) -> Result<()> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)?;
+        f.write_all(contents.as_bytes())?;
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(path, contents)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "ferrocord-test-{tag}-{}-{:?}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn ca_is_name_constrained_and_excludes_all_ips() {
+        let p = ca_params().unwrap();
+        assert!(matches!(p.is_ca, IsCa::Ca(_)));
+        let nc = p.name_constraints.unwrap();
+        assert_eq!(nc.permitted_subtrees.len(), DISCORD_DOMAINS.len());
+        // Both IPv4 and IPv6 "everything" ranges must be excluded.
+        assert!(nc.excluded_subtrees.contains(&GeneralSubtree::IpAddress(
+            CidrSubnet::from_v4_prefix([0, 0, 0, 0], 0)
+        )));
+        assert!(nc.excluded_subtrees.contains(&GeneralSubtree::IpAddress(
+            CidrSubnet::from_v6_prefix([0u8; 16], 0)
+        )));
+    }
+
+    #[test]
+    fn persists_and_reloads_same_ca() {
+        let dir = temp_dir("persist");
+        let pem1 = CertAuthority::load_or_create(&dir).unwrap().ca_cert_pem;
+        let pem2 = CertAuthority::load_or_create(&dir).unwrap().ca_cert_pem;
+        assert!(pem1.starts_with("-----BEGIN CERTIFICATE-----"));
+        assert_eq!(pem1, pem2, "reload must reuse the persisted CA");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn leaves_are_minted_once_per_host() {
+        let dir = temp_dir("leaf");
+        let ca = CertAuthority::load_or_create(&dir).unwrap();
+        let a1 = ca.leaf_for("discord.com").unwrap();
+        let a2 = ca.leaf_for("discord.com").unwrap();
+        let b = ca.leaf_for("gateway.discord.gg").unwrap();
+        assert!(Arc::ptr_eq(&a1, &a2), "same host must hit the cache");
+        assert!(!Arc::ptr_eq(&a1, &b));
+        assert!(!a1.cert_der.is_empty() && !a1.key_der.is_empty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

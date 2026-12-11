@@ -4,3 +4,8 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+anyhow = "1.0.105"
+dirs = "7.0.0"
+parking_lot = "0.13.0"
+# x509-parser: lets Issuer::from_ca_cert_pem rebuild the signer from the stored CA cert.
+rcgen = { version = "0.14.12", features = ["x509-parser"] }

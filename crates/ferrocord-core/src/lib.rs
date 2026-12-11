@@ -1,14 +1,12 @@
-pub fn add(left: u64, right: u64) -> u64 {
-    left + right
-}
+pub mod ca;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
-    }
-}
+/// Discord hosts the proxy intercepts. Also the permitted DNS subtrees in the
+/// CA's name constraints: an RFC 5280 dNSName constraint of `discord.com` also
+/// covers its subdomains (e.g. `gateway.discord.gg`).
+pub const DISCORD_DOMAINS: &[&str] = &[
+    "discord.com",
+    "discord.gg",
+    "discordapp.com",
+    "discordapp.net",
+    "discord.media",
+];
