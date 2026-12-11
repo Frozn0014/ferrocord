@@ -1,3 +1,5 @@
+mod trust;
+
 use std::sync::Arc;
 
 use anyhow::Context;
@@ -32,6 +34,49 @@ async fn main() -> anyhow::Result<()> {
         )
         .init();
 
+    match std::env::args().nth(1).as_deref() {
+        None => run_proxy().await,
+        Some("trust") => cmd_trust(),
+        Some("untrust") => cmd_untrust(),
+        Some("help" | "-h" | "--help") => {
+            print_usage();
+            Ok(())
+        }
+        Some(other) => {
+            eprintln!("unknown command: {other}\n");
+            print_usage();
+            std::process::exit(2);
+        }
+    }
+}
+
+fn print_usage() {
+    eprintln!(
+        "ferrocord — local HTTPS proxy for Discord\n\n\
+         USAGE:\n  \
+         ferrocord            run the proxy on 127.0.0.1:8080\n  \
+         ferrocord trust      install the local CA into your trust store\n  \
+         ferrocord untrust    remove the local CA from your trust store"
+    );
+}
+
+/// Ensure the CA exists, then install its cert into the OS trust store.
+fn cmd_trust() -> anyhow::Result<()> {
+    let dir = default_ca_dir()?;
+    CertAuthority::load_or_create(&dir)?;
+    let cert = dir.join("ca-cert.pem");
+    trust::install(&cert)?;
+    tracing::info!("installed the Ferrocord CA ({})", cert.display());
+    Ok(())
+}
+
+fn cmd_untrust() -> anyhow::Result<()> {
+    trust::uninstall()?;
+    tracing::info!("removed the Ferrocord CA from the trust store");
+    Ok(())
+}
+
+async fn run_proxy() -> anyhow::Result<()> {
     // ring is the crypto provider (matches rcgen). shortcut: ring has no
     // post-quantum key exchange (hence the deprecation); fine for a local proxy.
     #[allow(deprecated)]

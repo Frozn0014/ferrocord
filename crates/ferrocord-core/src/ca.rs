@@ -11,7 +11,7 @@ use rcgen::{
     GeneralSubtree, IsCa, Issuer, KeyPair, KeyUsagePurpose, NameConstraints, date_time_ymd,
 };
 
-use crate::DISCORD_DOMAINS;
+use crate::{CA_COMMON_NAME, DISCORD_DOMAINS};
 
 /// A minted leaf certificate (DER) and its private key (PKCS#8 DER), ready to
 /// hand to rustls.
@@ -106,7 +106,7 @@ fn ca_params() -> Result<CertificateParams> {
         KeyUsagePurpose::DigitalSignature,
     ];
     p.distinguished_name
-        .push(DnType::CommonName, "Ferrocord Local CA");
+        .push(DnType::CommonName, CA_COMMON_NAME);
     p.name_constraints = Some(NameConstraints {
         permitted_subtrees: DISCORD_DOMAINS
             .iter()
