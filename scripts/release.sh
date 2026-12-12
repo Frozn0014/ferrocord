@@ -74,8 +74,8 @@ notes="Download \`$zip\`, unzip it to a folder you'll keep, and double-click \`f
 
 > Modifying the Discord client or its traffic breaks Discord's Terms of Service and can get your account limited or banned."
 
-step "tag $tag";  git tag -a "$tag" -m "Ferrocord $tag"
+step "tag $tag";  git tag -a "$tag" -m "$tag"
 step "push $tag"; git push origin "$tag"
 step "gh release create"
-gh release create "$tag" "dist/$zip" --title "Ferrocord $tag" --notes "$notes" --generate-notes "${prerelease[@]}"
+gh release create "$tag" "dist/$zip" --title "$tag" --notes "$notes" --generate-notes "${prerelease[@]}"
 printf '\n\033[32mReleased %s\033[0m\n' "$tag"
