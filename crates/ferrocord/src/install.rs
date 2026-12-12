@@ -71,7 +71,7 @@ pub fn uninstall() -> Result<()> {
     stop_running();
     // The toast sender registered by `notify::toast`.
     powershell(
-        r"Remove-Item -LiteralPath 'HKCU:\Software\Classes\AppUserModelId\Ferrocord' -Recurse -ErrorAction SilentlyContinue",
+        r"Remove-Item -LiteralPath 'HKCU:\Software\Classes\AppUserModelId\Ferrocord' -Recurse -ErrorAction SilentlyContinue; exit 0",
         &[],
     )?;
     Ok(())
@@ -114,6 +114,14 @@ pub fn reapply(channels: Option<&[String]>) -> Result<()> {
             &all
         }
     };
+    // An upgrade without rerunning install leaves the old port's PAC behind, which
+    // whatever else listens on 8080 would then serve to every app.
+    if get_value(INTERNET_KEY, "AutoConfigURL")?
+        .is_some_and(|url| url != pac_url() && is_our_pac(&url))
+    {
+        set_value(INTERNET_KEY, "AutoConfigURL", &pac_url())?;
+        tracing::info!("moved proxy auto-config to {}", pac_url());
+    }
     let (wrapped, restored) = sync(Some(&stub_path()?), channels)?;
     if wrapped + restored > 0 {
         tracing::info!("re-synced Discord shortcuts: {wrapped} routed, {restored} restored");
@@ -331,7 +339,8 @@ fn powershell(script: &str, env: &[(&str, &str)]) -> Result<String> {
         .context("running powershell")?;
     if !out.status.success() {
         bail!(
-            "powershell failed: {}",
+            "powershell failed ({}): {}",
+            out.status,
             String::from_utf8_lossy(&out.stderr).trim()
         );
     }
@@ -436,7 +445,8 @@ fn set_value(key: &str, name: &str, value: &str) -> Result<()> {
 #[cfg(windows)]
 fn remove_value(key: &str, name: &str) -> Result<()> {
     powershell(
-        "Remove-ItemProperty -LiteralPath $env:FC_KEY -Name $env:FC_NAME -ErrorAction SilentlyContinue",
+        // `exit 0`: a suppressed error (value already gone) still makes -Command exit 1.
+        "Remove-ItemProperty -LiteralPath $env:FC_KEY -Name $env:FC_NAME -ErrorAction SilentlyContinue; exit 0",
         &[("FC_KEY", key), ("FC_NAME", name)],
     )?;
     Ok(())

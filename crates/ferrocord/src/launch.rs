@@ -1,6 +1,5 @@
 //! Start a Discord client that routes its traffic through Ferrocord (milestone 7).
 //!
-//! Approach modeled on Ashcord's launcher (MIT, https://github.com/Tjabooo/ashcord).
 //! We point the client at the proxy with the `HTTPS_PROXY` env var, which the
 //! native Phoenix client honors. An Electron client needs the Chromium
 //! `--proxy-server=` flag instead — add it to your own `launch -- <cmd>`, since
@@ -33,12 +32,14 @@ pub fn command(args: &[String], addr: &str, channel: Option<&str>) -> Result<Com
         }
         None => detect(channel)?,
     };
-    // Phoenix (native) reads these; NO_PROXY keeps our own loopback off the proxy.
-    let url = format!("http://{addr}");
-    for k in ["HTTPS_PROXY", "https_proxy"] {
-        cmd.env(k, &url);
-    }
-    cmd.env("NO_PROXY", "localhost,127.0.0.1,::1");
+    let proxy = format!("http://{addr}");
+    cmd.envs([
+        // Both spellings: tools disagree on which one they read.
+        ("HTTPS_PROXY", proxy.as_str()),
+        ("https_proxy", proxy.as_str()),
+        // Loopback stays direct, so the client can still reach us and itself.
+        ("NO_PROXY", "localhost,127.0.0.1,::1"),
+    ]);
     Ok(cmd)
 }
 

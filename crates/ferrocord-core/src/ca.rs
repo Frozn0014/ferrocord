@@ -7,8 +7,9 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use parking_lot::Mutex;
 use rcgen::{
-    BasicConstraints, CertificateParams, CidrSubnet, DnType, ExtendedKeyUsagePurpose,
-    GeneralSubtree, IsCa, Issuer, KeyPair, KeyUsagePurpose, NameConstraints, date_time_ymd,
+    BasicConstraints, CertificateParams, CidrSubnet, DistinguishedName, DnType,
+    ExtendedKeyUsagePurpose, GeneralSubtree, IsCa, Issuer, KeyPair, KeyUsagePurpose,
+    NameConstraints, date_time_ymd,
 };
 
 use crate::{CA_COMMON_NAME, DISCORD_DOMAINS};
@@ -42,7 +43,7 @@ impl CertAuthority {
             (pem, key)
         } else {
             let key = KeyPair::generate()?;
-            let cert = ca_params()?.self_signed(&key)?;
+            let cert = root_params().self_signed(&key)?;
             let pem = cert.pem();
             write_private(&key_path, &key.serialize_pem())?;
             std::fs::write(&cert_path, &pem)?;
@@ -87,32 +88,39 @@ pub fn default_ca_dir() -> Result<PathBuf> {
     Ok(base.join("ferrocord"))
 }
 
-/// Parameters for the root CA: a signing CA constrained to Discord's DNS names,
-/// with every IP address excluded so a cert for an IP literal can never
-/// validate (Ashcord bug #1).
-fn ca_params() -> Result<CertificateParams> {
-    let mut p = CertificateParams::new(Vec::<String>::new())?;
-    p.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-    p.key_usages = vec![
-        KeyUsagePurpose::KeyCertSign,
-        KeyUsagePurpose::CrlSign,
-        KeyUsagePurpose::DigitalSignature,
-    ];
-    p.distinguished_name
-        .push(DnType::CommonName, CA_COMMON_NAME);
-    p.name_constraints = Some(NameConstraints {
+/// The root CA's settings. It does one job, signing the leaves `leaf_for` mints:
+/// no intermediate CAs below it (path length 0), and no key usage beyond
+/// certificate signing. What it may sign for is limited by [`discord_only`].
+fn root_params() -> CertificateParams {
+    let mut name = DistinguishedName::new();
+    name.push(DnType::CommonName, CA_COMMON_NAME);
+
+    let mut params = CertificateParams::default();
+    params.distinguished_name = name;
+    params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
+    params.key_usages = vec![KeyUsagePurpose::KeyCertSign];
+    params.name_constraints = Some(discord_only());
+    params.not_before = date_time_ymd(2025, 1, 1);
+    params.not_after = date_time_ymd(2045, 1, 1);
+    params
+}
+
+/// Name constraints: Discord's DNS names only. Every IP address is excluded too,
+/// since a DNS-only constraint says nothing about IP SANs, which would leave the
+/// CA able to sign for any IP literal (Ashcord bug #1).
+fn discord_only() -> NameConstraints {
+    let every_v4 = CidrSubnet::from_v4_prefix([0; 4], 0);
+    let every_v6 = CidrSubnet::from_v6_prefix([0; 16], 0);
+    NameConstraints {
         permitted_subtrees: DISCORD_DOMAINS
             .iter()
-            .map(|d| GeneralSubtree::DnsName((*d).to_string()))
+            .map(|domain| GeneralSubtree::DnsName(domain.to_string()))
             .collect(),
-        excluded_subtrees: vec![
-            GeneralSubtree::IpAddress(CidrSubnet::from_v4_prefix([0, 0, 0, 0], 0)),
-            GeneralSubtree::IpAddress(CidrSubnet::from_v6_prefix([0u8; 16], 0)),
-        ],
-    });
-    p.not_before = date_time_ymd(2025, 1, 1);
-    p.not_after = date_time_ymd(2045, 1, 1);
-    Ok(p)
+        excluded_subtrees: [every_v4, every_v6]
+            .into_iter()
+            .map(GeneralSubtree::IpAddress)
+            .collect(),
+    }
 }
 
 /// Write a secret file, 0600 on Unix.
@@ -155,7 +163,7 @@ mod tests {
 
     #[test]
     fn ca_is_name_constrained_and_excludes_all_ips() {
-        let p = ca_params().unwrap();
+        let p = root_params();
         assert!(matches!(p.is_ca, IsCa::Ca(_)));
         let nc = p.name_constraints.unwrap();
         assert_eq!(nc.permitted_subtrees.len(), DISCORD_DOMAINS.len());

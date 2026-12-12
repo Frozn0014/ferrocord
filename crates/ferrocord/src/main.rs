@@ -9,7 +9,6 @@ mod setup;
 mod trust;
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use ferrocord::{Action, Plugin, first_action};
@@ -67,6 +66,16 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     match std::env::args().nth(1).as_deref() {
+        // Double-clicked from Explorer: set up rather than run a bare proxy window.
+        None if opened_by_double_click() => {
+            let result = cmd_install();
+            if let Err(e) = &result {
+                eprintln!("\nError: {e:#}");
+            }
+            println!("\nPress Enter to close.");
+            let _ = std::io::stdin().read_line(&mut String::new());
+            std::process::exit(i32::from(result.is_err()));
+        }
         None => run_proxy(None).await,
         Some("launch") => {
             // `launch -- <cmd>` is an explicit client command; a lone
@@ -97,20 +106,7 @@ async fn main() -> anyhow::Result<()> {
             }
             run_proxy(None).await
         }
-        Some("install") => {
-            let cfg_path = config::default_path(&default_ca_dir()?);
-            let Some(channels) = setup::run(&cfg_path, &install::installed())? else {
-                println!("Cancelled; nothing was changed.");
-                return Ok(());
-            };
-            cmd_trust()?;
-            install::install(&channels)?;
-            println!(
-                "\nDone. Ferrocord starts when you log in. Fully quit Discord (tray icon → Quit) \
-                 and open it again so it picks up the new proxy setting."
-            );
-            Ok(())
-        }
+        Some("install") => cmd_install(),
         Some("uninstall") => {
             install::uninstall()?;
             cmd_untrust()
@@ -127,6 +123,39 @@ async fn main() -> anyhow::Result<()> {
             std::process::exit(2);
         }
     }
+}
+
+fn cmd_install() -> anyhow::Result<()> {
+    let cfg_path = config::default_path(&default_ca_dir()?);
+    let Some(channels) = setup::run(&cfg_path, &install::installed())? else {
+        println!("Cancelled; nothing was changed.");
+        return Ok(());
+    };
+    cmd_trust()?;
+    install::install(&channels)?;
+    println!(
+        "\nDone. Ferrocord starts when you log in. Fully quit Discord (tray icon → Quit) \
+         and open it again so it picks up the new proxy setting."
+    );
+    Ok(())
+}
+
+/// True when Explorer started us: Windows then makes a console just for this
+/// process, while a terminal's console is shared with the shell. The stdin check
+/// keeps `ferrocordw` (hidden console, stdin null) from ever landing here.
+#[cfg(windows)]
+fn opened_by_double_click() -> bool {
+    use std::io::IsTerminal;
+    let mut pids = [0u32; 2];
+    // SAFETY: the buffer is valid for `pids.len()` entries.
+    let attached =
+        unsafe { windows_sys::Win32::System::Console::GetConsoleProcessList(pids.as_mut_ptr(), 2) };
+    attached == 1 && std::io::stdin().is_terminal()
+}
+
+#[cfg(not(windows))]
+fn opened_by_double_click() -> bool {
+    false
 }
 
 fn print_usage() {
@@ -234,7 +263,7 @@ async fn run_proxy(launch: Option<std::process::Command>) -> anyhow::Result<()> 
     tracing::info!("ferrocord listening on {LISTEN} (Ctrl+C to stop)");
 
     if let Some(cmd) = launch {
-        return serve_with_client(&listener, &shared, cmd).await;
+        start_client(cmd)?;
     }
 
     tokio::select! {
@@ -254,34 +283,19 @@ async fn ctrl_c() {
     }
 }
 
-/// Serve while a Discord client we started runs. The launcher stub (e.g.
-/// `DiscordCanary.exe`) hands off to the real build and exits within seconds, so
-/// an early child exit means the client is still starting — keep serving until
-/// Ctrl+C rather than quitting.
-async fn serve_with_client(
-    listener: &TcpListener,
-    shared: &Arc<Shared>,
-    cmd: std::process::Command,
-) -> anyhow::Result<()> {
+/// Start the Discord client for `launch`. The proxy doesn't follow the process we
+/// spawn: a channel stub (e.g. `DiscordCanary.exe`) only starts the real build and
+/// exits, and Phoenix goes offline without a proxy, so serving stops only on Ctrl+C.
+fn start_client(cmd: std::process::Command) -> anyhow::Result<()> {
     tracing::info!("starting client: {:?}", cmd.get_program());
-    let started = Instant::now();
     let mut child = tokio::process::Command::from(cmd)
         .spawn()
         .context("starting the Discord client")?;
-
-    tokio::select! {
-        r = accept_loop(listener, shared) => return r,
-        status = child.wait() => {
-            let status = status?;
-            if started.elapsed() < Duration::from_secs(15) {
-                tracing::info!("launcher exited ({status}); still serving (Ctrl+C to stop)");
-                ctrl_c().await;
-            } else {
-                tracing::info!("client exited ({status})");
-            }
+    tokio::spawn(async move {
+        if let Ok(status) = child.wait().await {
+            tracing::info!("client process exited ({status}); proxy still running");
         }
-        _ = ctrl_c() => tracing::info!("shutting down"),
-    }
+    });
     Ok(())
 }
 
@@ -660,6 +674,42 @@ fn is_rest_host(host: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A client trusting only our CA completes a TLS handshake with a minted leaf,
+    /// so the CA's settings (key usage, path length, name constraints) pass webpki.
+    #[tokio::test]
+    async fn minted_leaf_passes_tls_verification() {
+        use tokio_rustls::rustls::pki_types::{ServerName, pem::PemObject};
+
+        let dir = std::env::temp_dir().join(format!("ferrocord-tls-test-{}", std::process::id()));
+        let ca = CertAuthority::load_or_create(&dir).unwrap();
+        #[allow(deprecated)]
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let leaf = ca.leaf_for("discord.com").unwrap();
+        let acceptor = TlsAcceptor::from(Arc::new(server_config(provider.clone(), &leaf).unwrap()));
+
+        let mut roots = RootCertStore::empty();
+        roots
+            .add(CertificateDer::from_pem_file(dir.join("ca-cert.pem")).unwrap())
+            .unwrap();
+        let client = ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let connector = TlsConnector::from(Arc::new(client));
+
+        let (c, s) = tokio::io::duplex(64 * 1024);
+        let server = tokio::spawn(async move { acceptor.accept(s).await.map(|_| ()) });
+        let name = ServerName::try_from("discord.com").unwrap();
+        // Kept open until the server finishes, or it sees a broken pipe.
+        let _client = connector
+            .connect(name, c)
+            .await
+            .expect("client rejected the minted leaf");
+        server.await.unwrap().unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn rest_hosts_include_canary_and_ptb_only() {
