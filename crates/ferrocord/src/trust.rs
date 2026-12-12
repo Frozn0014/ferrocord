@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use ferrocord_core::CA_COMMON_NAME;
 
 #[cfg(windows)]
@@ -20,6 +20,7 @@ pub fn uninstall() -> Result<()> {
 
 #[cfg(windows)]
 fn run_certutil(args: &[&str], cert_path: Option<&Path>) -> Result<()> {
+    use anyhow::Context;
     use std::process::Command;
     let mut cmd = Command::new("certutil");
     cmd.args(args);
