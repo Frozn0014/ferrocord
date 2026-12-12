@@ -22,7 +22,6 @@ pub struct Leaf {
 
 /// The local signing CA plus a per-host cache of minted leaves.
 pub struct CertAuthority {
-    ca_cert_pem: String,
     issuer: Issuer<'static, KeyPair>,
     cache: Mutex<HashMap<String, Arc<Leaf>>>,
 }
@@ -52,15 +51,9 @@ impl CertAuthority {
 
         let issuer = Issuer::from_ca_cert_pem(&ca_cert_pem, key)?;
         Ok(Self {
-            ca_cert_pem,
             issuer,
             cache: Mutex::new(HashMap::new()),
         })
-    }
-
-    /// The CA certificate in PEM form, for the OS trust store.
-    pub fn ca_cert_pem(&self) -> &str {
-        &self.ca_cert_pem
     }
 
     /// A leaf certificate valid for `host`, signed by the CA. Minted once per
@@ -178,8 +171,11 @@ mod tests {
     #[test]
     fn persists_and_reloads_same_ca() {
         let dir = temp_dir("persist");
-        let pem1 = CertAuthority::load_or_create(&dir).unwrap().ca_cert_pem;
-        let pem2 = CertAuthority::load_or_create(&dir).unwrap().ca_cert_pem;
+        let pem = || std::fs::read_to_string(dir.join("ca-cert.pem")).unwrap();
+        CertAuthority::load_or_create(&dir).unwrap();
+        let pem1 = pem();
+        CertAuthority::load_or_create(&dir).unwrap();
+        let pem2 = pem();
         assert!(pem1.starts_with("-----BEGIN CERTIFICATE-----"));
         assert_eq!(pem1, pem2, "reload must reuse the persisted CA");
         std::fs::remove_dir_all(&dir).ok();

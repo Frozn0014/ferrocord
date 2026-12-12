@@ -1,0 +1,309 @@
+//! Gateway (WebSocket) proxy.
+//!
+//! Terminates the client's gateway WebSocket, opens our own to Discord with the
+//! same query (version/encoding/compression), and pumps messages both ways.
+//! Discord→client dispatch events run through `on_gateway_event`; client→Discord
+//! is forwarded untouched (no hook for client ops yet).
+//!
+//! shortcut: only `encoding=json` (plain, `zlib-stream` or `zstd-stream`) is
+//! decoded; `encoding=etf` is forwarded byte-for-byte without dispatch. Add an
+//! ETF codec if a target client defaults to it.
+
+use std::sync::{Arc, Mutex};
+
+use anyhow::{Context, Result};
+use ferrocord::{Action, Plugin, first_action};
+use ferrocord_core::gateway::{ZlibDeflater, ZlibInflater, ZstdDeflater, ZstdInflater};
+use futures_util::{SinkExt, StreamExt};
+use parking_lot::RwLock;
+
+use crate::config::Config;
+use serde_json::Value;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
+use tokio_tungstenite::{accept_hdr_async, client_async};
+
+/// Proxy one gateway WebSocket connection to its close.
+pub async fn proxy<C, U>(
+    client: C,
+    upstream: U,
+    host: &str,
+    plugins: Arc<Vec<Box<dyn Plugin>>>,
+    config: Arc<RwLock<Config>>,
+) -> Result<()>
+where
+    C: AsyncRead + AsyncWrite + Unpin,
+    U: AsyncRead + AsyncWrite + Unpin,
+{
+    // Capture the client's request target so the upstream negotiates identically.
+    let target = Arc::new(Mutex::new(String::from("/")));
+    let captured = target.clone();
+    let client_ws = accept_hdr_async(client, move |req: &Request, resp: Response| {
+        if let Ok(mut t) = captured.lock() {
+            *t = req.uri().to_string();
+        }
+        Ok::<_, ErrorResponse>(resp)
+    })
+    .await?;
+
+    let target = target
+        .lock()
+        .map(|t| t.clone())
+        .unwrap_or_else(|_| "/".into());
+    let (upstream_ws, _resp) = client_async(format!("wss://{host}{target}"), upstream).await?;
+
+    // Only json is decoded for dispatch; everything else rides through verbatim,
+    // which is correct because both legs negotiated the same transport.
+    let json = !target.contains("encoding=etf");
+    // The query names the encoding (json/etf) and compression (zlib/zstd).
+    tracing::info!("gateway query: {target} (json dispatch: {json})");
+
+    let (mut client_tx, mut client_rx) = client_ws.split();
+    let (mut upstream_tx, mut upstream_rx) = upstream_ws.split();
+    // Compressed binary frames use whichever transport the query negotiated.
+    let mut codec = if target.contains("compress=zstd-stream") {
+        Codec::Zstd(ZstdInflater::new()?, ZstdDeflater::new()?)
+    } else {
+        Codec::Zlib(ZlibInflater::new(), ZlibDeflater::new())
+    };
+
+    loop {
+        tokio::select! {
+            msg = upstream_rx.next() => {
+                let Some(msg) = msg else { break };
+                match msg? {
+                    m @ (Message::Text(_) | Message::Binary(_)) if json => {
+                        if let Some(out) =
+                            process_discord(&mut codec, m, &plugins, &config)?
+                        {
+                            client_tx.send(out).await?;
+                        }
+                    }
+                    m @ Message::Close(_) => {
+                        let _ = client_tx.send(m).await;
+                        break;
+                    }
+                    other => client_tx.send(other).await?,
+                }
+            }
+            msg = client_rx.next() => {
+                let Some(msg) = msg else { break };
+                let msg = msg?;
+                let close = msg.is_close();
+                upstream_tx.send(msg).await?;
+                if close {
+                    break;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The gateway's binary transport: `zlib-stream` (old client) or `zstd-stream`
+/// (Phoenix). Holds the connection-long (de)compression contexts for its kind.
+enum Codec {
+    Zlib(ZlibInflater, ZlibDeflater),
+    Zstd(ZstdInflater, ZstdDeflater),
+}
+
+impl Codec {
+    fn inflate(&mut self, frame: &[u8]) -> Result<Option<Vec<u8>>> {
+        match self {
+            Codec::Zlib(i, _) => i.push(frame),
+            Codec::Zstd(i, _) => i.push(frame),
+        }
+    }
+
+    fn deflate(&mut self, data: &[u8]) -> Result<Vec<u8>> {
+        match self {
+            Codec::Zlib(_, d) => d.push(data),
+            Codec::Zstd(_, d) => d.push(data),
+        }
+    }
+}
+
+/// Decode a Discord→client json message, run it through the plugins, and
+/// re-encode it. Returns `None` to drop it, or while a frame is still partial.
+/// Anything that isn't the json we expect is forwarded verbatim.
+fn process_discord(
+    codec: &mut Codec,
+    msg: Message,
+    plugins: &[Box<dyn Plugin>],
+    config: &RwLock<Config>,
+) -> Result<Option<Message>> {
+    let (bytes, compressed) = match msg {
+        Message::Text(t) => (t.as_bytes().to_vec(), false),
+        Message::Binary(b) => match codec
+            .inflate(b.as_ref())
+            .context("gateway inflate failed")?
+        {
+            Some(decoded) => (decoded, true),
+            None => return Ok(None),
+        },
+        other => return Ok(Some(other)),
+    };
+
+    let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
+        return Ok(Some(reencode(codec, &bytes, compressed)?));
+    };
+
+    let rewritten = match dispatch(plugins, config, &value) {
+        Action::Pass => None,
+        Action::Drop => return Ok(None),
+        Action::Replace(data) => {
+            let mut value = value;
+            value["d"] = data;
+            Some(serde_json::to_vec(&value)?)
+        }
+        Action::ReplaceEvent { t, d } => {
+            // Keep op/s; swap the event name and data (e.g. DELETE → UPDATE).
+            let mut value = value;
+            value["t"] = Value::String(t);
+            value["d"] = d;
+            Some(serde_json::to_vec(&value)?)
+        }
+    };
+    let out = rewritten.as_deref().unwrap_or(&bytes);
+    Ok(Some(reencode(codec, out, compressed)?))
+}
+
+/// First enabled plugin to return something other than `Pass` wins. Only op 0
+/// (dispatch) events carry a `t`/`d` pair to offer; everything else passes.
+fn dispatch(plugins: &[Box<dyn Plugin>], config: &RwLock<Config>, value: &Value) -> Action {
+    if value.get("op").and_then(Value::as_u64) != Some(0) {
+        return Action::Pass;
+    }
+    let Some(event) = value.get("t").and_then(Value::as_str) else {
+        return Action::Pass;
+    };
+    let data = value.get("d").unwrap_or(&Value::Null);
+    let cfg = config.read();
+    first_action(
+        plugins,
+        |n| cfg.enabled(n),
+        |p| p.on_gateway_event(event, data),
+    )
+}
+
+fn reencode(codec: &mut Codec, bytes: &[u8], compressed: bool) -> Result<Message> {
+    if compressed {
+        Ok(Message::binary(codec.deflate(bytes)?))
+    } else {
+        Ok(Message::text(String::from_utf8_lossy(bytes).into_owned()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct DropTyping;
+    impl Plugin for DropTyping {
+        fn name(&self) -> &'static str {
+            "drop-typing"
+        }
+        fn on_gateway_event(&self, event: &str, _data: &Value) -> Action {
+            if event == "TYPING_START" {
+                Action::Drop
+            } else {
+                Action::Pass
+            }
+        }
+    }
+
+    fn json(s: &str) -> Value {
+        serde_json::from_str(s).unwrap()
+    }
+
+    #[test]
+    fn dispatch_only_fires_on_matching_dispatch_events() {
+        let plugins: Vec<Box<dyn Plugin>> = vec![Box::new(DropTyping)];
+        let on = RwLock::new(Config::default());
+        assert!(matches!(
+            dispatch(
+                &plugins,
+                &on,
+                &json(r#"{"op":0,"t":"TYPING_START","d":{}}"#)
+            ),
+            Action::Drop
+        ));
+        assert!(matches!(
+            dispatch(
+                &plugins,
+                &on,
+                &json(r#"{"op":0,"t":"MESSAGE_CREATE","d":{}}"#)
+            ),
+            Action::Pass
+        ));
+        // Non-dispatch ops (hello/heartbeat-ack) are never offered to plugins.
+        assert!(matches!(
+            dispatch(&plugins, &on, &json(r#"{"op":11}"#)),
+            Action::Pass
+        ));
+    }
+
+    struct DeleteToUpdate;
+    impl Plugin for DeleteToUpdate {
+        fn name(&self) -> &'static str {
+            "delete-to-update"
+        }
+        fn on_gateway_event(&self, event: &str, _data: &Value) -> Action {
+            match event {
+                "MESSAGE_DELETE" => Action::ReplaceEvent {
+                    t: "MESSAGE_UPDATE".into(),
+                    d: json(r#"{"id":"1","content":"ghost"}"#),
+                },
+                "TYPING_START" => Action::Drop,
+                _ => Action::Pass,
+            }
+        }
+    }
+
+    fn run(text: &str) -> Option<Message> {
+        let plugins: Vec<Box<dyn Plugin>> = vec![Box::new(DeleteToUpdate)];
+        let cfg = RwLock::new(Config::default());
+        let mut codec = Codec::Zlib(ZlibInflater::new(), ZlibDeflater::new());
+        process_discord(&mut codec, Message::text(text.to_owned()), &plugins, &cfg).unwrap()
+    }
+
+    #[test]
+    fn replace_event_swaps_t_and_d_but_keeps_op_and_seq() {
+        let Some(Message::Text(out)) =
+            run(r#"{"op":0,"s":42,"t":"MESSAGE_DELETE","d":{"id":"1"}}"#)
+        else {
+            panic!("expected a text message");
+        };
+        let v = json(out.as_str());
+        assert_eq!(v["op"], 0);
+        assert_eq!(v["s"], 42); // the client tracks seq for resume; must survive
+        assert_eq!(v["t"], "MESSAGE_UPDATE");
+        assert_eq!(v["d"]["content"], "ghost");
+    }
+
+    #[test]
+    fn drop_withholds_and_pass_is_untouched() {
+        assert!(run(r#"{"op":0,"s":1,"t":"TYPING_START","d":{}}"#).is_none());
+        let raw = r#"{"op":0,"s":2,"t":"MESSAGE_CREATE","d":{"id":"7"}}"#;
+        let Some(Message::Text(out)) = run(raw) else {
+            panic!("expected a text message");
+        };
+        assert_eq!(out.as_str(), raw); // passed bytes are forwarded verbatim
+    }
+
+    #[test]
+    fn disabled_plugin_is_skipped() {
+        let plugins: Vec<Box<dyn Plugin>> = vec![Box::new(DropTyping)];
+        let off =
+            RwLock::new(toml::from_str::<Config>("[plugins]\ndrop-typing = false\n").unwrap());
+        assert!(matches!(
+            dispatch(
+                &plugins,
+                &off,
+                &json(r#"{"op":0,"t":"TYPING_START","d":{}}"#)
+            ),
+            Action::Pass
+        ));
+    }
+}

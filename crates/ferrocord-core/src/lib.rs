@@ -1,4 +1,5 @@
 pub mod ca;
+pub mod gateway;
 
 /// Subject common name of the local CA. Shared so `untrust` can match the cert
 /// the CA was issued with.

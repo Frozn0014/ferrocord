@@ -1,12 +1,27 @@
+mod config;
+mod gateway;
+mod launch;
+mod plugins;
 mod trust;
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use anyhow::Context;
+use ferrocord::{Action, Plugin, first_action};
 use ferrocord_core::DISCORD_DOMAINS;
 use ferrocord_core::ca::{CertAuthority, Leaf, default_ca_dir};
+use http_body_util::{BodyExt, Full, combinators::BoxBody};
+use hyper::body::{Bytes, Incoming};
+use hyper::client::conn::http1::SendRequest;
+use hyper::server::conn::http1;
+use hyper::service::service_fn;
+use hyper::{Request, Response, StatusCode};
+use hyper_util::rt::TokioIo;
+use parking_lot::RwLock;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Mutex;
 use tokio_rustls::rustls::crypto::CryptoProvider;
 use tokio_rustls::rustls::pki_types::{
     CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName,
@@ -16,12 +31,20 @@ use tokio_rustls::{TlsAcceptor, TlsConnector};
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
 
-/// Shared across every connection: the signing CA, the crypto provider, and the
-/// upstream TLS config.
+type BoxError = Box<dyn std::error::Error + Send + Sync>;
+type ProxyBody = BoxBody<Bytes, BoxError>;
+
+/// Where the proxy listens, and the address clients are pointed at.
+const LISTEN: &str = "127.0.0.1:8080";
+
+/// Shared across every connection: the signing CA, the crypto provider, the
+/// upstream TLS config, and the registered plugins.
 struct Shared {
     ca: CertAuthority,
     provider: Arc<CryptoProvider>,
     upstream: Arc<ClientConfig>,
+    plugins: Arc<Vec<Box<dyn Plugin>>>,
+    config: Arc<RwLock<config::Config>>,
 }
 
 #[tokio::main]
@@ -35,7 +58,27 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     match std::env::args().nth(1).as_deref() {
-        None => run_proxy().await,
+        None => run_proxy(None).await,
+        Some("launch") => {
+            // `launch -- <cmd>` is an explicit client command; a lone
+            // `stable`/`canary`/`ptb` picks a channel to auto-detect; bare
+            // `launch` takes the first client found.
+            let mut rest: Vec<String> = std::env::args().skip(2).collect();
+            let channel = match rest.first().map(String::as_str) {
+                Some("--") => {
+                    rest.remove(0);
+                    None
+                }
+                Some(c @ ("stable" | "canary" | "ptb")) if rest.len() == 1 => {
+                    let c = c.to_string();
+                    rest.clear();
+                    Some(c)
+                }
+                _ => None,
+            };
+            let cmd = launch::command(&rest, LISTEN, channel.as_deref())?;
+            run_proxy(Some(cmd)).await
+        }
         Some("trust") => cmd_trust(),
         Some("untrust") => cmd_untrust(),
         Some("help" | "-h" | "--help") => {
@@ -54,9 +97,11 @@ fn print_usage() {
     eprintln!(
         "ferrocord — local HTTPS proxy for Discord\n\n\
          USAGE:\n  \
-         ferrocord            run the proxy on 127.0.0.1:8080\n  \
-         ferrocord trust      install the local CA into your trust store\n  \
-         ferrocord untrust    remove the local CA from your trust store"
+         ferrocord                 run the proxy on 127.0.0.1:8080\n  \
+         ferrocord launch [canary] run the proxy and start Discord through it\n  \
+         \x20                      (channel: stable|canary|ptb, or `-- <cmd>`)\n  \
+         ferrocord trust           install the local CA into your trust store\n  \
+         ferrocord untrust         remove the local CA from your trust store"
     );
 }
 
@@ -76,27 +121,85 @@ fn cmd_untrust() -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn run_proxy() -> anyhow::Result<()> {
+async fn run_proxy(launch: Option<std::process::Command>) -> anyhow::Result<()> {
     // ring is the crypto provider (matches rcgen). shortcut: ring has no
     // post-quantum key exchange (hence the deprecation); fine for a local proxy.
     #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
 
-    let ca = CertAuthority::load_or_create(&default_ca_dir()?)?;
+    let ca_dir = default_ca_dir()?;
+    let ca = CertAuthority::load_or_create(&ca_dir)?;
     let upstream = Arc::new(upstream_config(provider.clone())?);
+
+    // Live-reloadable on/off switches, keyed by plugin name.
+    let cfg_path = config::default_path(&ca_dir);
+    tracing::info!("plugin config: {}", cfg_path.display());
+    let cfg = Arc::new(RwLock::new(config::load(&cfg_path)));
+    // `ReviveDeleted` (default on) keeps deleted messages visible; read once at
+    // startup, so changing it needs a restart (plugin on/off is still live).
+    let revive = cfg.read().enabled("ReviveDeleted");
+    config::watch(cfg_path, cfg.clone());
+
+    let plugins = plugins::all(revive)?;
+    tracing::info!(
+        "loaded plugins: {}",
+        plugins
+            .iter()
+            .map(|p| p.name())
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+
     let shared = Arc::new(Shared {
         ca,
         provider,
         upstream,
+        plugins: Arc::new(plugins),
+        config: cfg,
     });
 
-    let listener = TcpListener::bind("127.0.0.1:8080").await?;
-    tracing::info!("ferrocord listening on 127.0.0.1:8080 (Ctrl+C to stop)");
+    let listener = TcpListener::bind(LISTEN).await?;
+    tracing::info!("ferrocord listening on {LISTEN} (Ctrl+C to stop)");
+
+    if let Some(cmd) = launch {
+        return serve_with_client(&listener, &shared, cmd).await;
+    }
 
     tokio::select! {
         r = accept_loop(&listener, &shared) => r?,
         // shortcut: Ctrl+C stops accepting and exits, cutting in-flight tunnels;
         // add graceful drain if abrupt disconnects become a problem.
+        _ = tokio::signal::ctrl_c() => tracing::info!("shutting down"),
+    }
+    Ok(())
+}
+
+/// Serve while a Discord client we started runs. The launcher stub (e.g.
+/// `DiscordCanary.exe`) hands off to the real build and exits within seconds, so
+/// an early child exit means the client is still starting — keep serving until
+/// Ctrl+C rather than quitting.
+async fn serve_with_client(
+    listener: &TcpListener,
+    shared: &Arc<Shared>,
+    cmd: std::process::Command,
+) -> anyhow::Result<()> {
+    tracing::info!("starting client: {:?}", cmd.get_program());
+    let started = Instant::now();
+    let mut child = tokio::process::Command::from(cmd)
+        .spawn()
+        .context("starting the Discord client")?;
+
+    tokio::select! {
+        r = accept_loop(listener, shared) => return r,
+        status = child.wait() => {
+            let status = status?;
+            if started.elapsed() < Duration::from_secs(15) {
+                tracing::info!("launcher exited ({status}); still serving (Ctrl+C to stop)");
+                let _ = tokio::signal::ctrl_c().await;
+            } else {
+                tracing::info!("client exited ({status})");
+            }
+        }
         _ = tokio::signal::ctrl_c() => tracing::info!("shutting down"),
     }
     Ok(())
@@ -145,8 +248,11 @@ async fn passthrough(mut client: TcpStream, target: &str, leftover: Vec<u8>) -> 
 }
 
 /// Man-in-the-middle a Discord TLS connection: terminate the client's TLS with a
-/// minted leaf, open our own verified TLS to Discord, and shuttle the decrypted
-/// bytes between them. Milestone 3 will parse the plaintext flowing through.
+/// minted leaf and open our own verified TLS to Discord. For the REST API host we
+/// then speak HTTP/1.1 and run each request through the plugins; every other host
+/// is shuttled byte-for-byte as before.
+/// shortcut: HTTP/1.1 only — we advertise no ALPN, so the client won't pick h2;
+/// add an h2 path if Discord ever refuses to fall back.
 async fn intercept(
     mut client: TcpStream,
     target: &str,
@@ -169,13 +275,110 @@ async fn intercept(
     let acceptor = TlsAcceptor::from(Arc::new(server_config(shared.provider.clone(), &leaf)?));
     let mut tls_client = acceptor.accept(client).await?;
 
-    let upstream_tcp = TcpStream::connect(target).await?;
+    let upstream_tcp = TcpStream::connect(target)
+        .await
+        .with_context(|| format!("connecting upstream to {target}"))?;
     let sni = ServerName::try_from(host.to_string()).context("invalid SNI host")?;
     let connector = TlsConnector::from(shared.upstream.clone());
     let mut tls_upstream = connector.connect(sni, upstream_tcp).await?;
 
-    copy_bidirectional(&mut tls_client, &mut tls_upstream).await?;
+    // Gateway hosts are WebSockets we parse; REST hosts speak HTTP; other hosts
+    // (voice, CDN) are shuttled byte-for-byte.
+    if is_gateway_host(host) {
+        tracing::info!("gateway ws → {host}");
+        return gateway::proxy(
+            tls_client,
+            tls_upstream,
+            host,
+            shared.plugins.clone(),
+            shared.config.clone(),
+        )
+        .await;
+    }
+    if !is_rest_host(host) {
+        copy_bidirectional(&mut tls_client, &mut tls_upstream).await?;
+        return Ok(());
+    }
+
+    // One HTTP/1.1 client connection to Discord; its request sender is shared
+    // across every request we serve on this client connection.
+    let (sender, upstream_conn) =
+        hyper::client::conn::http1::handshake(TokioIo::new(tls_upstream)).await?;
+    let sender: Arc<Mutex<SendRequest<Incoming>>> = Arc::new(Mutex::new(sender));
+    let plugins = shared.plugins.clone();
+    let config = shared.config.clone();
+
+    let service =
+        service_fn(move |req| proxy_request(req, plugins.clone(), config.clone(), sender.clone()));
+    let client_conn = http1::Builder::new().serve_connection(TokioIo::new(tls_client), service);
+    tokio::pin!(client_conn);
+    tokio::select! {
+        r = client_conn.as_mut() => r?,
+        r = upstream_conn => {
+            // Discord closed its side (e.g. idle keep-alive). Close the client's
+            // too, so its next request opens a fresh connection instead of
+            // failing on this dead one.
+            if let Err(e) = r {
+                tracing::debug!("upstream connection closed: {e}");
+            }
+            client_conn.as_mut().graceful_shutdown();
+            client_conn.await?;
+        }
+    }
     Ok(())
+}
+
+/// Run one decrypted REST request through the plugins, then forward it upstream
+/// (or answer it ourselves when a plugin drops or replaces it).
+async fn proxy_request(
+    req: Request<Incoming>,
+    plugins: Arc<Vec<Box<dyn Plugin>>>,
+    config: Arc<RwLock<config::Config>>,
+    sender: Arc<Mutex<SendRequest<Incoming>>>,
+) -> Result<Response<ProxyBody>, BoxError> {
+    let method = req.method().as_str().to_owned();
+    let path = req.uri().path().to_owned();
+    tracing::debug!("rest {method} {}", loggable_path(&path));
+
+    match decide(&plugins, &config, &method, &path) {
+        // ReplaceEvent is gateway-only; on REST it never arises, so forward.
+        Action::Pass | Action::ReplaceEvent { .. } => {
+            // http1 serves one request at a time; the lock serializes sends and
+            // drops once the response head arrives (the body streams after).
+            let resp = sender.lock().await.send_request(req).await?;
+            Ok(resp.map(|b| b.map_err(|e| Box::new(e) as BoxError).boxed()))
+        }
+        Action::Drop => {
+            tracing::debug!("drop {method} {path}");
+            Ok(canned(StatusCode::NO_CONTENT, Bytes::new()))
+        }
+        Action::Replace(value) => {
+            tracing::debug!("replace {method} {path}");
+            Ok(canned(
+                StatusCode::OK,
+                Bytes::from(serde_json::to_vec(&value)?),
+            ))
+        }
+    }
+}
+
+/// First enabled plugin to return something other than `Pass` wins; none → `Pass`.
+fn decide(
+    plugins: &[Box<dyn Plugin>],
+    config: &RwLock<config::Config>,
+    method: &str,
+    path: &str,
+) -> Action {
+    let cfg = config.read();
+    first_action(plugins, |n| cfg.enabled(n), |p| p.on_request(method, path))
+}
+
+/// A response we generate ourselves instead of forwarding one from Discord.
+fn canned(status: StatusCode, body: Bytes) -> Response<ProxyBody> {
+    // `Full`'s error is `Infallible`, so this closure is never actually called.
+    let mut resp = Response::new(Full::new(body).map_err(|e| match e {}).boxed());
+    *resp.status_mut() = status;
+    resp
 }
 
 /// TLS client config for the real Discord servers, trusting the Mozilla roots.
@@ -244,9 +447,71 @@ fn is_discord_host(target: &str) -> bool {
         .any(|s| host == *s || host.ends_with(&format!(".{s}")))
 }
 
+/// Gateway hosts: the main `gateway.discord.gg` plus the regional nodes READY's
+/// `resume_gateway_url` sends clients to on resume (`gateway-us-east1-b.discord.gg`).
+fn is_gateway_host(host: &str) -> bool {
+    host.starts_with("gateway") && host.ends_with(".discord.gg")
+}
+
+/// A REST path safe to log: webhook URLs carry their secret token after the id
+/// (`/webhooks/{id}/{token}`), so drop everything past the id.
+fn loggable_path(path: &str) -> &str {
+    let Some(i) = path.find("/webhooks/") else {
+        return path;
+    };
+    let id_start = i + "/webhooks/".len();
+    match path[id_start..].find('/') {
+        Some(j) => &path[..id_start + j],
+        None => path,
+    }
+}
+
+/// Hosts whose traffic is REST we run through `on_request`. Canary/PTB clients
+/// call their own (canary.discord.com etc.).
+fn is_rest_host(host: &str) -> bool {
+    matches!(
+        host,
+        "discord.com" | "canary.discord.com" | "ptb.discord.com"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rest_hosts_include_canary_and_ptb_only() {
+        for h in ["discord.com", "canary.discord.com", "ptb.discord.com"] {
+            assert!(is_rest_host(h), "{h}");
+        }
+        for h in ["gateway.discord.gg", "cdn.discordapp.com", "discord.media"] {
+            assert!(!is_rest_host(h), "{h}");
+        }
+    }
+
+    #[test]
+    fn gateway_hosts_include_resume_nodes() {
+        assert!(is_gateway_host("gateway.discord.gg"));
+        assert!(is_gateway_host("gateway-us-east1-b.discord.gg"));
+        assert!(!is_gateway_host("discord.gg"));
+        assert!(!is_gateway_host("gateway.discord.gg.evil.com"));
+    }
+
+    #[test]
+    fn webhook_tokens_are_kept_out_of_logs() {
+        assert_eq!(
+            loggable_path("/api/v9/webhooks/123/s3cret/messages/1"),
+            "/api/v9/webhooks/123"
+        );
+        assert_eq!(
+            loggable_path("/api/v9/webhooks/123"),
+            "/api/v9/webhooks/123"
+        );
+        assert_eq!(
+            loggable_path("/api/v9/channels/1/typing"),
+            "/api/v9/channels/1/typing"
+        );
+    }
 
     #[test]
     fn parses_target_and_ignores_rest() {
@@ -262,5 +527,46 @@ mod tests {
         assert!(is_discord_host("cdn.discordapp.net:443"));
         assert!(!is_discord_host("evil-discord.com:443"));
         assert!(!is_discord_host("example.com:443"));
+    }
+
+    struct DropScience;
+    impl Plugin for DropScience {
+        fn name(&self) -> &'static str {
+            "drop-science"
+        }
+        fn on_request(&self, _method: &str, path: &str) -> Action {
+            if path == "/api/v9/science" {
+                Action::Drop
+            } else {
+                Action::Pass
+            }
+        }
+    }
+
+    #[test]
+    fn dispatch_drops_matching_path_and_passes_the_rest() {
+        let plugins: Vec<Box<dyn Plugin>> = vec![Box::new(DropScience)];
+        let on = RwLock::new(config::Config::default());
+        assert!(matches!(
+            decide(&plugins, &on, "POST", "/api/v9/science"),
+            Action::Drop
+        ));
+        assert!(matches!(
+            decide(&plugins, &on, "GET", "/api/v9/users/@me"),
+            Action::Pass
+        ));
+        assert!(matches!(decide(&[], &on, "GET", "/anything"), Action::Pass));
+    }
+
+    #[test]
+    fn disabled_plugin_is_skipped() {
+        let plugins: Vec<Box<dyn Plugin>> = vec![Box::new(DropScience)];
+        let off = RwLock::new(
+            toml::from_str::<config::Config>("[plugins]\ndrop-science = false\n").unwrap(),
+        );
+        assert!(matches!(
+            decide(&plugins, &off, "POST", "/api/v9/science"),
+            Action::Pass
+        ));
     }
 }

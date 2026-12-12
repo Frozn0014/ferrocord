@@ -3,8 +3,15 @@ use serde_json::Value;
 /// What a gateway/HTTP payload can be turned into by a plugin.
 pub enum Action {
     Pass,           // leave it alone
-    Replace(Value), // swap in a modified payload
+    Replace(Value), // swap in a modified payload (gateway: the event's `d`)
     Drop,           // swallow it entirely
+    /// Gateway only: re-emit this dispatch as a different event, keeping the
+    /// frame's `op`/`s` so the client's sequence stays intact. Used to turn a
+    /// `MESSAGE_DELETE` into a `MESSAGE_UPDATE` so the message stays visible.
+    ReplaceEvent {
+        t: String,
+        d: Value,
+    },
 }
 
 pub trait Plugin: Send + Sync {
@@ -19,4 +26,19 @@ pub trait Plugin: Send + Sync {
     fn on_request(&self, _method: &str, _path: &str) -> Action {
         Action::Pass
     }
+}
+
+/// The dispatch rule for every hook: skip plugins `enabled` says are off, and
+/// the first answer that isn't `Pass` wins; none → `Pass`.
+pub fn first_action(
+    plugins: &[Box<dyn Plugin>],
+    enabled: impl Fn(&str) -> bool,
+    call: impl Fn(&dyn Plugin) -> Action,
+) -> Action {
+    plugins
+        .iter()
+        .filter(|p| enabled(p.name()))
+        .map(|p| call(p.as_ref()))
+        .find(|a| !matches!(a, Action::Pass))
+        .unwrap_or(Action::Pass)
 }
