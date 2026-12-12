@@ -65,7 +65,7 @@ pub fn uninstall() -> Result<()> {
     tracing::info!("restored {restored} Discord shortcut(s) / startup entries");
     remove_run(RUN_NAME)?;
     // Only take the auto-config setting back if it's still ours.
-    if get_value(INTERNET_KEY, "AutoConfigURL")?.as_deref() == Some(pac_url().as_str()) {
+    if get_value(INTERNET_KEY, "AutoConfigURL")?.is_some_and(|url| is_our_pac(&url)) {
         remove_value(INTERNET_KEY, "AutoConfigURL")?;
     }
     stop_running();
@@ -82,13 +82,18 @@ fn pac_url() -> String {
     format!("http://{}/proxy.pac", crate::LISTEN)
 }
 
+/// Ours now, or the address Ferrocord used before it moved off port 8080.
+fn is_our_pac(url: &str) -> bool {
+    url == pac_url() || url == "http://127.0.0.1:8080/proxy.pac"
+}
+
 /// Point Windows' proxy auto-config at our PAC script, refusing to replace
 /// someone else's (a work or school script would break their network).
 #[cfg(windows)]
 fn set_pac() -> Result<()> {
     let ours = pac_url();
     match get_value(INTERNET_KEY, "AutoConfigURL")? {
-        Some(existing) if !existing.is_empty() && existing != ours => bail!(
+        Some(existing) if !existing.is_empty() && !is_our_pac(&existing) => bail!(
             "Windows already uses a proxy auto-config script ({existing}); Ferrocord won't \
              replace it. Remove it in Settings → Network & internet → Proxy, then rerun install"
         ),

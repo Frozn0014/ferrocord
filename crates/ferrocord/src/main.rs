@@ -40,8 +40,9 @@ use tracing_subscriber::filter::LevelFilter;
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 type ProxyBody = BoxBody<Bytes, BoxError>;
 
-/// Where the proxy listens, and the address clients are pointed at.
-const LISTEN: &str = "127.0.0.1:8080";
+/// Where the proxy listens, and the address clients are pointed at. An
+/// uncommon port, so dev servers (often on 8080) don't clash with it.
+const LISTEN: &str = "127.0.0.1:47380";
 
 /// Shared across every connection: the signing CA, the crypto provider, the
 /// upstream TLS config, and the registered plugins.
@@ -132,7 +133,7 @@ fn print_usage() {
     eprintln!(
         "ferrocord — local HTTPS proxy for Discord\n\n\
          USAGE:\n  \
-         ferrocord                 run the proxy on 127.0.0.1:8080\n  \
+         ferrocord                 run the proxy on 127.0.0.1:47380\n  \
          ferrocord launch [canary] run the proxy and start Discord through it\n  \
          \x20                      (channel: stable|canary|ptb, or `-- <cmd>`)\n  \
          ferrocord install         pick apps and plugins, then trust the CA, start at\n  \
@@ -159,12 +160,29 @@ fn cmd_untrust() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Connect to the busy port and ask Windows who owns the other end.
+async fn port_held_by_ferrocord() -> bool {
+    let Ok(stream) = tokio::net::TcpStream::connect(LISTEN).await else {
+        return false;
+    };
+    match (stream.local_addr(), stream.peer_addr()) {
+        (Ok(local), Ok(remote)) => owner::is_ferrocord(local, remote),
+        _ => false,
+    }
+}
+
 async fn run_proxy(launch: Option<std::process::Command>) -> anyhow::Result<()> {
     // Bind first: if a proxy (e.g. the one `install` starts at login) already
-    // holds the port, `launch` just starts the client pointed at it.
-    // shortcut: assumes whatever holds the port is Ferrocord.
+    // holds the port, `launch` just starts the client pointed at it, but only
+    // if the holder is `ferrocord.exe`: anything else would get Discord's traffic.
     let listener = match TcpListener::bind(LISTEN).await {
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && launch.is_some() => {
+            if !port_held_by_ferrocord().await {
+                anyhow::bail!(
+                    "{LISTEN} is in use by a program that isn't Ferrocord; not starting Discord \
+                     through it. Close that program (netstat -ano | findstr {LISTEN} shows its PID)"
+                );
+            }
             if let Some(mut cmd) = launch {
                 tracing::info!(
                     "proxy already running on {LISTEN}; starting {:?}",
@@ -680,7 +698,7 @@ mod tests {
     #[test]
     fn pac_routes_every_discord_domain_and_defaults_direct() {
         assert!(is_pac_request(
-            "GET /proxy.pac HTTP/1.1\r\nHost: 127.0.0.1:8080"
+            "GET /proxy.pac HTTP/1.1\r\nHost: 127.0.0.1:47380"
         ));
         assert!(!is_pac_request("CONNECT discord.com:443 HTTP/1.1"));
         assert!(!is_pac_request("GET /proxy.pacx HTTP/1.1"));
@@ -688,7 +706,7 @@ mod tests {
         for d in DISCORD_DOMAINS {
             assert!(pac.contains(&format!("dnsDomainIs(host, \".{d}\")")), "{d}");
         }
-        assert!(pac.contains("\"PROXY 127.0.0.1:8080; DIRECT\""));
+        assert!(pac.contains("\"PROXY 127.0.0.1:47380; DIRECT\""));
         assert!(pac.trim_end().ends_with("return \"DIRECT\";\n}"));
     }
 

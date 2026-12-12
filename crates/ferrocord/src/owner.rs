@@ -13,6 +13,25 @@ pub fn channel_of(peer: SocketAddr, local: SocketAddr) -> Option<&'static str> {
     channel_from_path(&exe, &std::env::var("LOCALAPPDATA").ok()?)
 }
 
+/// Whether the program at the far end of our connection `local → remote` is a
+/// `ferrocord.exe`, i.e. the busy port is held by Ferrocord. Checks the file name
+/// only, so a `cargo run` build and the installed one both count.
+pub fn is_ferrocord(local: SocketAddr, remote: SocketAddr) -> bool {
+    if cfg!(not(windows)) {
+        return true; // shortcut: no owner lookup off Windows; add one if launch is ported.
+    }
+    // The holder's accepted socket is the row whose local end is `remote`.
+    owner_pid(remote, local)
+        .and_then(exe_of)
+        .is_some_and(|exe| is_ferrocord_exe(&exe))
+}
+
+fn is_ferrocord_exe(path: &str) -> bool {
+    path.rsplit(['\\', '/'])
+        .next()
+        .is_some_and(|name| name.eq_ignore_ascii_case("ferrocord.exe"))
+}
+
 /// `%LOCALAPPDATA%\<channel folder>\...` → that channel (any exe below it:
 /// the stub, `phoenix-2.0.x\…`, `app-1.0.x\…`).
 fn channel_from_path(exe: &str, local: &str) -> Option<&'static str> {
@@ -159,6 +178,16 @@ mod tests {
         assert_eq!(channel_from_path(r"C:\x\Discord\a.exe", ""), None);
     }
 
+    #[test]
+    fn recognises_ferrocord_exe() {
+        assert!(is_ferrocord_exe(r"C:\Users\amy\.cargo\bin\ferrocord.exe"));
+        assert!(is_ferrocord_exe(
+            r"C:\Dev\ferrocord\target\debug\FERROCORD.EXE"
+        ));
+        assert!(!is_ferrocord_exe(r"C:\tools\node.exe"));
+        assert!(!is_ferrocord_exe(r"C:\tools\not-ferrocord.exe"));
+    }
+
     /// A real loopback connection is found in the TCP table as ours.
     #[cfg(windows)]
     #[test]
@@ -169,6 +198,14 @@ mod tests {
         let pid = owner_pid(peer, server_side.local_addr().unwrap());
         assert_eq!(pid, Some(std::process::id()));
         assert!(exe_of(std::process::id()).is_some_and(|p| p.ends_with(".exe")));
+        // The other direction, as `is_ferrocord` asks it: who holds the listener?
+        let held_by = owner_pid(listener.local_addr().unwrap(), client.local_addr().unwrap());
+        assert_eq!(held_by, Some(std::process::id()));
+        // The test binary isn't named ferrocord.exe, so it doesn't count.
+        assert!(!is_ferrocord(
+            client.local_addr().unwrap(),
+            listener.local_addr().unwrap()
+        ));
         drop(client);
     }
 }
