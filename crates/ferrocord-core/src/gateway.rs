@@ -7,12 +7,17 @@
 //! passing it to the client (our deflate stream is what the client inflates, so
 //! it only needs to stay internally consistent, not match Discord's bytes).
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use flate2::{Compress, Compression, Decompress, FlushCompress, FlushDecompress, Status};
 use zstd::stream::raw::{Decoder, Encoder, InBuffer, Operation, OutBuffer};
 
 /// The zlib sync-flush marker that ends every gateway message.
 const SYNC_SUFFIX: [u8; 4] = [0x00, 0x00, 0xff, 0xff];
+
+/// Most compressed bytes held while waiting for a sync flush. Frames that never
+/// end in one (e.g. per-message `compress: true` zlib) would otherwise pile up
+/// forever while the client receives nothing.
+const MAX_PENDING: usize = 64 * 1024 * 1024;
 
 /// Inflates Discord's `zlib-stream` transport, one connection's worth.
 pub struct ZlibInflater {
@@ -44,6 +49,9 @@ impl ZlibInflater {
     pub fn push(&mut self, frame: &[u8]) -> Result<Option<Vec<u8>>> {
         self.buf.extend_from_slice(frame);
         let n = self.buf.len();
+        if n > MAX_PENDING {
+            bail!("zlib-stream: {n} bytes without a sync flush; not a zlib-stream transport?");
+        }
         if n < 4 || self.buf[n - 4..] != SYNC_SUFFIX {
             return Ok(None);
         }
@@ -235,6 +243,15 @@ mod tests {
             let got = inflater.push(&framed).unwrap().expect("one whole message");
             assert_eq!(got, msg);
         }
+    }
+
+    #[test]
+    fn inflater_gives_up_without_a_sync_boundary() {
+        let mut inflater = ZlibInflater::new();
+        let chunk = vec![1u8; MAX_PENDING / 2];
+        assert!(inflater.push(&chunk).unwrap().is_none());
+        assert!(inflater.push(&chunk).unwrap().is_none());
+        assert!(inflater.push(&[1]).is_err());
     }
 
     #[test]

@@ -28,6 +28,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ env.TAG }}
+          # Keep the write token out of .git/config while project and crate code build.
+          persist-credentials: false
       # rustup is preinstalled; no third-party action in a job holding a write token
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
       # release.sh checks, builds and packages dist/ferrocord-<tag>-windows-x64.zip

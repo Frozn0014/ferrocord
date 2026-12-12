@@ -91,8 +91,12 @@ pub fn save(path: &Path, choices: &Choices) -> anyhow::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(path, toml::to_string(&doc)?)
-        .with_context(|| format!("writing {}", path.display()))
+    // Write then rename, so `watch` never reads a half-written (or empty, which
+    // parses as "all defaults") file.
+    let tmp = path.with_extension("toml.tmp");
+    std::fs::write(&tmp, toml::to_string(&doc)?)
+        .with_context(|| format!("writing {}", tmp.display()))?;
+    std::fs::rename(&tmp, path).with_context(|| format!("replacing {}", path.display()))
 }
 
 /// `doc[name]` as a table, replacing anything else found there.

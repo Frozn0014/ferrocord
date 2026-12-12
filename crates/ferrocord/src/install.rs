@@ -46,7 +46,11 @@ pub fn install(channels: &[String]) -> Result<()> {
         );
     }
     set_pac()?;
-    set_run(RUN_NAME, &format!("\"{}\" background", stub.display()))?;
+    set_value(
+        RUN_KEY,
+        RUN_NAME,
+        &format!("\"{}\" background", stub.display()),
+    )?;
     let (wrapped, restored) = sync(Some(&stub), channels)?;
     tracing::info!("routed {wrapped} Discord shortcut(s) / startup entries, restored {restored}");
     // Restart the proxy so it runs this build and reads ReviveDeleted afresh.
@@ -63,9 +67,9 @@ pub fn install(channels: &[String]) -> Result<()> {
 pub fn uninstall() -> Result<()> {
     let (_, restored) = sync(None, &[])?;
     tracing::info!("restored {restored} Discord shortcut(s) / startup entries");
-    remove_run(RUN_NAME)?;
+    remove_value(RUN_KEY, RUN_NAME)?;
     // Only take the auto-config setting back if it's still ours.
-    if get_value(INTERNET_KEY, "AutoConfigURL")?.is_some_and(|url| is_our_pac(&url)) {
+    if get_value(INTERNET_KEY, "AutoConfigURL")?.is_some_and(|url| url == pac_url()) {
         remove_value(INTERNET_KEY, "AutoConfigURL")?;
     }
     stop_running();
@@ -82,18 +86,13 @@ fn pac_url() -> String {
     format!("http://{}/proxy.pac", crate::LISTEN)
 }
 
-/// Ours now, or the address Ferrocord used before it moved off port 8080.
-fn is_our_pac(url: &str) -> bool {
-    url == pac_url() || url == "http://127.0.0.1:8080/proxy.pac"
-}
-
 /// Point Windows' proxy auto-config at our PAC script, refusing to replace
 /// someone else's (a work or school script would break their network).
 #[cfg(windows)]
 fn set_pac() -> Result<()> {
     let ours = pac_url();
     match get_value(INTERNET_KEY, "AutoConfigURL")? {
-        Some(existing) if !existing.is_empty() && !is_our_pac(&existing) => bail!(
+        Some(existing) if !existing.is_empty() && existing != ours => bail!(
             "Windows already uses a proxy auto-config script ({existing}); Ferrocord won't \
              replace it. Remove it in Settings → Network & internet → Proxy, then rerun install"
         ),
@@ -114,14 +113,6 @@ pub fn reapply(channels: Option<&[String]>) -> Result<()> {
             &all
         }
     };
-    // An upgrade without rerunning install leaves the old port's PAC behind, which
-    // whatever else listens on 8080 would then serve to every app.
-    if get_value(INTERNET_KEY, "AutoConfigURL")?
-        .is_some_and(|url| url != pac_url() && is_our_pac(&url))
-    {
-        set_value(INTERNET_KEY, "AutoConfigURL", &pac_url())?;
-        tracing::info!("moved proxy auto-config to {}", pac_url());
-    }
     let (wrapped, restored) = sync(Some(&stub_path()?), channels)?;
     if wrapped + restored > 0 {
         tracing::info!("re-synced Discord shortcuts: {wrapped} routed, {restored} restored");
@@ -241,14 +232,14 @@ fn sync(stub: Option<&std::path::Path>, channels: &[String]) -> Result<(usize, u
                     if let Some(original) = rest.strip_prefix(LAUNCH_PREFIX)
                         && !wanted(first_token(original).0)
                     {
-                        set_run(&name, original)?;
+                        set_value(RUN_KEY, &name, original)?;
                         restored += 1;
                     }
                 } else if let Some(stub) = stub
                     && wanted(prog)
                 {
                     let value = format!("\"{}\" {}", stub.display(), wrap_args_raw(&value));
-                    set_run(&name, &value)?;
+                    set_value(RUN_KEY, &name, &value)?;
                     wrapped += 1;
                 }
             }
@@ -411,16 +402,6 @@ fn write_lnk(path: &str, target: &str, args: &str, icon: Option<&str>) -> Result
 /// Windows' per-user proxy settings (what Settings → Proxy edits).
 #[cfg(windows)]
 const INTERNET_KEY: &str = r"HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings";
-
-#[cfg(windows)]
-fn set_run(name: &str, value: &str) -> Result<()> {
-    set_value(RUN_KEY, name, value)
-}
-
-#[cfg(windows)]
-fn remove_run(name: &str) -> Result<()> {
-    remove_value(RUN_KEY, name)
-}
 
 /// A string value under `key`, or `None` if it isn't set.
 #[cfg(windows)]

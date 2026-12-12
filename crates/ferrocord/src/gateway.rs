@@ -183,10 +183,11 @@ fn dispatch(plugins: &[Box<dyn Plugin>], config: &RwLock<Config>, value: &Value)
         return Action::Pass;
     };
     let data = value.get("d").unwrap_or(&Value::Null);
-    let cfg = config.read();
+    // Lock only for the on/off check, never while a plugin runs: a plugin that
+    // reads the config itself (KeywordLogger) would deadlock behind a waiting writer.
     first_action(
         plugins,
-        |n| cfg.enabled(n),
+        |n| config.read().enabled(n),
         |p| p.on_gateway_event(event, data),
     )
 }
@@ -311,6 +312,40 @@ mod tests {
         assert_eq!(ids, vec![Value::from("1"), Value::from("2")]);
     }
 
+    /// Phoenix's transport: pass, drop and split frames through zstd, and the
+    /// client's decoder must read every frame we send, in order.
+    #[test]
+    fn zstd_stream_rewrites_reach_the_client_intact() {
+        let plugins: Vec<Box<dyn Plugin>> = vec![Box::new(DeleteToUpdate)];
+        let cfg = RwLock::new(Config::default());
+        let mut codec = Codec::Zstd(ZstdInflater::new().unwrap(), ZstdDeflater::new().unwrap());
+        let mut discord = ZstdDeflater::new().unwrap();
+        let mut client = ZstdInflater::new().unwrap();
+        let mut send = |raw: &str| -> Vec<Value> {
+            let frame = discord.push(raw.as_bytes()).unwrap();
+            process_discord(&mut codec, Message::binary(frame), &plugins, &cfg)
+                .unwrap()
+                .into_iter()
+                .map(|m| {
+                    let Message::Binary(b) = m else {
+                        panic!("expected a binary frame");
+                    };
+                    serde_json::from_slice(&client.push(&b).unwrap().unwrap()).unwrap()
+                })
+                .collect()
+        };
+
+        let pass = send(r#"{"op":0,"s":1,"t":"MESSAGE_CREATE","d":{"id":"7"}}"#);
+        assert_eq!(pass[0]["d"]["id"], "7");
+        assert!(send(r#"{"op":0,"s":2,"t":"TYPING_START","d":{}}"#).is_empty());
+        let split = send(r#"{"op":0,"s":3,"t":"MESSAGE_DELETE_BULK","d":{"ids":["1","2"]}}"#);
+        let ids: Vec<Value> = split.iter().map(|v| v["d"]["id"].clone()).collect();
+        assert_eq!(ids, ["1", "2"]);
+        assert!(split.iter().all(|v| v["t"] == "MESSAGE_UPDATE"));
+        let after = send(r#"{"op":0,"s":4,"t":"MESSAGE_CREATE","d":{"id":"8"}}"#);
+        assert_eq!(after[0]["d"]["id"], "8");
+    }
+
     #[test]
     fn drop_withholds_and_pass_is_untouched() {
         assert!(run_all(r#"{"op":0,"s":1,"t":"TYPING_START","d":{}}"#).is_empty());
@@ -319,6 +354,29 @@ mod tests {
             panic!("expected a text message");
         };
         assert_eq!(out.as_str(), raw); // passed bytes are forwarded verbatim
+    }
+
+    /// No config lock is held while a plugin runs, so a plugin reading the config
+    /// can't deadlock behind the watcher's write (parking_lot readers queue
+    /// behind a waiting writer).
+    #[test]
+    fn plugins_run_without_the_config_lock_held() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        struct Probe(Arc<RwLock<Config>>, Arc<AtomicBool>);
+        impl Plugin for Probe {
+            fn name(&self) -> &'static str {
+                "probe"
+            }
+            fn on_gateway_event(&self, _event: &str, _data: &Value) -> Action {
+                self.1.store(self.0.try_write().is_some(), Ordering::SeqCst);
+                Action::Pass
+            }
+        }
+        let cfg = Arc::new(RwLock::new(Config::default()));
+        let free = Arc::new(AtomicBool::new(false));
+        let plugins: Vec<Box<dyn Plugin>> = vec![Box::new(Probe(cfg.clone(), free.clone()))];
+        dispatch(&plugins, &cfg, &json(r#"{"op":0,"t":"X","d":{}}"#));
+        assert!(free.load(Ordering::SeqCst), "dispatch held the config lock");
     }
 
     #[test]

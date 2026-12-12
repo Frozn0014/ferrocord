@@ -47,9 +47,9 @@ if $publish; then
 fi
 
 step "cargo fmt --check";     cargo fmt --check
-step "cargo clippy";          cargo clippy --all-targets -- -D warnings
-step "cargo test";            cargo test
-step "cargo build --release"; cargo build --release -p ferrocord
+step "cargo clippy";          cargo clippy --all-targets --locked -- -D warnings
+step "cargo test";            cargo test --locked
+step "cargo build --release"; cargo build --release --locked -p ferrocord
 
 step "packaging $tag"
 name="ferrocord-$tag"

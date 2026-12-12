@@ -4,7 +4,7 @@
 //! endpoints with `204 No Content`, which is exactly what `proxy_request` sends
 //! for `Action::Drop`, so the client sees a normal success.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::Path;
@@ -360,6 +360,10 @@ fn clean_urls(text: &str) -> String {
             // A link ends at `>` (`<url>` suppresses embeds) or `)` (markdown).
             let rest = &word[i..];
             let end = rest.find(['>', ')']).unwrap_or(rest.len());
+            // Sentence punctuation after a link isn't part of it.
+            let end = rest[..end]
+                .trim_end_matches(['.', ',', '!', '?', ';', ':'])
+                .len();
             format!(
                 "{}{}{}",
                 &word[..i],
@@ -460,7 +464,7 @@ impl Plugin for KeywordLogger {
                     .read()
                     .keywords()
                     .iter()
-                    .find(|k| !k.is_empty() && lower.contains(&k.to_lowercase()))
+                    .find(|k| !k.is_empty() && contains_word(&lower, &k.to_lowercase()))
                     .cloned();
                 if let Some(keyword) = hit {
                     let mut last = self.last_toast.lock();
@@ -495,6 +499,16 @@ impl Plugin for KeywordLogger {
     }
 }
 
+/// `needle` occurs in `hay` with no letter or digit right before or after it,
+/// so the keyword `art` doesn't fire on "start". Slices only at match indices.
+fn contains_word(hay: &str, needle: &str) -> bool {
+    hay.match_indices(needle).any(|(i, m)| {
+        let before = hay[..i].chars().next_back();
+        let after = hay[i + m.len()..].chars().next();
+        !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
+    })
+}
+
 /// Notice when a friend removes you or you lose a server (kick, ban, deletion),
 /// logging it to `relationships.log`, the console and a Windows toast. Removals you made yourself
 /// are spotted from your own REST `DELETE` and logged with `by_you: true`.
@@ -503,16 +517,20 @@ struct RelationshipNotifier {
     /// Display names by user or guild id (snowflakes don't collide), since the
     /// remove events carry only the id.
     names: Mutex<HashMap<String, String>>,
-    /// Ids we just removed ourselves, so the matching event isn't reported.
-    by_you: Mutex<HashSet<String>>,
+    /// Ids we just removed ourselves, and when, so the matching event isn't reported.
+    by_you: Mutex<HashMap<String, Instant>>,
 }
+
+/// Our own DELETE explains a removal event only this soon after it; an older
+/// one (e.g. a request that failed) must not hide a later real removal.
+const BY_YOU_WINDOW: Duration = Duration::from_secs(60);
 
 impl RelationshipNotifier {
     fn open(path: &Path) -> Result<Self> {
         Ok(Self {
             log: JsonlLog::open(path)?,
             names: Mutex::new(HashMap::new()),
-            by_you: Mutex::new(HashSet::new()),
+            by_you: Mutex::new(HashMap::new()),
         })
     }
 
@@ -535,7 +553,11 @@ impl RelationshipNotifier {
     }
 
     fn removed(&self, kind: &str, id: &str, extra: Value) {
-        let by_you = self.by_you.lock().remove(id);
+        let by_you = self
+            .by_you
+            .lock()
+            .remove(id)
+            .is_some_and(|t| t.elapsed() < BY_YOU_WINDOW);
         let name = self.names.lock().get(id).cloned();
         let mut entry =
             json!({"ts": unix_millis(), "event": kind, "id": id, "name": name, "by_you": by_you});
@@ -581,7 +603,7 @@ impl Plugin for RelationshipNotifier {
                         .map(|(_, id)| id.trim_end_matches('/'))
                 });
             if let Some(id) = id.filter(|id| !id.is_empty() && !id.contains('/')) {
-                self.by_you.lock().insert(id.to_owned());
+                self.by_you.lock().insert(id.to_owned(), Instant::now());
             }
         }
         Action::Pass
@@ -1034,6 +1056,11 @@ mod tests {
             "[x](https://www.spotify.com/t)\nno link é"
         );
         assert_eq!(clean_urls("https://ex.com/plain"), "https://ex.com/plain");
+        // Punctuation after a link stays in the sentence.
+        assert_eq!(
+            clean_urls("see https://a.com/?utm_source=tw, ok. https://b.com/?id=1&gclid=2."),
+            "see https://a.com/, ok. https://b.com/?id=1."
+        );
 
         let mut body = json(r#"{"content":"https://a.com/?gclid=1"}"#);
         ClearUrls.on_request_body("PATCH", "/api/v9/channels/1/messages/2", &mut body);
@@ -1054,12 +1081,38 @@ mod tests {
         logger.on_gateway_event("MESSAGE_CREATE", &msg("them", "I love RUST"));
         logger.on_gateway_event("MESSAGE_CREATE", &msg("me", "rust rust"));
         logger.on_gateway_event("MESSAGE_CREATE", &msg("them", "nothing here"));
+        logger.on_gateway_event("MESSAGE_CREATE", &msg("them", "trusty rusted"));
 
         let log = std::fs::read_to_string(&path).unwrap();
         let entries: Vec<Value> = log.lines().map(json).collect();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0]["keyword"], "Rust");
         assert_eq!(entries[0]["author"], "them");
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn keywords_match_whole_words_only() {
+        assert!(contains_word("i love rust!", "rust"));
+        assert!(contains_word("rust", "rust"));
+        assert!(contains_word("é rust é", "rust"));
+        assert!(contains_word("ferro cord, ok", "ferro cord"));
+        assert!(!contains_word("trust me", "rust"));
+        assert!(!contains_word("rusty", "rust"));
+        assert!(contains_word("rusty rust", "rust")); // a later match counts
+    }
+
+    #[test]
+    fn stale_own_delete_does_not_hide_a_later_removal() {
+        let path = temp_log("relationships-stale");
+        let n = RelationshipNotifier::open(&path).unwrap();
+        // Our DELETE long ago (it failed); the friend removes us now.
+        if let Some(old) = Instant::now().checked_sub(BY_YOU_WINDOW * 2) {
+            n.by_you.lock().insert("u1".into(), old);
+        }
+        n.on_gateway_event("RELATIONSHIP_REMOVE", &json(r#"{"id":"u1","type":1}"#));
+        let log = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(json(log.trim())["by_you"], false);
         std::fs::remove_file(&path).ok();
     }
 

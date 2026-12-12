@@ -327,7 +327,10 @@ async fn handle(mut client: TcpStream, shared: Arc<Shared>) -> anyhow::Result<()
         .ok_or_else(|| anyhow::anyhow!("not a CONNECT request"))?
         .to_string();
 
-    if !is_discord_host(&target) {
+    let host = host_of(&target);
+    // Only REST and gateway traffic reaches plugins; decrypting the rest (CDN,
+    // voice) gains nothing and would cost the client HTTP/2 (we offer no ALPN).
+    if !is_discord_host(&target) || !(is_gateway_host(host) || is_rest_host(host)) {
         tracing::debug!("passthrough → {target}");
         passthrough(client, &target, leftover).await
     } else if let Some(channel) = unchosen_client(&client, &shared.config) {
@@ -365,9 +368,9 @@ async fn passthrough(mut client: TcpStream, target: &str, leftover: Vec<u8>) -> 
 }
 
 /// Man-in-the-middle a Discord TLS connection: terminate the client's TLS with a
-/// minted leaf and open our own verified TLS to Discord. For the REST API host we
-/// then speak HTTP/1.1 and run each request through the plugins; every other host
-/// is shuttled byte-for-byte as before.
+/// minted leaf and open our own verified TLS to Discord. Gateway hosts go to the
+/// WebSocket proxy; REST hosts are spoken to in HTTP/1.1, each request run
+/// through the plugins.
 /// shortcut: HTTP/1.1 only — we advertise no ALPN, so the client won't pick h2;
 /// add an h2 path if Discord ever refuses to fall back.
 async fn intercept(
@@ -390,17 +393,17 @@ async fn intercept(
     let host = host_of(target);
     let leaf = shared.ca.leaf_for(host)?;
     let acceptor = TlsAcceptor::from(Arc::new(server_config(shared.provider.clone(), &leaf)?));
-    let mut tls_client = acceptor.accept(client).await?;
+    let tls_client = acceptor.accept(client).await?;
 
     let upstream_tcp = TcpStream::connect(target)
         .await
         .with_context(|| format!("connecting upstream to {target}"))?;
     let sni = ServerName::try_from(host.to_string()).context("invalid SNI host")?;
     let connector = TlsConnector::from(shared.upstream.clone());
-    let mut tls_upstream = connector.connect(sni, upstream_tcp).await?;
+    let tls_upstream = connector.connect(sni, upstream_tcp).await?;
 
-    // Gateway hosts are WebSockets we parse; REST hosts speak HTTP; other hosts
-    // (voice, CDN) are shuttled byte-for-byte.
+    // Gateway hosts are WebSockets we parse; the rest (REST hosts, see `handle`)
+    // speak HTTP.
     if is_gateway_host(host) {
         tracing::info!("gateway ws → {host}");
         return gateway::proxy(
@@ -411,10 +414,6 @@ async fn intercept(
             shared.config.clone(),
         )
         .await;
-    }
-    if !is_rest_host(host) {
-        copy_bidirectional(&mut tls_client, &mut tls_upstream).await?;
-        return Ok(());
     }
 
     // One HTTP/1.1 client connection to Discord; its request sender is shared
@@ -487,8 +486,12 @@ fn decide(
     method: &str,
     path: &str,
 ) -> Action {
-    let cfg = config.read();
-    first_action(plugins, |n| cfg.enabled(n), |p| p.on_request(method, path))
+    // Lock per check, not across plugin calls (see gateway::dispatch).
+    first_action(
+        plugins,
+        |n| config.read().enabled(n),
+        |p| p.on_request(method, path),
+    )
 }
 
 /// JSON bodies up to this size are offered to `on_request_body`; anything else
@@ -539,8 +542,8 @@ fn apply_body_plugins(
     path: &str,
     body: &mut Value,
 ) {
-    let cfg = config.read();
-    for p in plugins.iter().filter(|p| cfg.enabled(p.name())) {
+    // Lock per check, not across plugin calls (see gateway::dispatch).
+    for p in plugins.iter().filter(|p| config.read().enabled(p.name())) {
         p.on_request_body(method, path, body);
     }
 }
@@ -605,9 +608,8 @@ fn is_pac_request(header: &str) -> bool {
 }
 
 /// Proxy auto-config (PAC) script: send only Discord's hosts through us and
-/// everything else direct. `; DIRECT` makes the OS fall back to a direct
-/// connection when the proxy isn't running, so a stopped Ferrocord leaves
-/// Discord (and the rest of the PC) working, just unmodded.
+/// everything else direct. With the proxy down the PAC can't be fetched: other
+/// apps then go direct, but Phoenix stays offline (it doesn't fall back).
 fn pac_script() -> String {
     let tests: Vec<String> = DISCORD_DOMAINS
         .iter()
