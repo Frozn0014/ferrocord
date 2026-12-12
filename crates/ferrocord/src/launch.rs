@@ -13,6 +13,13 @@ use std::process::Command;
 
 use anyhow::{Result, bail};
 
+/// Discord channels: (name, folder under `%LOCALAPPDATA%`, launcher stub).
+pub const CLIENTS: [(&str, &str, &str); 3] = [
+    ("stable", "Discord", "Discord.exe"),
+    ("canary", "DiscordCanary", "DiscordCanary.exe"),
+    ("ptb", "DiscordPTB", "DiscordPTB.exe"),
+];
+
 /// Build the command that starts the client, told to use the proxy at `addr`.
 /// `args` is an explicit client command (everything after `launch --`), or empty
 /// to auto-detect. `channel` ("stable"/"canary"/"ptb") picks which installed
@@ -44,11 +51,7 @@ fn detect(channel: Option<&str>) -> Result<Command> {
     let local = std::env::var_os("LOCALAPPDATA")
         .map(std::path::PathBuf::from)
         .unwrap_or_default();
-    for (ch, dir, exe) in [
-        ("stable", "Discord", "Discord.exe"),
-        ("canary", "DiscordCanary", "DiscordCanary.exe"),
-        ("ptb", "DiscordPTB", "DiscordPTB.exe"),
-    ] {
+    for (ch, dir, exe) in CLIENTS {
         if channel.is_some_and(|want| want != ch) {
             continue;
         }

@@ -1,0 +1,84 @@
+//! Windows toast notifications, shown through PowerShell's WinRT bridge (no
+//! extra crates). Toasts come from the AppUserModelID `Ferrocord`, registered
+//! on first use under `HKCU\Software\Classes\AppUserModelId\Ferrocord` (that key
+//! sets the sender name and icon, `assets/icon.png`); `ferrocord uninstall`
+//! removes it.
+//! shortcut: one powershell.exe per toast; fine for rare keyword hits, use a
+//! WinRT crate if toasts become frequent.
+
+/// Deep link to a message: `discord://-/channels/<guild|@me>/<channel>/<message>`.
+pub fn message_link(guild_id: Option<&str>, channel_id: &str, message_id: &str) -> String {
+    format!(
+        "discord://-/channels/{}/{channel_id}/{message_id}",
+        guild_id.unwrap_or("@me")
+    )
+}
+
+/// Show a toast; clicking it opens `url`. Fire-and-forget: errors only warn.
+#[cfg(windows)]
+pub fn toast(title: &str, body: &str, url: &str) {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    if cfg!(test) {
+        return; // plugin tests must not pop real toasts
+    }
+    // Values travel in env vars and are XML-escaped in PowerShell, so message
+    // text can't break the script or the toast XML.
+    const SCRIPT: &str = r#"
+$k = 'HKCU:\Software\Classes\AppUserModelId\Ferrocord'
+if (-not (Test-Path $k)) { New-Item -Path $k -Force > $null }
+Set-ItemProperty -LiteralPath $k -Name DisplayName -Value 'Ferrocord'
+if ($env:FC_ICON) { Set-ItemProperty -LiteralPath $k -Name IconUri -Value $env:FC_ICON }
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null
+[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] > $null
+$e = { [Security.SecurityElement]::Escape($args[0]) }
+$logo = if ($env:FC_ICON) { "<image placement='appLogoOverride' src='$(& $e ([Uri]$env:FC_ICON).AbsoluteUri)'/>" } else { '' }
+$x = New-Object Windows.Data.Xml.Dom.XmlDocument
+$x.LoadXml("<toast activationType='protocol' launch='$(& $e $env:FC_URL)'><visual><binding template='ToastGeneric'><text>$(& $e $env:FC_TITLE)</text><text>$(& $e $env:FC_BODY)</text>$logo</binding></visual></toast>")
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Ferrocord').Show([Windows.UI.Notifications.ToastNotification]::new($x))
+"#;
+    let spawned = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", SCRIPT])
+        .env("FC_ICON", icon_path().unwrap_or_default())
+        .env("FC_TITLE", title)
+        .env("FC_BODY", body)
+        .env("FC_URL", url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn();
+    if let Err(e) = spawned {
+        tracing::warn!("toast failed: {e}");
+    }
+}
+
+/// The toast icon, written once to `<config>/ferrocord/icon.png` (Windows reads
+/// it from a file path). `None` if it can't be written: the toast still shows.
+#[cfg(windows)]
+fn icon_path() -> Option<std::ffi::OsString> {
+    const ICON: &[u8] = include_bytes!("../assets/icon.png");
+    let path = ferrocord_core::ca::default_ca_dir().ok()?.join("icon.png");
+    if std::fs::metadata(&path).map(|m| m.len()).ok() != Some(ICON.len() as u64) {
+        std::fs::write(&path, ICON).ok()?;
+    }
+    Some(path.into_os_string())
+}
+
+#[cfg(not(windows))]
+pub fn toast(_title: &str, _body: &str, _url: &str) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn links_guild_and_dm_messages() {
+        assert_eq!(
+            message_link(Some("1"), "2", "3"),
+            "discord://-/channels/1/2/3"
+        );
+        assert_eq!(message_link(None, "2", "3"), "discord://-/channels/@me/2/3");
+    }
+}

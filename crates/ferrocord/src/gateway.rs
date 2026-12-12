@@ -74,9 +74,7 @@ where
                 let Some(msg) = msg else { break };
                 match msg? {
                     m @ (Message::Text(_) | Message::Binary(_)) if json => {
-                        if let Some(out) =
-                            process_discord(&mut codec, m, &plugins, &config)?
-                        {
+                        for out in process_discord(&mut codec, m, &plugins, &config)? {
                             client_tx.send(out).await?;
                         }
                     }
@@ -125,14 +123,15 @@ impl Codec {
 }
 
 /// Decode a Discord→client json message, run it through the plugins, and
-/// re-encode it. Returns `None` to drop it, or while a frame is still partial.
+/// re-encode it. Returns no messages to drop it (or while a frame is still
+/// partial), several when a plugin splits one event into many.
 /// Anything that isn't the json we expect is forwarded verbatim.
 fn process_discord(
     codec: &mut Codec,
     msg: Message,
     plugins: &[Box<dyn Plugin>],
     config: &RwLock<Config>,
-) -> Result<Option<Message>> {
+) -> Result<Vec<Message>> {
     let (bytes, compressed) = match msg {
         Message::Text(t) => (t.as_bytes().to_vec(), false),
         Message::Binary(b) => match codec
@@ -140,33 +139,38 @@ fn process_discord(
             .context("gateway inflate failed")?
         {
             Some(decoded) => (decoded, true),
-            None => return Ok(None),
+            None => return Ok(vec![]),
         },
-        other => return Ok(Some(other)),
+        other => return Ok(vec![other]),
     };
 
-    let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
-        return Ok(Some(reencode(codec, &bytes, compressed)?));
+    let Ok(mut value) = serde_json::from_slice::<Value>(&bytes) else {
+        return Ok(vec![reencode(codec, &bytes, compressed)?]);
     };
 
-    let rewritten = match dispatch(plugins, config, &value) {
-        Action::Pass => None,
-        Action::Drop => return Ok(None),
+    match dispatch(plugins, config, &value) {
+        Action::Pass => Ok(vec![reencode(codec, &bytes, compressed)?]),
+        Action::Drop => Ok(vec![]),
         Action::Replace(data) => {
-            let mut value = value;
             value["d"] = data;
-            Some(serde_json::to_vec(&value)?)
+            Ok(vec![reencode(
+                codec,
+                &serde_json::to_vec(&value)?,
+                compressed,
+            )?])
         }
-        Action::ReplaceEvent { t, d } => {
-            // Keep op/s; swap the event name and data (e.g. DELETE → UPDATE).
-            let mut value = value;
-            value["t"] = Value::String(t);
-            value["d"] = d;
-            Some(serde_json::to_vec(&value)?)
-        }
-    };
-    let out = rewritten.as_deref().unwrap_or(&bytes);
-    Ok(Some(reencode(codec, out, compressed)?))
+        // Keep op/s on each; swap the event name and data (e.g. DELETE → UPDATE).
+        // Several frames then share one `s`: the client only keeps the latest
+        // seq for heartbeats/resume, so a repeat is harmless.
+        Action::ReplaceEvents(events) => events
+            .into_iter()
+            .map(|(t, d)| {
+                value["t"] = Value::String(t);
+                value["d"] = d;
+                reencode(codec, &serde_json::to_vec(&value)?, compressed)
+            })
+            .collect(),
+    }
 }
 
 /// First enabled plugin to return something other than `Pass` wins. Only op 0
@@ -251,10 +255,14 @@ mod tests {
         }
         fn on_gateway_event(&self, event: &str, _data: &Value) -> Action {
             match event {
-                "MESSAGE_DELETE" => Action::ReplaceEvent {
-                    t: "MESSAGE_UPDATE".into(),
-                    d: json(r#"{"id":"1","content":"ghost"}"#),
-                },
+                "MESSAGE_DELETE" => Action::ReplaceEvents(vec![(
+                    "MESSAGE_UPDATE".into(),
+                    json(r#"{"id":"1","content":"ghost"}"#),
+                )]),
+                "MESSAGE_DELETE_BULK" => Action::ReplaceEvents(vec![
+                    ("MESSAGE_UPDATE".into(), json(r#"{"id":"1"}"#)),
+                    ("MESSAGE_UPDATE".into(), json(r#"{"id":"2"}"#)),
+                ]),
                 "TYPING_START" => Action::Drop,
                 _ => Action::Pass,
             }
@@ -262,6 +270,10 @@ mod tests {
     }
 
     fn run(text: &str) -> Option<Message> {
+        run_all(text).pop()
+    }
+
+    fn run_all(text: &str) -> Vec<Message> {
         let plugins: Vec<Box<dyn Plugin>> = vec![Box::new(DeleteToUpdate)];
         let cfg = RwLock::new(Config::default());
         let mut codec = Codec::Zlib(ZlibInflater::new(), ZlibDeflater::new());
@@ -283,8 +295,25 @@ mod tests {
     }
 
     #[test]
+    fn replace_events_splits_one_frame_into_many() {
+        let out = run_all(r#"{"op":0,"s":7,"t":"MESSAGE_DELETE_BULK","d":{"ids":["1","2"]}}"#);
+        let ids: Vec<Value> = out
+            .iter()
+            .map(|m| {
+                let v = json(m.to_text().unwrap());
+                assert_eq!(
+                    (v["s"].clone(), v["t"].clone()),
+                    (7.into(), "MESSAGE_UPDATE".into())
+                );
+                v["d"]["id"].clone()
+            })
+            .collect();
+        assert_eq!(ids, vec![Value::from("1"), Value::from("2")]);
+    }
+
+    #[test]
     fn drop_withholds_and_pass_is_untouched() {
-        assert!(run(r#"{"op":0,"s":1,"t":"TYPING_START","d":{}}"#).is_none());
+        assert!(run_all(r#"{"op":0,"s":1,"t":"TYPING_START","d":{}}"#).is_empty());
         let raw = r#"{"op":0,"s":2,"t":"MESSAGE_CREATE","d":{"id":"7"}}"#;
         let Some(Message::Text(out)) = run(raw) else {
             panic!("expected a text message");

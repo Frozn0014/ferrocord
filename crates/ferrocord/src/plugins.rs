@@ -1,29 +1,67 @@
-//! Built-in plugins (milestone 5).
+//! Built-in plugins.
 //!
-//! Each returns `Drop` for the request it suppresses. Discord answers both the
-//! telemetry and typing endpoints with `204 No Content`, which is exactly what
-//! `proxy_request` sends for `Action::Drop`, so the client sees a normal success.
+//! Request droppers return `Drop`: Discord answers the telemetry and typing
+//! endpoints with `204 No Content`, which is exactly what `proxy_request` sends
+//! for `Action::Drop`, so the client sees a normal success.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use ferrocord::{Action, Plugin};
 use ferrocord_core::ca::default_ca_dir;
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 use serde_json::{Value, json};
 
+use crate::config::Config;
+
+/// What the installer offers, in menu order: each plugin's `name()` plus the
+/// `ReviveDeleted` switch. Keep in step with [`all`].
+pub const CATALOG: &[(&str, &str)] = &[
+    ("NoTrack", "block Discord's analytics and telemetry"),
+    ("SilentTyping", "don't show others when you're typing"),
+    (
+        "NoReplyMention",
+        "replies don't ping the person you reply to",
+    ),
+    ("ClearURLs", "strip tracking parameters from links you send"),
+    ("MessageLogger", "log deleted and edited messages"),
+    (
+        "ReviveDeleted",
+        "keep deleted messages visible (needs MessageLogger)",
+    ),
+    ("KeywordLogger", "log messages that mention your keywords"),
+    (
+        "RelationshipNotifier",
+        "log when friends remove you or you lose a server",
+    ),
+    (
+        "IgnoreActivities",
+        "hide what other people are playing or listening to",
+    ),
+];
+
 /// Every plugin registered in the running proxy, in dispatch order.
-/// `revive` keeps deleted messages visible in the client (see [`MessageLogger`]).
-pub fn all(revive: bool) -> Result<Vec<Box<dyn Plugin>>> {
-    let log = default_ca_dir()?.join("messages.log");
+/// `revive` keeps deleted messages visible in the client (see [`MessageLogger`]);
+/// `config` is the live config, for plugins with settings.
+pub fn all(revive: bool, config: Arc<RwLock<Config>>) -> Result<Vec<Box<dyn Plugin>>> {
+    let dir = default_ca_dir()?;
+    // Gateway dispatch stops at the first non-`Pass`, so plugins that only watch
+    // events come before ones that rewrite the same events (IgnoreActivities
+    // rewrites GUILD_CREATE, which RelationshipNotifier reads for names).
     Ok(vec![
         Box::new(NoTrack),
         Box::new(SilentTyping),
-        Box::new(MessageLogger::open(&log, revive)?),
+        Box::new(NoReplyMention),
+        Box::new(ClearUrls),
+        Box::new(KeywordLogger::open(&dir.join("keywords.log"), config)?),
+        Box::new(RelationshipNotifier::open(&dir.join("relationships.log"))?),
+        Box::new(MessageLogger::open(&dir.join("messages.log"), revive)?),
+        Box::new(IgnoreActivities),
     ])
 }
 
@@ -69,7 +107,7 @@ impl Plugin for SilentTyping {
 /// `MESSAGE_DELETE` carries only the message id, and `MESSAGE_UPDATE` only the
 /// new text, so we cache each `MESSAGE_CREATE` to recover what was lost. The
 /// cache is capped so a long-running proxy can't grow without bound.
-/// shortcut: MESSAGE_DELETE_BULK (mod purges) isn't logged; add it if needed.
+/// MESSAGE_DELETE_BULK (mod purges) is handled per id, like single deletes.
 ///
 /// With `revive` on, a MESSAGE_DELETE we have cached content for is rewritten
 /// into a MESSAGE_UPDATE (prefixed with a marker) instead of being forwarded, so
@@ -77,7 +115,7 @@ impl Plugin for SilentTyping {
 /// vanishes on reload and acting on it will error — but it stays on screen.
 struct MessageLogger {
     cache: Mutex<MessageCache>,
-    log: Mutex<File>,
+    log: JsonlLog,
     revive: bool,
     /// Our own user id, from `READY`. Own deletes aren't revived: the client
     /// removes them itself when its REST `DELETE` returns, so a ghost only flickers.
@@ -102,31 +140,45 @@ const CACHE_CAP: usize = 10_000;
 
 impl MessageLogger {
     fn open(path: &Path, revive: bool) -> Result<Self> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("creating log dir {}", parent.display()))?;
-        }
-        rotate_if_large(path, LOG_CAP_BYTES);
-        let log = open_private_append(path)
-            .with_context(|| format!("opening message log {}", path.display()))?;
         Ok(Self {
             cache: Mutex::new(MessageCache {
                 by_id: HashMap::new(),
                 order: VecDeque::new(),
             }),
-            log: Mutex::new(log),
+            log: JsonlLog::open(path)?,
             revive,
             self_id: Mutex::new(None),
         })
     }
 
-    /// Write one JSON Lines record. A failed write must never kill the proxy.
-    fn write(&self, entry: &Value) {
-        let mut line = entry.to_string();
-        line.push('\n');
-        if let Err(e) = self.log.lock().write_all(line.as_bytes()) {
-            tracing::warn!("message log write failed: {e}");
-        }
+    /// Log one deleted message and forget it. Returns the ghost MESSAGE_UPDATE
+    /// to show in its place when revive is on and we know its text and channel
+    /// (never for our own messages: the client removes those itself when its
+    /// REST `DELETE` returns, so a ghost would only flicker).
+    fn deleted(&self, id: &str, channel_hint: Option<&str>, bulk: bool) -> Option<Value> {
+        let cached = self.cache.lock().by_id.remove(id);
+        let channel = cached
+            .as_ref()
+            .map(|c| c.channel_id.clone())
+            .or_else(|| channel_hint.map(str::to_owned));
+        self.log.write(&json!({
+            "ts": unix_millis(),
+            "event": "delete",
+            "bulk": bulk,
+            "id": id,
+            "channel_id": channel,
+            "author": cached.as_ref().map(|c| c.author.clone()),
+            "content": cached.as_ref().map(|c| c.content.clone()),
+        }));
+        let (c, channel) = (cached?, channel?);
+        let ours = c.author_id.is_some() && c.author_id == *self.self_id.lock();
+        (self.revive && !ours).then(|| {
+            json!({
+                "id": id,
+                "channel_id": channel,
+                "content": format!("🗑️🔴 [DELETED] {}", c.content),
+            })
+        })
     }
 
     fn remember(&self, data: &Value) {
@@ -162,12 +214,7 @@ impl Plugin for MessageLogger {
 
     fn on_gateway_event(&self, event: &str, data: &Value) -> Action {
         match event {
-            "READY" => {
-                *self.self_id.lock() = data
-                    .get("user")
-                    .and_then(|u| str_field(u, "id"))
-                    .map(str::to_owned);
-            }
+            "READY" => *self.self_id.lock() = ready_user_id(data),
             "MESSAGE_CREATE" => self.remember(data),
             "MESSAGE_UPDATE" => {
                 // Partial updates (e.g. embeds resolving) carry no `content`; skip.
@@ -182,7 +229,7 @@ impl Plugin for MessageLogger {
                         self.remember(data);
                     }
                     let (old, author) = known.unzip();
-                    self.write(&json!({
+                    self.log.write(&json!({
                         "ts": unix_millis(),
                         "event": "edit",
                         "id": id,
@@ -194,40 +241,475 @@ impl Plugin for MessageLogger {
                 }
             }
             "MESSAGE_DELETE" => {
-                if let Some(id) = str_field(data, "id") {
-                    let cached = self.cache.lock().by_id.remove(id);
-                    let channel = cached
-                        .as_ref()
-                        .map(|c| c.channel_id.clone())
-                        .or_else(|| str_field(data, "channel_id").map(str::to_owned));
-                    self.write(&json!({
-                        "ts": unix_millis(),
-                        "event": "delete",
-                        "id": id,
-                        "channel_id": channel,
-                        "author": cached.as_ref().map(|c| c.author.clone()),
-                        "content": cached.as_ref().map(|c| c.content.clone()),
-                    }));
-                    // Keep it on screen by turning the delete into an edit — but
-                    // only when we know the original text and its channel, and it isn't ours.
-                    if let (true, Some(c), Some(channel)) = (self.revive, &cached, channel)
-                        && (c.author_id.is_none() || c.author_id != *self.self_id.lock())
-                    {
-                        return Action::ReplaceEvent {
-                            t: "MESSAGE_UPDATE".to_owned(),
-                            d: json!({
-                                "id": id,
-                                "channel_id": channel,
-                                "content": format!("🗑️ [deleted] {}", c.content),
-                            }),
-                        };
+                // Keep it on screen by turning the delete into an edit.
+                if let Some(ghost) = str_field(data, "id")
+                    .and_then(|id| self.deleted(id, str_field(data, "channel_id"), false))
+                {
+                    return Action::ReplaceEvents(vec![("MESSAGE_UPDATE".to_owned(), ghost)]);
+                }
+            }
+            "MESSAGE_DELETE_BULK" => {
+                let ids = data.get("ids").and_then(Value::as_array);
+                let channel = str_field(data, "channel_id");
+                let mut ghosts = Vec::new();
+                let mut gone = Vec::new();
+                for id in ids.into_iter().flatten().filter_map(Value::as_str) {
+                    match self.deleted(id, channel, true) {
+                        Some(ghost) => ghosts.push(("MESSAGE_UPDATE".to_owned(), ghost)),
+                        None => gone.push(id),
                     }
+                }
+                // One update per revived message; the rest are still deleted.
+                if !ghosts.is_empty() {
+                    if !gone.is_empty() {
+                        let mut rest = data.clone();
+                        rest["ids"] = json!(gone);
+                        ghosts.push(("MESSAGE_DELETE_BULK".to_owned(), rest));
+                    }
+                    return Action::ReplaceEvents(ghosts);
                 }
             }
             _ => {}
         }
         // Otherwise the logger never alters live traffic.
         Action::Pass
+    }
+}
+
+/// True for the endpoint that sends a message: `POST /channels/{id}/messages`.
+fn is_message_send(method: &str, path: &str) -> bool {
+    method == "POST" && path.contains("/channels/") && path.ends_with("/messages")
+}
+
+/// Replies stop pinging the person you reply to, like turning the client's
+/// "@ ON" toggle off every time.
+struct NoReplyMention;
+
+impl Plugin for NoReplyMention {
+    fn name(&self) -> &'static str {
+        "NoReplyMention"
+    }
+
+    fn on_request_body(&self, method: &str, path: &str, body: &mut Value) {
+        let Some(msg) = body.as_object_mut() else {
+            return;
+        };
+        if !is_message_send(method, path) || !msg.contains_key("message_reference") {
+            return;
+        }
+        match msg
+            .get_mut("allowed_mentions")
+            .and_then(Value::as_object_mut)
+        {
+            Some(mentions) => {
+                mentions.insert("replied_user".into(), false.into());
+            }
+            // With no `allowed_mentions` Discord parses every mention. Once we
+            // send one, `parse` must list them all or @mentions stop pinging.
+            None => {
+                msg.insert(
+                    "allowed_mentions".into(),
+                    json!({"parse": ["users", "roles", "everyone"], "replied_user": false}),
+                );
+            }
+        }
+    }
+}
+
+/// Strip tracking parameters (`utm_*`, `fbclid`, YouTube/Spotify `si`, …) from
+/// links in messages you send or edit.
+struct ClearUrls;
+
+impl Plugin for ClearUrls {
+    fn name(&self) -> &'static str {
+        "ClearURLs"
+    }
+
+    fn on_request_body(&self, method: &str, path: &str, body: &mut Value) {
+        let send_or_edit = matches!(method, "POST" | "PATCH")
+            && path.contains("/channels/")
+            && path.contains("/messages");
+        if !send_or_edit {
+            return;
+        }
+        if let Some(content) = body.get_mut("content")
+            && let Some(text) = content.as_str()
+        {
+            let cleaned = clean_urls(text);
+            if cleaned != text {
+                *content = Value::String(cleaned);
+            }
+        }
+    }
+}
+
+/// Run [`clean_url`] on every http(s) link in `text`, leaving the rest as is.
+/// Only slices at indices `find` returned, so multi-byte text can't panic.
+fn clean_urls(text: &str) -> String {
+    text.split_inclusive(char::is_whitespace)
+        .map(|piece| {
+            let word = piece.trim_end_matches(char::is_whitespace);
+            let start = word
+                .find("http://")
+                .into_iter()
+                .chain(word.find("https://"))
+                .min();
+            let Some(i) = start else {
+                return piece.to_owned();
+            };
+            // A link ends at `>` (`<url>` suppresses embeds) or `)` (markdown).
+            let rest = &word[i..];
+            let end = rest.find(['>', ')']).unwrap_or(rest.len());
+            format!(
+                "{}{}{}",
+                &word[..i],
+                clean_url(&rest[..end]),
+                &piece[i + end..]
+            )
+        })
+        .collect()
+}
+
+/// Drop tracking query parameters from one URL, keeping the rest and the fragment.
+fn clean_url(url: &str) -> String {
+    let (base, fragment) = url
+        .split_once('#')
+        .map_or((url, None), |(b, f)| (b, Some(f)));
+    let Some((path, query)) = base.split_once('?') else {
+        return url.to_owned();
+    };
+    let host = path
+        .split_once("://")
+        .and_then(|(_, rest)| rest.split('/').next())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let kept: Vec<&str> = query
+        .split('&')
+        .filter(|param| !is_tracking_param(&host, param.split('=').next().unwrap_or("")))
+        .collect();
+    let mut out = path.to_owned();
+    if !kept.is_empty() {
+        out.push('?');
+        out.push_str(&kept.join("&"));
+    }
+    if let Some(f) = fragment {
+        out.push('#');
+        out.push_str(f);
+    }
+    out
+}
+
+fn is_tracking_param(host: &str, key: &str) -> bool {
+    const ANYWHERE: &[&str] = &[
+        "fbclid", "gclid", "dclid", "gbraid", "wbraid", "msclkid", "yclid", "igshid", "igsh",
+        "mc_cid", "mc_eid", "_hsenc", "_hsmi", "ref_src",
+    ];
+    // `si` is a share-tracking id on these hosts, but may be meaningful elsewhere.
+    const SI_HOSTS: &[&str] = &["youtube.com", "youtu.be", "spotify.com"];
+    key.starts_with("utm_")
+        || ANYWHERE.contains(&key)
+        || (key == "si"
+            && SI_HOSTS
+                .iter()
+                .any(|d| host == *d || host.ends_with(&format!(".{d}"))))
+}
+
+/// Log messages that contain any word from `[KeywordLogger] keywords` in the
+/// config (case-insensitive) to `keywords.log`. Your own messages are skipped.
+struct KeywordLogger {
+    log: JsonlLog,
+    config: Arc<RwLock<Config>>,
+    self_id: Mutex<Option<String>>,
+    last_toast: Mutex<Option<Instant>>,
+}
+
+/// At most one keyword toast per this gap, so a spammed keyword can't spawn a
+/// flood of PowerShell processes. Every match is still logged.
+const TOAST_GAP: Duration = Duration::from_secs(3);
+
+impl KeywordLogger {
+    fn open(path: &Path, config: Arc<RwLock<Config>>) -> Result<Self> {
+        Ok(Self {
+            log: JsonlLog::open(path)?,
+            config,
+            self_id: Mutex::new(None),
+            last_toast: Mutex::new(None),
+        })
+    }
+}
+
+impl Plugin for KeywordLogger {
+    fn name(&self) -> &'static str {
+        "KeywordLogger"
+    }
+
+    fn on_gateway_event(&self, event: &str, data: &Value) -> Action {
+        match event {
+            "READY" => *self.self_id.lock() = ready_user_id(data),
+            "MESSAGE_CREATE" => {
+                let author_id = data.get("author").and_then(|a| str_field(a, "id"));
+                let Some(content) = str_field(data, "content") else {
+                    return Action::Pass;
+                };
+                if author_id.is_some() && author_id == self.self_id.lock().as_deref() {
+                    return Action::Pass;
+                }
+                let lower = content.to_lowercase();
+                let hit = self
+                    .config
+                    .read()
+                    .keywords()
+                    .iter()
+                    .find(|k| !k.is_empty() && lower.contains(&k.to_lowercase()))
+                    .cloned();
+                if let Some(keyword) = hit {
+                    let mut last = self.last_toast.lock();
+                    if last.is_none_or(|t| t.elapsed() >= TOAST_GAP) {
+                        *last = Some(Instant::now());
+                        let link = crate::notify::message_link(
+                            str_field(data, "guild_id"),
+                            str_field(data, "channel_id").unwrap_or_default(),
+                            str_field(data, "id").unwrap_or_default(),
+                        );
+                        crate::notify::toast(
+                            &format!("\u{201c}{keyword}\u{201d} from {}", author_of(data)),
+                            content,
+                            &link,
+                        );
+                    }
+                    drop(last);
+                    self.log.write(&json!({
+                        "ts": unix_millis(),
+                        "keyword": keyword,
+                        "id": str_field(data, "id"),
+                        "channel_id": str_field(data, "channel_id"),
+                        "guild_id": str_field(data, "guild_id"),
+                        "author": author_of(data),
+                        "content": content,
+                    }));
+                }
+            }
+            _ => {}
+        }
+        Action::Pass
+    }
+}
+
+/// Notice when a friend removes you or you lose a server (kick, ban, deletion),
+/// logging it to `relationships.log`, the console and a Windows toast. Removals you made yourself
+/// are spotted from your own REST `DELETE` and logged with `by_you: true`.
+struct RelationshipNotifier {
+    log: JsonlLog,
+    /// Display names by user or guild id (snowflakes don't collide), since the
+    /// remove events carry only the id.
+    names: Mutex<HashMap<String, String>>,
+    /// Ids we just removed ourselves, so the matching event isn't reported.
+    by_you: Mutex<HashSet<String>>,
+}
+
+impl RelationshipNotifier {
+    fn open(path: &Path) -> Result<Self> {
+        Ok(Self {
+            log: JsonlLog::open(path)?,
+            names: Mutex::new(HashMap::new()),
+            by_you: Mutex::new(HashSet::new()),
+        })
+    }
+
+    fn learn_user(&self, id: Option<&str>, user: Option<&Value>) {
+        let name =
+            user.and_then(|u| str_field(u, "global_name").or_else(|| str_field(u, "username")));
+        if let (Some(id), Some(name)) = (id.or_else(|| user.and_then(|u| str_field(u, "id"))), name)
+        {
+            self.names.lock().insert(id.to_owned(), name.to_owned());
+        }
+    }
+
+    fn learn_guild(&self, guild: &Value) {
+        // Newer READY/GUILD_CREATE payloads nest the name under `properties`.
+        let name = str_field(guild, "name")
+            .or_else(|| guild.get("properties").and_then(|p| str_field(p, "name")));
+        if let (Some(id), Some(name)) = (str_field(guild, "id"), name) {
+            self.names.lock().insert(id.to_owned(), name.to_owned());
+        }
+    }
+
+    fn removed(&self, kind: &str, id: &str, extra: Value) {
+        let by_you = self.by_you.lock().remove(id);
+        let name = self.names.lock().get(id).cloned();
+        let mut entry =
+            json!({"ts": unix_millis(), "event": kind, "id": id, "name": name, "by_you": by_you});
+        if let (Some(e), Value::Object(more)) = (entry.as_object_mut(), extra) {
+            e.extend(more);
+        }
+        self.log.write(&entry);
+        if !by_you {
+            let who = name.as_deref().unwrap_or(id);
+            let notice = match (kind, entry["type"].as_str()) {
+                ("relationship_remove", Some("friend")) => Some((
+                    "Friend removed",
+                    format!("{who} is no longer your friend"),
+                    format!("discord://-/users/{id}"),
+                )),
+                ("guild_remove", _) => Some((
+                    "Server removed",
+                    format!("Removed from server {who}"),
+                    "discord://-/channels/@me".to_owned(),
+                )),
+                _ => None,
+            };
+            if let Some((title, text, url)) = notice {
+                tracing::info!("RelationshipNotifier: {text}");
+                // shortcut: no rate limit (removals are rare); add one like KeywordLogger's if they burst.
+                crate::notify::toast(title, &text, &url);
+            }
+        }
+    }
+}
+
+impl Plugin for RelationshipNotifier {
+    fn name(&self) -> &'static str {
+        "RelationshipNotifier"
+    }
+
+    fn on_request(&self, method: &str, path: &str) -> Action {
+        if method == "DELETE" {
+            let id = ["/users/@me/relationships/", "/users/@me/guilds/"]
+                .iter()
+                .find_map(|prefix| {
+                    path.split_once(prefix)
+                        .map(|(_, id)| id.trim_end_matches('/'))
+                });
+            if let Some(id) = id.filter(|id| !id.is_empty() && !id.contains('/')) {
+                self.by_you.lock().insert(id.to_owned());
+            }
+        }
+        Action::Pass
+    }
+
+    fn on_gateway_event(&self, event: &str, data: &Value) -> Action {
+        let list = |key| {
+            data.get(key)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+        };
+        match event {
+            "READY" => {
+                for user in list("users") {
+                    self.learn_user(None, Some(user));
+                }
+                for rel in list("relationships") {
+                    self.learn_user(str_field(rel, "id"), rel.get("user"));
+                }
+                for guild in list("guilds") {
+                    self.learn_guild(guild);
+                }
+            }
+            "RELATIONSHIP_ADD" => self.learn_user(str_field(data, "id"), data.get("user")),
+            "GUILD_CREATE" => self.learn_guild(data),
+            "RELATIONSHIP_REMOVE" => {
+                if let Some(id) = str_field(data, "id") {
+                    let kind = match data.get("type").and_then(Value::as_u64) {
+                        Some(1) => json!("friend"),
+                        Some(2) => json!("blocked"),
+                        Some(3) => json!("incoming_request"),
+                        Some(4) => json!("outgoing_request"),
+                        other => json!(other),
+                    };
+                    self.removed("relationship_remove", id, json!({"type": kind}));
+                }
+            }
+            // `unavailable: true` is an outage, not a removal.
+            "GUILD_DELETE" if data.get("unavailable") != Some(&Value::Bool(true)) => {
+                if let Some(id) = str_field(data, "id") {
+                    self.removed("guild_remove", id, json!({}));
+                }
+            }
+            _ => {}
+        }
+        Action::Pass
+    }
+}
+
+/// Hide what other people are playing or listening to. Custom statuses
+/// (activity type 4) stay. Covers live updates, the friend/guild presences
+/// sent after login (READY_SUPPLEMENTAL), and guild member presences.
+struct IgnoreActivities;
+
+impl Plugin for IgnoreActivities {
+    fn name(&self) -> &'static str {
+        "IgnoreActivities"
+    }
+
+    fn on_gateway_event(&self, event: &str, data: &Value) -> Action {
+        if !matches!(
+            event,
+            "PRESENCE_UPDATE" | "READY_SUPPLEMENTAL" | "GUILD_CREATE"
+        ) {
+            return Action::Pass;
+        }
+        let mut data = data.clone();
+        if strip_activities(&mut data) {
+            Action::Replace(data)
+        } else {
+            Action::Pass
+        }
+    }
+}
+
+/// Remove every non-custom-status activity from any `activities` array in `v`.
+/// Returns true if anything was removed.
+fn strip_activities(v: &mut Value) -> bool {
+    match v {
+        Value::Object(map) => {
+            let mut changed = false;
+            for (key, child) in map.iter_mut() {
+                match child {
+                    Value::Array(list) if key == "activities" => {
+                        let before = list.len();
+                        list.retain(|a| a.get("type").and_then(Value::as_u64) == Some(4));
+                        changed |= list.len() != before;
+                    }
+                    _ => changed |= strip_activities(child),
+                }
+            }
+            changed
+        }
+        Value::Array(items) => items.iter_mut().fold(false, |c, i| strip_activities(i) | c),
+        _ => false,
+    }
+}
+
+/// Our own user id, from a `READY` payload.
+fn ready_user_id(data: &Value) -> Option<String> {
+    data.get("user")
+        .and_then(|u| str_field(u, "id"))
+        .map(str::to_owned)
+}
+
+/// A private, append-only JSON Lines file, rotated at startup when large.
+struct JsonlLog(Mutex<File>);
+
+impl JsonlLog {
+    fn open(path: &Path) -> Result<Self> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("creating log dir {}", parent.display()))?;
+        }
+        rotate_if_large(path, LOG_CAP_BYTES);
+        let file =
+            open_private_append(path).with_context(|| format!("opening log {}", path.display()))?;
+        Ok(Self(Mutex::new(file)))
+    }
+
+    /// Write one record. A failed write must never kill the proxy.
+    fn write(&self, entry: &Value) {
+        let mut line = entry.to_string();
+        line.push('\n');
+        if let Err(e) = self.0.lock().write_all(line.as_bytes()) {
+            tracing::warn!("log write failed: {e}");
+        }
     }
 }
 
@@ -360,13 +842,14 @@ mod tests {
         );
         let action = logger.on_gateway_event("MESSAGE_DELETE", &json(r#"{"id":"9"}"#));
 
-        let Action::ReplaceEvent { t, d } = action else {
+        let Action::ReplaceEvents(mut events) = action else {
             panic!("expected the delete to be rewritten");
         };
+        let (t, d) = events.remove(0);
         assert_eq!(t, "MESSAGE_UPDATE");
         assert_eq!(d["id"], "9");
         assert_eq!(d["channel_id"], "c"); // recovered from the cache, not the delete
-        assert_eq!(d["content"], "🗑️ [deleted] oops");
+        assert_eq!(d["content"], "🗑️🔴 [DELETED] oops");
 
         // Without a cached original we can't resurrect, so it passes through.
         assert!(matches!(
@@ -396,7 +879,7 @@ mod tests {
         ));
         assert!(matches!(
             logger.on_gateway_event("MESSAGE_DELETE", &json(r#"{"id":"6"}"#)),
-            Action::ReplaceEvent { .. }
+            Action::ReplaceEvents(_)
         ));
         // Our own delete is still logged.
         let log = std::fs::read_to_string(&path).unwrap();
@@ -462,6 +945,189 @@ mod tests {
         rotate_if_large(&path, 10); // missing file: no-op, no panic
 
         std::fs::remove_file(&old).ok();
+    }
+
+    #[test]
+    fn bulk_delete_logs_each_and_revives_what_it_can() {
+        let path = temp_log("bulk");
+        let logger = MessageLogger::open(&path, true).unwrap();
+        logger.on_gateway_event(
+            "MESSAGE_CREATE",
+            &json(r#"{"id":"1","channel_id":"c","content":"spam","author":{"id":"x"}}"#),
+        );
+        let action = logger.on_gateway_event(
+            "MESSAGE_DELETE_BULK",
+            &json(r#"{"ids":["1","2"],"channel_id":"c","guild_id":"g"}"#),
+        );
+
+        let Action::ReplaceEvents(events) = action else {
+            panic!("expected the bulk delete to be split");
+        };
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].0, "MESSAGE_UPDATE");
+        assert_eq!(events[0].1["content"], "🗑️🔴 [DELETED] spam");
+        // The uncached id is still deleted, keeping the rest of the payload.
+        assert_eq!(events[1].0, "MESSAGE_DELETE_BULK");
+        assert_eq!(
+            events[1].1,
+            json(r#"{"ids":["2"],"channel_id":"c","guild_id":"g"}"#)
+        );
+
+        let log = std::fs::read_to_string(&path).unwrap();
+        let entries: Vec<Value> = log.lines().map(json).collect();
+        assert_eq!(entries.len(), 2);
+        assert!(entries.iter().all(|e| e["bulk"] == true));
+        assert_eq!(entries[0]["content"], "spam");
+        assert_eq!(entries[1]["content"], Value::Null);
+
+        // Nothing cached → nothing to revive → passes through.
+        assert!(matches!(
+            logger.on_gateway_event(
+                "MESSAGE_DELETE_BULK",
+                &json(r#"{"ids":["3"],"channel_id":"c"}"#)
+            ),
+            Action::Pass
+        ));
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn no_reply_mention_only_touches_replies() {
+        let send = "/api/v9/channels/1/messages";
+        let mut reply = json(r#"{"content":"hi","message_reference":{"message_id":"9"}}"#);
+        NoReplyMention.on_request_body("POST", send, &mut reply);
+        assert_eq!(reply["allowed_mentions"]["replied_user"], false);
+        assert_eq!(
+            reply["allowed_mentions"]["parse"],
+            json(r#"["users","roles","everyone"]"#)
+        );
+
+        // An existing allowed_mentions keeps its other rules.
+        let mut reply = json(
+            r#"{"message_reference":{},"allowed_mentions":{"parse":["users"],"replied_user":true}}"#,
+        );
+        NoReplyMention.on_request_body("POST", send, &mut reply);
+        assert_eq!(
+            reply["allowed_mentions"],
+            json(r#"{"parse":["users"],"replied_user":false}"#)
+        );
+
+        let mut plain = json(r#"{"content":"hi"}"#);
+        NoReplyMention.on_request_body("POST", send, &mut plain);
+        assert_eq!(plain, json(r#"{"content":"hi"}"#));
+        let mut not_object = json("[1]");
+        NoReplyMention.on_request_body("POST", send, &mut not_object); // must not panic
+    }
+
+    #[test]
+    fn clear_urls_strips_tracking_only() {
+        assert_eq!(
+            clean_urls("look https://ex.com/a?utm_source=x&id=5#top\u{a0}ok"),
+            "look https://ex.com/a?id=5#top\u{a0}ok"
+        );
+        assert_eq!(
+            clean_urls("<https://youtu.be/abc?si=TRACK> and https://other.com/?si=keep"),
+            "<https://youtu.be/abc> and https://other.com/?si=keep"
+        );
+        assert_eq!(
+            clean_urls("[x](https://www.spotify.com/t?si=1&fbclid=2)\nno link é"),
+            "[x](https://www.spotify.com/t)\nno link é"
+        );
+        assert_eq!(clean_urls("https://ex.com/plain"), "https://ex.com/plain");
+
+        let mut body = json(r#"{"content":"https://a.com/?gclid=1"}"#);
+        ClearUrls.on_request_body("PATCH", "/api/v9/channels/1/messages/2", &mut body);
+        assert_eq!(body["content"], "https://a.com/");
+    }
+
+    #[test]
+    fn keyword_logger_logs_matches_from_others() {
+        let path = temp_log("keywords");
+        let cfg: Config = toml::from_str("[KeywordLogger]\nkeywords = [\"Rust\", \"\"]\n").unwrap();
+        let logger = KeywordLogger::open(&path, Arc::new(RwLock::new(cfg))).unwrap();
+        logger.on_gateway_event("READY", &json(r#"{"user":{"id":"me"}}"#));
+        let msg = |author: &str, content: &str| {
+            json(&format!(
+                r#"{{"id":"1","channel_id":"c","content":"{content}","author":{{"id":"{author}","username":"{author}"}}}}"#
+            ))
+        };
+        logger.on_gateway_event("MESSAGE_CREATE", &msg("them", "I love RUST"));
+        logger.on_gateway_event("MESSAGE_CREATE", &msg("me", "rust rust"));
+        logger.on_gateway_event("MESSAGE_CREATE", &msg("them", "nothing here"));
+
+        let log = std::fs::read_to_string(&path).unwrap();
+        let entries: Vec<Value> = log.lines().map(json).collect();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["keyword"], "Rust");
+        assert_eq!(entries[0]["author"], "them");
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn relationship_notifier_names_removals_and_spots_our_own() {
+        let path = temp_log("relationships");
+        let n = RelationshipNotifier::open(&path).unwrap();
+        n.on_gateway_event(
+            "READY",
+            &json(r#"{"users":[{"id":"u1","username":"amy"}],
+                      "relationships":[{"id":"u1","type":1},{"id":"u2","type":1,"user":{"id":"u2","username":"bo"}}],
+                      "guilds":[{"id":"g1","properties":{"name":"Rustaceans"}}]}"#),
+        );
+        n.on_gateway_event("RELATIONSHIP_REMOVE", &json(r#"{"id":"u1","type":1}"#));
+        n.on_request("DELETE", "/api/v9/users/@me/relationships/u2");
+        n.on_gateway_event("RELATIONSHIP_REMOVE", &json(r#"{"id":"u2","type":1}"#));
+        n.on_gateway_event("GUILD_DELETE", &json(r#"{"id":"g1","unavailable":true}"#)); // outage: ignored
+        n.on_gateway_event("GUILD_DELETE", &json(r#"{"id":"g1"}"#));
+
+        let log = std::fs::read_to_string(&path).unwrap();
+        let e: Vec<Value> = log.lines().map(json).collect();
+        assert_eq!(e.len(), 3);
+        assert_eq!(
+            (&e[0]["name"], &e[0]["type"], &e[0]["by_you"]),
+            (&json(r#""amy""#), &json(r#""friend""#), &json("false"))
+        );
+        assert_eq!(
+            (&e[1]["name"], &e[1]["by_you"]),
+            (&json(r#""bo""#), &json("true"))
+        );
+        assert_eq!(
+            (&e[2]["event"], &e[2]["name"]),
+            (&json(r#""guild_remove""#), &json(r#""Rustaceans""#))
+        );
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn ignore_activities_keeps_custom_status() {
+        let presence = json(
+            r#"{"user":{"id":"1"},"activities":[{"type":0,"name":"Game"},{"type":4,"state":"hi"}]}"#,
+        );
+        let Action::Replace(d) = IgnoreActivities.on_gateway_event("PRESENCE_UPDATE", &presence)
+        else {
+            panic!("expected the game to be stripped");
+        };
+        assert_eq!(d["activities"], json(r#"[{"type":4,"state":"hi"}]"#));
+
+        // Nested presences (READY_SUPPLEMENTAL) are stripped too.
+        let supp = json(r#"{"merged_presences":{"friends":[{"activities":[{"type":2}]}]}}"#);
+        let Action::Replace(d) = IgnoreActivities.on_gateway_event("READY_SUPPLEMENTAL", &supp)
+        else {
+            panic!("expected nested activities to be stripped");
+        };
+        assert_eq!(
+            d["merged_presences"]["friends"][0]["activities"],
+            json("[]")
+        );
+
+        // Nothing to strip, or an unrelated event → untouched.
+        assert!(matches!(
+            IgnoreActivities.on_gateway_event("PRESENCE_UPDATE", &json(r#"{"activities":[]}"#)),
+            Action::Pass
+        ));
+        assert!(matches!(
+            IgnoreActivities.on_gateway_event("MESSAGE_CREATE", &presence),
+            Action::Pass
+        ));
     }
 
     #[test]

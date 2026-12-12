@@ -1,7 +1,11 @@
 mod config;
 mod gateway;
+mod install;
 mod launch;
+mod notify;
+mod owner;
 mod plugins;
+mod setup;
 mod trust;
 
 use std::sync::Arc;
@@ -14,11 +18,13 @@ use ferrocord_core::ca::{CertAuthority, Leaf, default_ca_dir};
 use http_body_util::{BodyExt, Full, combinators::BoxBody};
 use hyper::body::{Bytes, Incoming};
 use hyper::client::conn::http1::SendRequest;
+use hyper::header::{CONTENT_LENGTH, CONTENT_TYPE};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use parking_lot::RwLock;
+use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Mutex;
@@ -55,6 +61,8 @@ async fn main() -> anyhow::Result<()> {
                 .with_default_directive(LevelFilter::INFO.into())
                 .from_env_lossy(),
         )
+        // No color codes when ferrocordw sends output to a log file.
+        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()))
         .init();
 
     match std::env::args().nth(1).as_deref() {
@@ -79,6 +87,33 @@ async fn main() -> anyhow::Result<()> {
             let cmd = launch::command(&rest, LISTEN, channel.as_deref())?;
             run_proxy(Some(cmd)).await
         }
+        Some("background") => {
+            // Started hidden at login by `install`: re-wrap any Discord shortcut
+            // its updater replaced, then serve. A failed re-wrap mustn't stop the proxy.
+            let saved = config::load(&config::default_path(&default_ca_dir()?));
+            if let Err(e) = install::reapply(saved.channels()) {
+                tracing::warn!("re-wrapping Discord shortcuts: {e:#}");
+            }
+            run_proxy(None).await
+        }
+        Some("install") => {
+            let cfg_path = config::default_path(&default_ca_dir()?);
+            let Some(channels) = setup::run(&cfg_path, &install::installed())? else {
+                println!("Cancelled; nothing was changed.");
+                return Ok(());
+            };
+            cmd_trust()?;
+            install::install(&channels)?;
+            println!(
+                "\nDone. Ferrocord starts when you log in. Fully quit Discord (tray icon → Quit) \
+                 and open it again so it picks up the new proxy setting."
+            );
+            Ok(())
+        }
+        Some("uninstall") => {
+            install::uninstall()?;
+            cmd_untrust()
+        }
         Some("trust") => cmd_trust(),
         Some("untrust") => cmd_untrust(),
         Some("help" | "-h" | "--help") => {
@@ -100,6 +135,9 @@ fn print_usage() {
          ferrocord                 run the proxy on 127.0.0.1:8080\n  \
          ferrocord launch [canary] run the proxy and start Discord through it\n  \
          \x20                      (channel: stable|canary|ptb, or `-- <cmd>`)\n  \
+         ferrocord install         pick apps and plugins, then trust the CA, start at\n  \
+         \x20                      login and route Discord through Ferrocord (Windows)\n  \
+         ferrocord uninstall       undo `install`\n  \
          ferrocord trust           install the local CA into your trust store\n  \
          ferrocord untrust         remove the local CA from your trust store"
     );
@@ -122,6 +160,23 @@ fn cmd_untrust() -> anyhow::Result<()> {
 }
 
 async fn run_proxy(launch: Option<std::process::Command>) -> anyhow::Result<()> {
+    // Bind first: if a proxy (e.g. the one `install` starts at login) already
+    // holds the port, `launch` just starts the client pointed at it.
+    // shortcut: assumes whatever holds the port is Ferrocord.
+    let listener = match TcpListener::bind(LISTEN).await {
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && launch.is_some() => {
+            if let Some(mut cmd) = launch {
+                tracing::info!(
+                    "proxy already running on {LISTEN}; starting {:?}",
+                    cmd.get_program()
+                );
+                cmd.spawn().context("starting the Discord client")?;
+            }
+            return Ok(());
+        }
+        r => r.with_context(|| format!("listening on {LISTEN}"))?,
+    };
+
     // ring is the crypto provider (matches rcgen). shortcut: ring has no
     // post-quantum key exchange (hence the deprecation); fine for a local proxy.
     #[allow(deprecated)]
@@ -140,7 +195,7 @@ async fn run_proxy(launch: Option<std::process::Command>) -> anyhow::Result<()> 
     let revive = cfg.read().enabled("ReviveDeleted");
     config::watch(cfg_path, cfg.clone());
 
-    let plugins = plugins::all(revive)?;
+    let plugins = plugins::all(revive, cfg.clone())?;
     tracing::info!(
         "loaded plugins: {}",
         plugins
@@ -158,7 +213,6 @@ async fn run_proxy(launch: Option<std::process::Command>) -> anyhow::Result<()> 
         config: cfg,
     });
 
-    let listener = TcpListener::bind(LISTEN).await?;
     tracing::info!("ferrocord listening on {LISTEN} (Ctrl+C to stop)");
 
     if let Some(cmd) = launch {
@@ -169,9 +223,17 @@ async fn run_proxy(launch: Option<std::process::Command>) -> anyhow::Result<()> 
         r = accept_loop(&listener, &shared) => r?,
         // shortcut: Ctrl+C stops accepting and exits, cutting in-flight tunnels;
         // add graceful drain if abrupt disconnects become a problem.
-        _ = tokio::signal::ctrl_c() => tracing::info!("shutting down"),
+        _ = ctrl_c() => tracing::info!("shutting down"),
     }
     Ok(())
+}
+
+/// Ctrl+C. Run hidden (no console) the handler may fail to register; then wait
+/// forever rather than shutting down at once.
+async fn ctrl_c() {
+    if tokio::signal::ctrl_c().await.is_err() {
+        std::future::pending::<()>().await;
+    }
 }
 
 /// Serve while a Discord client we started runs. The launcher stub (e.g.
@@ -195,12 +257,12 @@ async fn serve_with_client(
             let status = status?;
             if started.elapsed() < Duration::from_secs(15) {
                 tracing::info!("launcher exited ({status}); still serving (Ctrl+C to stop)");
-                let _ = tokio::signal::ctrl_c().await;
+                ctrl_c().await;
             } else {
                 tracing::info!("client exited ({status})");
             }
         }
-        _ = tokio::signal::ctrl_c() => tracing::info!("shutting down"),
+        _ = ctrl_c() => tracing::info!("shutting down"),
     }
     Ok(())
 }
@@ -219,20 +281,43 @@ async fn accept_loop(listener: &TcpListener, shared: &Arc<Shared>) -> anyhow::Re
 
 async fn handle(mut client: TcpStream, shared: Arc<Shared>) -> anyhow::Result<()> {
     let (header, leftover) = read_connect_header(&mut client).await?;
+    if is_pac_request(&header) {
+        let body = pac_script();
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/x-ns-proxy-autoconfig\r\n\
+             Content-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        client.write_all(resp.as_bytes()).await?;
+        return Ok(());
+    }
     let target = parse_connect_target(&header)
         .ok_or_else(|| anyhow::anyhow!("not a CONNECT request"))?
         .to_string();
 
-    if is_discord_host(&target) {
-        tracing::info!("intercept → {target}");
-        intercept(client, &target, leftover, &shared).await
-    } else {
+    if !is_discord_host(&target) {
         tracing::debug!("passthrough → {target}");
         passthrough(client, &target, leftover).await
+    } else if let Some(channel) = unchosen_client(&client, &shared.config) {
+        tracing::info!("passthrough ({channel} not chosen at install) → {target}");
+        passthrough(client, &target, leftover).await
+    } else {
+        tracing::info!("intercept → {target}");
+        intercept(client, &target, leftover, &shared).await
     }
 }
 
-/// Raw CONNECT tunnel: shuttle encrypted bytes untouched (non-Discord hosts).
+/// The channel of a Discord client that install didn't choose, whose traffic
+/// we tunnel untouched. `None` (intercept) when no channels are saved or the
+/// program isn't a recognised Discord install (e.g. curl, a custom `launch`).
+fn unchosen_client(client: &TcpStream, config: &RwLock<config::Config>) -> Option<&'static str> {
+    let chosen = config.read().channels()?.to_vec();
+    let channel = owner::channel_of(client.peer_addr().ok()?, client.local_addr().ok()?)?;
+    (!chosen.iter().any(|c| c == channel)).then_some(channel)
+}
+
+/// Raw CONNECT tunnel: shuttle encrypted bytes untouched (non-Discord hosts,
+/// and Discord clients of channels not chosen at install).
 async fn passthrough(mut client: TcpStream, target: &str, leftover: Vec<u8>) -> anyhow::Result<()> {
     let mut upstream = TcpStream::connect(target).await?;
     client
@@ -304,7 +389,7 @@ async fn intercept(
     // across every request we serve on this client connection.
     let (sender, upstream_conn) =
         hyper::client::conn::http1::handshake(TokioIo::new(tls_upstream)).await?;
-    let sender: Arc<Mutex<SendRequest<Incoming>>> = Arc::new(Mutex::new(sender));
+    let sender: Arc<Mutex<SendRequest<ProxyBody>>> = Arc::new(Mutex::new(sender));
     let plugins = shared.plugins.clone();
     let config = shared.config.clone();
 
@@ -334,15 +419,16 @@ async fn proxy_request(
     req: Request<Incoming>,
     plugins: Arc<Vec<Box<dyn Plugin>>>,
     config: Arc<RwLock<config::Config>>,
-    sender: Arc<Mutex<SendRequest<Incoming>>>,
+    sender: Arc<Mutex<SendRequest<ProxyBody>>>,
 ) -> Result<Response<ProxyBody>, BoxError> {
     let method = req.method().as_str().to_owned();
     let path = req.uri().path().to_owned();
     tracing::debug!("rest {method} {}", loggable_path(&path));
 
     match decide(&plugins, &config, &method, &path) {
-        // ReplaceEvent is gateway-only; on REST it never arises, so forward.
-        Action::Pass | Action::ReplaceEvent { .. } => {
+        // ReplaceEvents is gateway-only; on REST it never arises, so forward.
+        Action::Pass | Action::ReplaceEvents(_) => {
+            let req = rewrite_body(req, &plugins, &config, &method, &path).await?;
             // http1 serves one request at a time; the lock serializes sends and
             // drops once the response head arrives (the body streams after).
             let resp = sender.lock().await.send_request(req).await?;
@@ -371,6 +457,60 @@ fn decide(
 ) -> Action {
     let cfg = config.read();
     first_action(plugins, |n| cfg.enabled(n), |p| p.on_request(method, path))
+}
+
+/// JSON bodies up to this size are offered to `on_request_body`; anything else
+/// (uploads, multipart) streams through untouched.
+const MAX_JSON_BODY: u64 = 1 << 20;
+
+/// Buffer a small JSON request body, let every enabled plugin edit it, and
+/// forward the result. Unchanged or unparseable bodies go out byte-for-byte.
+/// shortcut: needs a Content-Length; a chunked JSON body passes unedited.
+async fn rewrite_body(
+    req: Request<Incoming>,
+    plugins: &[Box<dyn Plugin>],
+    config: &RwLock<config::Config>,
+    method: &str,
+    path: &str,
+) -> Result<Request<ProxyBody>, BoxError> {
+    let header = |name| req.headers().get(name).and_then(|v| v.to_str().ok());
+    let is_json = header(CONTENT_TYPE).is_some_and(|ct| ct.starts_with("application/json"));
+    let small = header(CONTENT_LENGTH)
+        .and_then(|n| n.parse::<u64>().ok())
+        .is_some_and(|n| n <= MAX_JSON_BODY);
+    if !(is_json && small) {
+        return Ok(req.map(|b| b.map_err(|e| Box::new(e) as BoxError).boxed()));
+    }
+
+    let (mut parts, body) = req.into_parts();
+    let mut bytes = body.collect().await?.to_bytes();
+    if let Ok(original) = serde_json::from_slice::<Value>(&bytes) {
+        let mut value = original.clone();
+        apply_body_plugins(plugins, config, method, path, &mut value);
+        if value != original {
+            tracing::debug!("rewrote body of {method} {}", loggable_path(path));
+            bytes = Bytes::from(serde_json::to_vec(&value)?);
+            parts.headers.insert(CONTENT_LENGTH, bytes.len().into());
+        }
+    }
+    Ok(Request::from_parts(
+        parts,
+        Full::new(bytes).map_err(|e| match e {}).boxed(),
+    ))
+}
+
+/// Every enabled plugin edits the body in turn (unlike `decide`, no winner).
+fn apply_body_plugins(
+    plugins: &[Box<dyn Plugin>],
+    config: &RwLock<config::Config>,
+    method: &str,
+    path: &str,
+    body: &mut Value,
+) {
+    let cfg = config.read();
+    for p in plugins.iter().filter(|p| cfg.enabled(p.name())) {
+        p.on_request_body(method, path, body);
+    }
 }
 
 /// A response we generate ourselves instead of forwarding one from Discord.
@@ -422,6 +562,30 @@ async fn read_connect_header(client: &mut TcpStream) -> anyhow::Result<(String, 
         }
         buf.extend_from_slice(&tmp[..n]);
     }
+}
+
+/// `GET /proxy.pac`: Windows fetching our proxy auto-config script.
+fn is_pac_request(header: &str) -> bool {
+    header
+        .lines()
+        .next()
+        .is_some_and(|l| l.starts_with("GET /proxy.pac ") || l.starts_with("GET /proxy.pac?"))
+}
+
+/// Proxy auto-config (PAC) script: send only Discord's hosts through us and
+/// everything else direct. `; DIRECT` makes the OS fall back to a direct
+/// connection when the proxy isn't running, so a stopped Ferrocord leaves
+/// Discord (and the rest of the PC) working, just unmodded.
+fn pac_script() -> String {
+    let tests: Vec<String> = DISCORD_DOMAINS
+        .iter()
+        .map(|d| format!("host == \"{d}\" || dnsDomainIs(host, \".{d}\")"))
+        .collect();
+    format!(
+        "function FindProxyForURL(url, host) {{\n  host = host.toLowerCase();\n  \
+         if ({}) return \"PROXY {LISTEN}; DIRECT\";\n  return \"DIRECT\";\n}}\n",
+        tests.join(" ||\n      ")
+    )
 }
 
 /// Extract `host:port` from a `CONNECT host:port HTTP/1.1` request line.
@@ -514,6 +678,21 @@ mod tests {
     }
 
     #[test]
+    fn pac_routes_every_discord_domain_and_defaults_direct() {
+        assert!(is_pac_request(
+            "GET /proxy.pac HTTP/1.1\r\nHost: 127.0.0.1:8080"
+        ));
+        assert!(!is_pac_request("CONNECT discord.com:443 HTTP/1.1"));
+        assert!(!is_pac_request("GET /proxy.pacx HTTP/1.1"));
+        let pac = pac_script();
+        for d in DISCORD_DOMAINS {
+            assert!(pac.contains(&format!("dnsDomainIs(host, \".{d}\")")), "{d}");
+        }
+        assert!(pac.contains("\"PROXY 127.0.0.1:8080; DIRECT\""));
+        assert!(pac.trim_end().ends_with("return \"DIRECT\";\n}"));
+    }
+
+    #[test]
     fn parses_target_and_ignores_rest() {
         let header = "CONNECT discord.com:443 HTTP/1.1\r\nHost: discord.com:443";
         assert_eq!(parse_connect_target(header), Some("discord.com:443"));
@@ -556,6 +735,26 @@ mod tests {
             Action::Pass
         ));
         assert!(matches!(decide(&[], &on, "GET", "/anything"), Action::Pass));
+    }
+
+    struct Tag(&'static str);
+    impl Plugin for Tag {
+        fn name(&self) -> &'static str {
+            self.0
+        }
+        fn on_request_body(&self, _method: &str, _path: &str, body: &mut Value) {
+            body[self.0] = true.into();
+        }
+    }
+
+    #[test]
+    fn every_enabled_plugin_edits_the_body() {
+        let plugins: Vec<Box<dyn Plugin>> =
+            vec![Box::new(Tag("a")), Box::new(Tag("b")), Box::new(Tag("c"))];
+        let cfg = RwLock::new(toml::from_str::<config::Config>("[plugins]\nb = false\n").unwrap());
+        let mut body = serde_json::json!({});
+        apply_body_plugins(&plugins, &cfg, "POST", "/x", &mut body);
+        assert_eq!(body, serde_json::json!({"a": true, "c": true}));
     }
 
     #[test]

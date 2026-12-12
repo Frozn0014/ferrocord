@@ -2,11 +2,14 @@
 //! every 2s for live reload. All plugins stay constructed; the config only gates
 //! dispatch, so toggling one keeps its state (e.g. MessageLogger's cache).
 //!
-//! shortcut: enable/disable only, no per-plugin settings — no built-in plugin
-//! has any yet; add a settings table when one does.
+//! Plugins with settings get their own table named after the plugin, e.g.
+//! `[KeywordLogger] keywords = ["ferrocord"]`; they read it live through the
+//! shared config, so edits apply without a restart.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+
+use anyhow::Context;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -22,6 +25,23 @@ pub fn default_path(ca_dir: &Path) -> PathBuf {
 pub struct Config {
     #[serde(default)]
     plugins: HashMap<String, bool>,
+    #[serde(default, rename = "KeywordLogger")]
+    keyword_logger: KeywordLoggerSettings,
+    #[serde(default)]
+    install: InstallSettings,
+}
+
+/// `[install]`: what `ferrocord install` set up, re-applied at each login.
+#[derive(Deserialize, Default, PartialEq)]
+struct InstallSettings {
+    /// Discord channels whose shortcuts go through Ferrocord.
+    channels: Option<Vec<String>>,
+}
+
+#[derive(Deserialize, Default, PartialEq)]
+struct KeywordLoggerSettings {
+    #[serde(default)]
+    keywords: Vec<String>,
 }
 
 impl Config {
@@ -29,6 +49,60 @@ impl Config {
     /// (or a plugin nobody listed) runs everything.
     pub fn enabled(&self, name: &str) -> bool {
         self.plugins.get(name).copied().unwrap_or(true)
+    }
+
+    /// Words KeywordLogger watches for (matched case-insensitively).
+    pub fn keywords(&self) -> &[String] {
+        &self.keyword_logger.keywords
+    }
+
+    /// Channels chosen at install (`None` before the first interactive install).
+    pub fn channels(&self) -> Option<&[String]> {
+        self.install.channels.as_deref()
+    }
+}
+
+/// The installer's answers, written into `config.toml`.
+pub struct Choices<'a> {
+    pub channels: &'a [String],
+    pub plugins: &'a [(&'a str, bool)],
+    pub keywords: Option<&'a [String]>,
+}
+
+/// Merge `choices` into the config file, keeping every other key. A malformed
+/// file is an error rather than overwritten. The running proxy picks the
+/// change up through `watch`.
+/// shortcut: rewriting drops comments in config.toml; switch to `toml_edit` if
+/// people start keeping hand-written notes there.
+pub fn save(path: &Path, choices: &Choices) -> anyhow::Result<()> {
+    let mut doc: toml::Table = match std::fs::read_to_string(path) {
+        Ok(text) => toml::from_str(&text).with_context(|| format!("reading {}", path.display()))?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => toml::Table::new(),
+        Err(e) => return Err(e.into()),
+    };
+    let plugins = table(&mut doc, "plugins");
+    for (name, on) in choices.plugins {
+        plugins.insert((*name).to_owned(), (*on).into());
+    }
+    table(&mut doc, "install").insert("channels".into(), choices.channels.to_vec().into());
+    if let Some(words) = choices.keywords {
+        table(&mut doc, "KeywordLogger").insert("keywords".into(), words.to_vec().into());
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, toml::to_string(&doc)?)
+        .with_context(|| format!("writing {}", path.display()))
+}
+
+/// `doc[name]` as a table, replacing anything else found there.
+fn table<'a>(doc: &'a mut toml::Table, name: &str) -> &'a mut toml::Table {
+    if !matches!(doc.get(name), Some(toml::Value::Table(_))) {
+        doc.insert(name.to_owned(), toml::Table::new().into());
+    }
+    match doc.get_mut(name) {
+        Some(toml::Value::Table(t)) => t,
+        _ => unreachable!("inserted a table just above"),
     }
 }
 
@@ -83,6 +157,58 @@ mod tests {
         let cfg: Config = toml::from_str("[plugins]\nSilentTyping = false\n").unwrap();
         assert!(!cfg.enabled("SilentTyping")); // listed false → off
         assert!(cfg.enabled("NoTrack")); // absent → on
+    }
+
+    #[test]
+    fn reads_keyword_settings_table() {
+        let cfg: Config =
+            toml::from_str("[plugins]\nNoTrack = true\n\n[KeywordLogger]\nkeywords = [\"rust\"]\n")
+                .unwrap();
+        assert_eq!(cfg.keywords(), ["rust"]);
+        assert!(Config::default().keywords().is_empty());
+    }
+
+    #[test]
+    fn save_merges_choices_and_keeps_other_keys() {
+        let path = std::env::temp_dir().join(format!("ferrocord-cfg-{}.toml", std::process::id()));
+        std::fs::write(
+            &path,
+            "[plugins]\nNoTrack = false\nOther = true\n\n[custom]\nx = 1\n",
+        )
+        .unwrap();
+        let channels = vec!["canary".to_owned()];
+        let words = vec!["rust".to_owned()];
+        save(
+            &path,
+            &Choices {
+                channels: &channels,
+                plugins: &[("NoTrack", true), ("SilentTyping", false)],
+                keywords: Some(&words),
+            },
+        )
+        .unwrap();
+
+        let cfg = read(&path).unwrap();
+        assert!(cfg.enabled("NoTrack") && !cfg.enabled("SilentTyping") && cfg.enabled("Other"));
+        assert_eq!(cfg.channels(), Some(&channels[..]));
+        assert_eq!(cfg.keywords(), ["rust"]);
+        let raw: toml::Table = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(raw["custom"]["x"].as_integer(), Some(1)); // untouched
+
+        std::fs::write(&path, "not [valid").unwrap();
+        assert!(
+            save(
+                &path,
+                &Choices {
+                    channels: &channels,
+                    plugins: &[],
+                    keywords: None
+                }
+            )
+            .is_err()
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "not [valid"); // not clobbered
+        std::fs::remove_file(&path).ok();
     }
 
     #[test]
