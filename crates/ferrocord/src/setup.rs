@@ -14,6 +14,14 @@ use inquire::{Confirm, InquireError, MultiSelect, Text};
 use crate::config::{self, Choices};
 use crate::plugins::CATALOG;
 
+const BANNER: &str = r"
+ _____                                     _
+|  ___|__ _ __ _ __ ___   ___ ___  _ __ __| |
+| |_ / _ \ '__| '__/ _ \ / __/ _ \| '__/ _` |
+|  _|  __/ |  | | | (_) | (_| (_) | | | (_| |
+|_|  \___|_|  |_|  \___/ \___\___/|_|  \__,_|
+";
+
 /// Ask, save, and return the chosen channels; `None` if the user cancelled
 /// (nothing is changed then).
 pub fn run(cfg_path: &Path, installed: &[&'static str]) -> Result<Option<Vec<String>>> {
@@ -38,6 +46,7 @@ pub fn run(cfg_path: &Path, installed: &[&'static str]) -> Result<Option<Vec<Str
         return Ok(Some(saved));
     }
 
+    println!("{BANNER}");
     println!("Ferrocord setup. Space to toggle, Enter to confirm, Esc to cancel.\n");
 
     // 1. Which Discord apps.
