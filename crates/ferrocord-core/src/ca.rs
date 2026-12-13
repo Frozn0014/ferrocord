@@ -82,10 +82,32 @@ impl CertAuthority {
     }
 }
 
-/// Default CA directory: the user's config dir + `ferrocord`.
+/// Default CA directory: the user's *local* config dir + `ferrocord`
+/// (`%LOCALAPPDATA%` on Windows, so the CA key and message logs never roam to a
+/// profile server). Older installs used the roaming dir and are moved over.
 pub fn default_ca_dir() -> Result<PathBuf> {
-    let base = dirs::config_dir().context("no config directory for this platform")?;
-    Ok(base.join("ferrocord"))
+    let local = dirs::config_local_dir().context("no config directory for this platform")?;
+    let roaming = dirs::config_dir().context("no config directory for this platform")?;
+    Ok(migrated(
+        &roaming.join("ferrocord"),
+        &local.join("ferrocord"),
+    ))
+}
+
+/// `new`, after moving `old` there if only `old` exists. If the move fails (a
+/// running proxy still holds its log files open), keep using `old` so the
+/// trusted CA and config stay in use; a later start retries.
+fn migrated(old: &Path, new: &Path) -> PathBuf {
+    let has_ca = |dir: &Path| dir.join("ca-key.pem").exists();
+    if old == new || has_ca(new) || !has_ca(old) {
+        return new.to_path_buf();
+    }
+    if let Some(parent) = new.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    // Another process (login starts two) may move it first, so the key decides, not our rename.
+    let _ = std::fs::rename(old, new);
+    if has_ca(new) { new } else { old }.to_path_buf()
 }
 
 /// The root CA's settings. It does one job, signing the leaves `leaf_for` mints:
@@ -187,6 +209,34 @@ mod tests {
         assert!(pem1.starts_with("-----BEGIN CERTIFICATE-----"));
         assert_eq!(pem1, pem2, "reload must reuse the persisted CA");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn roaming_dir_moves_to_local_once() {
+        let base = temp_dir("migrate");
+        let (old, new) = (base.join("roaming"), base.join("local").join("ferrocord"));
+        assert_eq!(migrated(&old, &new), new); // nothing to move
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("ca-key.pem"), "k").unwrap();
+        assert_eq!(migrated(&old, &new), new);
+        assert!(!old.exists() && new.join("ca-key.pem").exists());
+        std::fs::create_dir_all(&old).unwrap(); // a stale old dir never wins over new
+        assert_eq!(migrated(&old, &new), new);
+        // Moved by another process between our check and our rename: use new.
+        std::fs::write(old.join("ca-key.pem"), "stale").unwrap();
+        assert_eq!(migrated(&old, &new), new);
+        std::fs::remove_dir_all(&base).ok();
+
+        // A new folder without a CA (e.g. the exe unzipped there) can't take the
+        // move, so the old CA stays in use instead of minting an untrusted one.
+        let base = temp_dir("migrate-busy");
+        let (old, new) = (base.join("roaming"), base.join("local"));
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::write(old.join("ca-key.pem"), "k").unwrap();
+        std::fs::write(new.join("ferrocord.exe"), "").unwrap();
+        assert_eq!(migrated(&old, &new), old);
+        std::fs::remove_dir_all(&base).ok();
     }
 
     #[test]

@@ -72,11 +72,13 @@ pub fn run(cfg_path: &Path, installed: &[&'static str]) -> Result<Option<Vec<Str
         .map(|(name, what)| format!("{name}: {what}"))
         .collect();
     let preselected: Vec<usize> = (0..CATALOG.len())
-        .filter(|&i| current.enabled(CATALOG[i].0))
+        .filter(|&i| current.chosen(CATALOG[i].0))
         .collect();
     let Some(picked) = ask(MultiSelect::new("Which plugins do you want?", labels)
         .with_default(&preselected)
         .with_page_size(CATALOG.len())
+        // inquire's built-in keys; spelled out so check/uncheck all is easy to find.
+        .with_help_message("Space: check one   →: check all   ←: uncheck all   Enter: confirm")
         .raw_prompt())?
     else {
         return Ok(None);

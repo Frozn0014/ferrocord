@@ -51,6 +51,12 @@ impl Config {
         self.plugins.get(name).copied().unwrap_or(true)
     }
 
+    /// Whether the config lists the plugin as `true`: the installer's preselection,
+    /// so a fresh install starts with no plugins ticked.
+    pub fn chosen(&self, name: &str) -> bool {
+        self.plugins.get(name) == Some(&true)
+    }
+
     /// Words KeywordLogger watches for (matched case-insensitively).
     pub fn keywords(&self) -> &[String] {
         &self.keyword_logger.keywords
@@ -161,6 +167,11 @@ mod tests {
         let cfg: Config = toml::from_str("[plugins]\nSilentTyping = false\n").unwrap();
         assert!(!cfg.enabled("SilentTyping")); // listed false → off
         assert!(cfg.enabled("NoTrack")); // absent → on
+        // The installer ticks only plugins listed true.
+        let cfg: Config =
+            toml::from_str("[plugins]\nNoTrack = true\nSilentTyping = false\n").unwrap();
+        assert!(cfg.chosen("NoTrack"));
+        assert!(!cfg.chosen("SilentTyping") && !cfg.chosen("ClearURLs"));
     }
 
     #[test]

@@ -2,11 +2,6 @@
 
 **Iron-clad plugins for Discord Phoenix.** Vencord-style plugins for Discord's new native Rust client, written in Rust.
 
-> **Not affiliated with Discord.** Ferrocord is an independent project, not made, endorsed or supported by Discord Inc.
-
-> [!WARNING]
-> Modifying the Discord client or its traffic **breaks Discord's Terms of Service** and can get your account limited or banned. You use Ferrocord at your own risk.
-
 ## How it works
 
 Discord Phoenix is a compiled native app with no JavaScript, DOM or React, so Vencord-style patching can't work on it. Ferrocord works at the network layer instead. It runs as a local HTTPS proxy on `127.0.0.1:47380` between Discord and Discord's servers, decrypts that traffic with a certificate authority created on your PC, and lets plugins pass, change or drop REST requests and gateway events.
@@ -72,11 +67,13 @@ It asks which Discord apps to route through Ferrocord and which plugins to turn 
 ferrocord uninstall
 ```
 
-This restores your Discord shortcuts, removes the login entry and the proxy setting, stops the proxy, and removes the CA. **Run it before deleting the Ferrocord folder.** Otherwise your Discord shortcuts will point at an exe that no longer exists.
+This restores your Discord shortcuts, removes the login entry and the proxy setting, stops the proxy, and removes the CA from Windows' trust store. **Run it before deleting `ferrocord.exe` and `ferrocordw.exe`.** Otherwise your Discord shortcuts will point at an exe that no longer exists.
+
+Uninstall keeps your data folder, `%LOCALAPPDATA%\ferrocord`: your config, the CA key, and the message logs (which hold other people's deleted and edited messages). Delete that folder afterwards to remove them too.
 
 ## Configuration
 
-Settings live in `%APPDATA%\ferrocord\config.toml`. Edits apply live, except `ReviveDeleted`, which needs a proxy restart (rerun `ferrocord install`).
+Settings live in `%LOCALAPPDATA%\ferrocord\config.toml`. Edits apply live, except `ReviveDeleted`, which needs a proxy restart (rerun `ferrocord install`).
 
 ```toml
 [plugins]
@@ -93,7 +90,7 @@ channels = ["canary"]
 
 ## Files
 
-Everything is in `%APPDATA%\ferrocord\`:
+Everything is in `%LOCALAPPDATA%\ferrocord\`:
 
 | File | Contents |
 |---|---|
@@ -121,6 +118,13 @@ Set `$env:RUST_LOG="debug"` for more detailed logs.
 ## Other platforms
 
 Run `ferrocord` to start the proxy, then trust `ca-cert.pem` from your config directory (`~/.config/ferrocord/` on Linux, `~/Library/Application Support/ferrocord/` on macOS) and set your system or client proxy to `http://127.0.0.1:47380`, or to the PAC at `http://127.0.0.1:47380/proxy.pac`. Automatic install isn't supported there yet.
+
+## Disclaimer
+
+> **Not affiliated with Discord.** Ferrocord is an independent project, not made, endorsed or supported by Discord Inc.
+
+> [!WARNING]
+> Modifying the Discord client or its traffic **breaks Discord's Terms of Service** and can get your account limited or banned. You use Ferrocord at your own risk.
 
 ## Privacy
 

@@ -671,35 +671,46 @@ impl Plugin for IgnoreActivities {
         ) {
             return Action::Pass;
         }
-        let mut data = data.clone();
-        if strip_activities(&mut data) {
-            Action::Replace(data)
-        } else {
-            Action::Pass
+        // Look before cloning: these payloads can be megabytes.
+        if !has_activities(data) {
+            return Action::Pass;
         }
+        let mut data = data.clone();
+        strip_activities(&mut data);
+        Action::Replace(data)
+    }
+}
+
+/// Custom statuses (activity type 4) are kept.
+fn is_custom_status(activity: &Value) -> bool {
+    activity.get("type").and_then(Value::as_u64) == Some(4)
+}
+
+/// Any `activities` array in `v` holds something other than a custom status.
+fn has_activities(v: &Value) -> bool {
+    match v {
+        Value::Object(map) => map.iter().any(|(key, child)| match child {
+            Value::Array(list) if key == "activities" => list.iter().any(|a| !is_custom_status(a)),
+            _ => has_activities(child),
+        }),
+        Value::Array(items) => items.iter().any(has_activities),
+        _ => false,
     }
 }
 
 /// Remove every non-custom-status activity from any `activities` array in `v`.
-/// Returns true if anything was removed.
-fn strip_activities(v: &mut Value) -> bool {
+fn strip_activities(v: &mut Value) {
     match v {
         Value::Object(map) => {
-            let mut changed = false;
             for (key, child) in map.iter_mut() {
                 match child {
-                    Value::Array(list) if key == "activities" => {
-                        let before = list.len();
-                        list.retain(|a| a.get("type").and_then(Value::as_u64) == Some(4));
-                        changed |= list.len() != before;
-                    }
-                    _ => changed |= strip_activities(child),
+                    Value::Array(list) if key == "activities" => list.retain(is_custom_status),
+                    _ => strip_activities(child),
                 }
             }
-            changed
         }
-        Value::Array(items) => items.iter_mut().fold(false, |c, i| strip_activities(i) | c),
-        _ => false,
+        Value::Array(items) => items.iter_mut().for_each(strip_activities),
+        _ => {}
     }
 }
 
@@ -1177,6 +1188,15 @@ mod tests {
             IgnoreActivities.on_gateway_event("PRESENCE_UPDATE", &json(r#"{"activities":[]}"#)),
             Action::Pass
         ));
+        for only_status in [
+            r#"{"activities":[{"type":4,"state":"hi"}]}"#,
+            r#"{"merged_presences":{"friends":[{"activities":[{"type":4}]}]}}"#,
+        ] {
+            assert!(matches!(
+                IgnoreActivities.on_gateway_event("PRESENCE_UPDATE", &json(only_status)),
+                Action::Pass
+            ));
+        }
         assert!(matches!(
             IgnoreActivities.on_gateway_event("MESSAGE_CREATE", &presence),
             Action::Pass

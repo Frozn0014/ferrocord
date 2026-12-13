@@ -28,7 +28,6 @@
 use anyhow::{Result, bail};
 
 /// Our login entry's name in the Run key.
-#[cfg(windows)]
 const RUN_NAME: &str = "Ferrocord";
 
 /// Route the chosen Discord `channels` ("stable"/"canary"/"ptb") through
@@ -45,7 +44,7 @@ pub fn install(channels: &[String]) -> Result<()> {
             stub.display()
         );
     }
-    set_pac()?;
+    check_pac()?;
     set_value(
         RUN_KEY,
         RUN_NAME,
@@ -60,7 +59,18 @@ pub fn install(channels: &[String]) -> Result<()> {
         .arg("background")
         .spawn()
         .context("starting the background proxy")?;
-    Ok(())
+    if !proxy_listening(crate::LISTEN) {
+        bail!(
+            "the proxy didn't start listening on {}; see {} (is another program using the port?)",
+            crate::LISTEN,
+            ferrocord_core::ca::default_ca_dir()?
+                .join("proxy.log")
+                .display()
+        );
+    }
+    // Last: once Windows routes Discord to us, Phoenix is offline without the
+    // proxy, so a failure above must not leave this set.
+    set_value(INTERNET_KEY, "AutoConfigURL", &pac_url())
 }
 
 #[cfg(windows)]
@@ -82,21 +92,34 @@ pub fn uninstall() -> Result<()> {
 }
 
 /// The PAC script's address, served by the proxy (see `pac_script` in main).
+/// Wait up to 5s for a `ferrocord.exe` to answer on `addr`.
+#[cfg(windows)]
+fn proxy_listening(addr: &str) -> bool {
+    for _ in 0..25 {
+        if let Ok(stream) = std::net::TcpStream::connect(addr)
+            && let (Ok(local), Ok(remote)) = (stream.local_addr(), stream.peer_addr())
+        {
+            return crate::owner::is_ferrocord(local, remote);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    false
+}
+
 fn pac_url() -> String {
     format!("http://{}/proxy.pac", crate::LISTEN)
 }
 
-/// Point Windows' proxy auto-config at our PAC script, refusing to replace
-/// someone else's (a work or school script would break their network).
+/// Refuse to replace someone else's proxy auto-config script (a work or school
+/// script would break their network). Checked before install changes anything.
 #[cfg(windows)]
-fn set_pac() -> Result<()> {
-    let ours = pac_url();
+fn check_pac() -> Result<()> {
     match get_value(INTERNET_KEY, "AutoConfigURL")? {
-        Some(existing) if !existing.is_empty() && existing != ours => bail!(
+        Some(existing) if !existing.is_empty() && existing != pac_url() => bail!(
             "Windows already uses a proxy auto-config script ({existing}); Ferrocord won't \
              replace it. Remove it in Settings → Network & internet → Proxy, then rerun install"
         ),
-        _ => set_value(INTERNET_KEY, "AutoConfigURL", &ours),
+        _ => Ok(()),
     }
 }
 
@@ -189,6 +212,22 @@ enum Entry {
     },
 }
 
+/// One write [`sync`] makes: a shortcut's new target/arguments (and icon, if it
+/// must change) or a Run value's new command line.
+#[derive(Debug, PartialEq)]
+enum Change {
+    Lnk {
+        path: String,
+        target: String,
+        args: String,
+        icon: Option<String>,
+    },
+    Run {
+        name: String,
+        value: String,
+    },
+}
+
 /// Make Discord's shortcuts and Run entries match `channels`: wrap the chosen
 /// channels' entries (needs `stub`), restore every other wrapped one. Returns
 /// (wrapped, restored); entries already in the right state are left alone.
@@ -199,8 +238,32 @@ fn sync(stub: Option<&std::path::Path>, channels: &[String]) -> Result<(usize, u
         discord_channel(target, &local).is_some_and(|c| channels.iter().any(|w| w == c))
             && is_phoenix(target)
     };
-    let (mut wrapped, mut restored) = (0, 0);
-    for entry in list()? {
+    let stub = stub.map(|s| s.display().to_string());
+    let changes = plan(list()?, stub.as_deref(), wanted);
+    let wrapped = changes.iter().filter(|(wrap, _)| *wrap).count();
+    for (_, change) in &changes {
+        match change {
+            Change::Lnk {
+                path,
+                target,
+                args,
+                icon,
+            } => write_lnk(path, target, args, icon.as_deref())?,
+            Change::Run { name, value } => set_value(RUN_KEY, name, value)?,
+        }
+    }
+    Ok((wrapped, changes.len() - wrapped))
+}
+
+/// The writes that make `entries` match `wanted`, each flagged `true` for a wrap
+/// and `false` for a restore. `stub` is `ferrocordw.exe`; `None` only restores.
+fn plan(
+    entries: Vec<Entry>,
+    stub: Option<&str>,
+    wanted: impl Fn(&str) -> bool,
+) -> Vec<(bool, Change)> {
+    let mut changes = Vec::new();
+    for entry in entries {
         match entry {
             Entry::Lnk {
                 path,
@@ -212,8 +275,16 @@ fn sync(stub: Option<&std::path::Path>, channels: &[String]) -> Result<(usize, u
                     if let Some((t, a)) = unwrap_args(&args)
                         && !wanted(t)
                     {
-                        write_lnk(&path, t, a, None)?;
-                        restored += 1;
+                        let (target, args) = (t.to_owned(), a.to_owned());
+                        changes.push((
+                            false,
+                            Change::Lnk {
+                                path,
+                                target,
+                                args,
+                                icon: None,
+                            },
+                        ));
                     }
                 } else if let Some(stub) = stub
                     && wanted(&target)
@@ -221,9 +292,17 @@ fn sync(stub: Option<&std::path::Path>, channels: &[String]) -> Result<(usize, u
                     // The shortcut's icon would become ferrocordw's (none); keep Discord's.
                     let icon =
                         (icon.is_empty() || icon.starts_with(',')).then(|| format!("{target},0"));
-                    let stub = stub.display().to_string();
-                    write_lnk(&path, &stub, &wrap_args(&target, &args), icon.as_deref())?;
-                    wrapped += 1;
+                    let args = wrap_args(&target, &args);
+                    let target = stub.to_owned();
+                    changes.push((
+                        true,
+                        Change::Lnk {
+                            path,
+                            target,
+                            args,
+                            icon,
+                        },
+                    ));
                 }
             }
             Entry::Run { name, value } if name != RUN_NAME => {
@@ -232,21 +311,20 @@ fn sync(stub: Option<&std::path::Path>, channels: &[String]) -> Result<(usize, u
                     if let Some(original) = rest.strip_prefix(LAUNCH_PREFIX)
                         && !wanted(first_token(original).0)
                     {
-                        set_value(RUN_KEY, &name, original)?;
-                        restored += 1;
+                        let value = original.to_owned();
+                        changes.push((false, Change::Run { name, value }));
                     }
                 } else if let Some(stub) = stub
                     && wanted(prog)
                 {
-                    let value = format!("\"{}\" {}", stub.display(), wrap_args_raw(&value));
-                    set_value(RUN_KEY, &name, &value)?;
-                    wrapped += 1;
+                    let value = format!("\"{stub}\" {}", wrap_args_raw(&value));
+                    changes.push((true, Change::Run { name, value }));
                 }
             }
             Entry::Run { .. } => {}
         }
     }
-    Ok((wrapped, restored))
+    changes
 }
 
 /// What a wrapped command line starts with after the stub's path.
@@ -439,6 +517,15 @@ mod tests {
 
     const LOCAL: &str = r"C:\Users\amy\AppData\Local";
 
+    #[cfg(windows)]
+    #[test]
+    fn port_held_by_another_program_is_not_our_proxy() {
+        // The test runner (not ferrocord.exe) holds the port: install must not set the PAC.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        assert!(!proxy_listening(&addr));
+    }
+
     #[test]
     fn recognises_discord_clients_only() {
         for (t, channel) in [
@@ -498,6 +585,71 @@ mod tests {
             first_token(original).0,
             r"C:\Users\amy\AppData\Local\Discord\Update.exe"
         );
+    }
+
+    #[test]
+    fn plan_wraps_wanted_restores_the_rest_and_skips_our_own() {
+        let stub = r"C:\bin\ferrocordw.exe";
+        let canary = r"C:\L\DiscordCanary\DiscordCanary.exe";
+        let stable = r"C:\L\Discord\Update.exe";
+        let lnk = |path: &str, target: &str, args: &str, icon: &str| Entry::Lnk {
+            path: path.into(),
+            target: target.into(),
+            args: args.into(),
+            icon: icon.into(),
+        };
+        let run = |name: &str, value: &str| Entry::Run {
+            name: name.into(),
+            value: value.into(),
+        };
+        let entries = || {
+            vec![
+                lnk("a.lnk", canary, "", ""),                            // wanted: wrap
+                lnk("b.lnk", stub, &wrap_args(stable, "-x"), "i,0"),     // unwanted: restore
+                lnk("c.lnk", stub, &wrap_args(canary, ""), "i,0"),       // already wrapped
+                run(RUN_NAME, &format!("\"{stub}\" background")),        // ours: never touched
+                run("Discord", &format!("\"{stable}\" --processStart")), // unwanted, unwrapped
+                run("DiscordCanary", &format!("\"{canary}\" -m")),       // wanted: wrap
+            ]
+        };
+        let wanted = |t: &str| t == canary;
+
+        let changes = plan(entries(), Some(stub), wanted);
+        assert_eq!(
+            changes,
+            vec![
+                (
+                    true,
+                    Change::Lnk {
+                        path: "a.lnk".into(),
+                        target: stub.into(),
+                        args: wrap_args(canary, ""),
+                        icon: Some(format!("{canary},0")),
+                    }
+                ),
+                (
+                    false,
+                    Change::Lnk {
+                        path: "b.lnk".into(),
+                        target: stable.into(),
+                        args: "-x".into(),
+                        icon: None,
+                    }
+                ),
+                (
+                    true,
+                    Change::Run {
+                        name: "DiscordCanary".into(),
+                        value: format!("\"{stub}\" launch -- \"{canary}\" -m"),
+                    }
+                ),
+            ]
+        );
+
+        // Uninstall (no stub, nothing wanted) only restores what we wrapped.
+        let undo = plan(entries(), None, |_| false);
+        assert_eq!(undo.len(), 2);
+        assert!(undo.iter().all(|(wrap, _)| !wrap));
     }
 
     #[test]

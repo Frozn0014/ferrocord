@@ -99,11 +99,16 @@ async fn main() -> anyhow::Result<()> {
         }
         Some("background") => {
             // Started hidden at login by `install`: re-wrap any Discord shortcut
-            // its updater replaced, then serve. A failed re-wrap mustn't stop the proxy.
+            // its updater replaced, alongside serving, so PowerShell's slow start
+            // doesn't keep the proxy (and Phoenix) offline. A failed re-wrap
+            // mustn't stop the proxy.
             let saved = config::load(&config::default_path(&default_ca_dir()?));
-            if let Err(e) = install::reapply(saved.channels()) {
-                tracing::warn!("re-wrapping Discord shortcuts: {e:#}");
-            }
+            let channels = saved.channels().map(<[String]>::to_vec);
+            tokio::task::spawn_blocking(move || {
+                if let Err(e) = install::reapply(channels.as_deref()) {
+                    tracing::warn!("re-wrapping Discord shortcuts: {e:#}");
+                }
+            });
             run_proxy(None).await
         }
         Some("install") => cmd_install(),
@@ -312,7 +317,10 @@ async fn accept_loop(listener: &TcpListener, shared: &Arc<Shared>) -> anyhow::Re
 }
 
 async fn handle(mut client: TcpStream, shared: Arc<Shared>) -> anyhow::Result<()> {
-    let (header, leftover) = read_connect_header(&mut client).await?;
+    // Closed without a byte: `launch` probing who holds the port. Not an error.
+    let Some((header, leftover)) = read_connect_header(&mut client).await? else {
+        return Ok(());
+    };
     if is_pac_request(&header) {
         let body = pac_script();
         let resp = format!(
@@ -578,20 +586,24 @@ fn server_config(provider: Arc<CryptoProvider>, leaf: &Leaf) -> anyhow::Result<S
 }
 
 /// Read until the end of the HTTP header (`\r\n\r\n`). Returns the header text
-/// and any bytes that arrived after it.
-async fn read_connect_header(client: &mut TcpStream) -> anyhow::Result<(String, Vec<u8>)> {
+/// and any bytes that arrived after it; `None` if the peer closed before
+/// sending anything.
+async fn read_connect_header(client: &mut TcpStream) -> anyhow::Result<Option<(String, Vec<u8>)>> {
     let mut buf = Vec::with_capacity(1024);
     let mut tmp = [0u8; 1024];
     loop {
         if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
             let header = String::from_utf8_lossy(&buf[..pos]).into_owned();
             let leftover = buf[pos + 4..].to_vec();
-            return Ok((header, leftover));
+            return Ok(Some((header, leftover)));
         }
         if buf.len() > 16 * 1024 {
             anyhow::bail!("CONNECT header too large");
         }
         let n = client.read(&mut tmp).await?;
+        if n == 0 && buf.is_empty() {
+            return Ok(None);
+        }
         if n == 0 {
             anyhow::bail!("connection closed before CONNECT header completed");
         }
@@ -760,6 +772,32 @@ mod tests {
         }
         assert!(pac.contains("\"PROXY 127.0.0.1:47380; DIRECT\""));
         assert!(pac.trim_end().ends_with("return \"DIRECT\";\n}"));
+    }
+
+    #[tokio::test]
+    async fn connect_header_reader_handles_probe_split_and_cut_off() {
+        async fn read(sent: &'static [u8]) -> anyhow::Result<Option<(String, Vec<u8>)>> {
+            let listener = TcpListener::bind("127.0.0.1:0").await?;
+            let addr = listener.local_addr()?;
+            let writer = tokio::spawn(async move {
+                let mut s = TcpStream::connect(addr).await.unwrap();
+                tokio::io::AsyncWriteExt::write_all(&mut s, sent)
+                    .await
+                    .unwrap();
+            });
+            let (mut client, _) = listener.accept().await?;
+            writer.await?;
+            read_connect_header(&mut client).await
+        }
+        // `launch`'s port probe connects and closes without a byte: not an error.
+        assert!(read(b"").await.unwrap().is_none());
+        let (header, rest) = read(b"CONNECT discord.com:443 HTTP/1.1\r\n\r\nTLS")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(header, "CONNECT discord.com:443 HTTP/1.1");
+        assert_eq!(rest, b"TLS");
+        assert!(read(b"CONNECT discord.com:443").await.is_err());
     }
 
     #[test]

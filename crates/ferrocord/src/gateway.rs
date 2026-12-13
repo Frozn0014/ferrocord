@@ -183,6 +183,13 @@ fn dispatch(plugins: &[Box<dyn Plugin>], config: &RwLock<Config>, value: &Value)
         return Action::Pass;
     };
     let data = value.get("d").unwrap_or(&Value::Null);
+    if event == "READY" {
+        // Plugins that are off still learn who you are (and names), so turning
+        // one on live later works; their answer is ignored.
+        for p in plugins.iter().filter(|p| !config.read().enabled(p.name())) {
+            let _ = p.on_gateway_event(event, data);
+        }
+    }
     // Lock only for the on/off check, never while a plugin runs: a plugin that
     // reads the config itself (KeywordLogger) would deadlock behind a waiting writer.
     first_action(
@@ -377,6 +384,31 @@ mod tests {
         let plugins: Vec<Box<dyn Plugin>> = vec![Box::new(Probe(cfg.clone(), free.clone()))];
         dispatch(&plugins, &cfg, &json(r#"{"op":0,"t":"X","d":{}}"#));
         assert!(free.load(Ordering::SeqCst), "dispatch held the config lock");
+    }
+
+    #[test]
+    fn disabled_plugin_still_sees_ready_but_cannot_change_it() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        struct Learner(Arc<AtomicBool>);
+        impl Plugin for Learner {
+            fn name(&self) -> &'static str {
+                "learner"
+            }
+            fn on_gateway_event(&self, event: &str, _data: &Value) -> Action {
+                self.0.store(event == "READY", Ordering::SeqCst);
+                Action::Drop
+            }
+        }
+        let saw = Arc::new(AtomicBool::new(false));
+        let plugins: Vec<Box<dyn Plugin>> = vec![Box::new(Learner(saw.clone()))];
+        let off = RwLock::new(toml::from_str::<Config>("[plugins]\nlearner = false\n").unwrap());
+        let ready = json(r#"{"op":0,"t":"READY","d":{"user":{"id":"me"}}}"#);
+        assert!(matches!(dispatch(&plugins, &off, &ready), Action::Pass));
+        assert!(saw.load(Ordering::SeqCst));
+        saw.store(false, Ordering::SeqCst);
+        let other = json(r#"{"op":0,"t":"MESSAGE_CREATE","d":{}}"#);
+        assert!(matches!(dispatch(&plugins, &off, &other), Action::Pass));
+        assert!(!saw.load(Ordering::SeqCst)); // only READY reaches a disabled plugin
     }
 
     #[test]

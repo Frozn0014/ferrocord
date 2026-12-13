@@ -3,6 +3,9 @@ name = "ferrocord"
 version = "0.1.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
+description = "Vencord-style plugins for Discord Phoenix, as a local HTTPS proxy. Not affiliated with Discord."
+repository = "https://github.com/Frozn0014/ferrocord"
+readme = "../../README.md"
 default-run = "ferrocord"
 
 [dependencies]
