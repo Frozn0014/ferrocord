@@ -26,6 +26,22 @@ pub fn is_ferrocord(local: SocketAddr, remote: SocketAddr) -> bool {
         .is_some_and(|exe| is_ferrocord_exe(&exe))
 }
 
+/// Whether a `ferrocord.exe` answers on `addr`, trying up to `tries` times
+/// 200ms apart (a just-started proxy may not be listening yet).
+pub fn ferrocord_listening(addr: &str, tries: u32) -> bool {
+    for i in 0..tries {
+        if let Ok(stream) = std::net::TcpStream::connect(addr)
+            && let (Ok(local), Ok(remote)) = (stream.local_addr(), stream.peer_addr())
+        {
+            return is_ferrocord(local, remote);
+        }
+        if i + 1 < tries {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+    }
+    false
+}
+
 fn is_ferrocord_exe(path: &str) -> bool {
     path.rsplit(['\\', '/'])
         .next()
@@ -207,5 +223,15 @@ mod tests {
             listener.local_addr().unwrap()
         ));
         drop(client);
+    }
+
+    /// Another program (the test runner) holds the port: not our proxy, so
+    /// install must not set the PAC and launch must not use it.
+    #[cfg(windows)]
+    #[test]
+    fn port_held_by_another_program_is_not_our_proxy() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        assert!(!ferrocord_listening(&addr, 3));
     }
 }

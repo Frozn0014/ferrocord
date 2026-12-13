@@ -1,9 +1,10 @@
 //! Start a Discord client that routes its traffic through Ferrocord (milestone 7).
 //!
-//! We point the client at the proxy with the `HTTPS_PROXY` env var, which the
-//! native Phoenix client honors. An Electron client needs the Chromium
-//! `--proxy-server=` flag instead — add it to your own `launch -- <cmd>`, since
-//! Chromium ignores the env var on Windows.
+//! Phoenix (2.0.101493+) ignores proxy env vars; it is routed by the system PAC
+//! that `install` sets, so for it `launch` just makes sure the proxy runs first.
+//! The `HTTPS_PROXY` env we set only helps programs that read it (curl, a custom
+//! `launch -- <cmd>`). An Electron client needs the Chromium `--proxy-server=`
+//! flag instead; add it to your own `launch -- <cmd>`.
 //!
 //! shortcut: auto-detect is Windows-only. For another OS or a custom install,
 //! pass the client command: `ferrocord launch -- C:\path\to\Discord.exe`.

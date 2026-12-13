@@ -13,7 +13,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use ferrocord::{Action, Plugin};
-use ferrocord_core::ca::default_ca_dir;
 use parking_lot::{Mutex, RwLock};
 use serde_json::{Value, json};
 
@@ -48,8 +47,8 @@ pub const CATALOG: &[(&str, &str)] = &[
 /// Every plugin registered in the running proxy, in dispatch order.
 /// `revive` keeps deleted messages visible in the client (see [`MessageLogger`]);
 /// `config` is the live config, for plugins with settings.
-pub fn all(revive: bool, config: Arc<RwLock<Config>>) -> Result<Vec<Box<dyn Plugin>>> {
-    let dir = default_ca_dir()?;
+/// Logs are written in `dir`.
+pub fn all(dir: &Path, revive: bool, config: Arc<RwLock<Config>>) -> Result<Vec<Box<dyn Plugin>>> {
     // Gateway dispatch stops at the first non-`Pass`, so plugins that only watch
     // events come before ones that rewrite the same events (IgnoreActivities
     // rewrites GUILD_CREATE, which RelationshipNotifier reads for names).
@@ -229,6 +228,10 @@ impl Plugin for MessageLogger {
                         self.remember(data);
                     }
                     let (old, author) = known.unzip();
+                    // Link previews and pins resend the same text: not an edit.
+                    if old.as_deref() == Some(new) {
+                        return Action::Pass;
+                    }
                     self.log.write(&json!({
                         "ts": unix_millis(),
                         "event": "edit",
@@ -656,7 +659,8 @@ impl Plugin for RelationshipNotifier {
 
 /// Hide what other people are playing or listening to. Custom statuses
 /// (activity type 4) stay. Covers live updates, the friend/guild presences
-/// sent after login (READY_SUPPLEMENTAL), and guild member presences.
+/// sent after login (READY_SUPPLEMENTAL), guild member presences and the
+/// member list sidebar.
 struct IgnoreActivities;
 
 impl Plugin for IgnoreActivities {
@@ -667,7 +671,13 @@ impl Plugin for IgnoreActivities {
     fn on_gateway_event(&self, event: &str, data: &Value) -> Action {
         if !matches!(
             event,
-            "PRESENCE_UPDATE" | "READY_SUPPLEMENTAL" | "GUILD_CREATE"
+            "PRESENCE_UPDATE"
+                | "READY_SUPPLEMENTAL"
+                | "GUILD_CREATE"
+                // the member list sidebar (lazy guild subscriptions)
+                | "GUILD_MEMBER_LIST_UPDATE"
+                | "GUILD_MEMBERS_CHUNK"
+                | "PRESENCES_REPLACE"
         ) {
             return Action::Pass;
         }
@@ -1183,6 +1193,19 @@ mod tests {
             json("[]")
         );
 
+        let list = json(
+            r#"{"ops":[{"op":"SYNC","items":[{"member":{"presence":{"activities":[{"type":0},{"type":4}]}}}]}]}"#,
+        );
+        let Action::Replace(d) =
+            IgnoreActivities.on_gateway_event("GUILD_MEMBER_LIST_UPDATE", &list)
+        else {
+            panic!("expected member list activities to be stripped");
+        };
+        assert_eq!(
+            d["ops"][0]["items"][0]["member"]["presence"]["activities"],
+            json(r#"[{"type":4}]"#)
+        );
+
         // Nothing to strip, or an unrelated event → untouched.
         assert!(matches!(
             IgnoreActivities.on_gateway_event("PRESENCE_UPDATE", &json(r#"{"activities":[]}"#)),
@@ -1201,6 +1224,39 @@ mod tests {
             IgnoreActivities.on_gateway_event("MESSAGE_CREATE", &presence),
             Action::Pass
         ));
+    }
+
+    /// The installer saves on/off under CATALOG's names; a plugin missing from
+    /// it would ignore an unticked box (absent means on).
+    #[test]
+    fn every_plugin_is_in_the_installer_catalog() {
+        let dir = std::env::temp_dir().join(format!("ferrocord-all-{}", std::process::id()));
+        let plugins = all(&dir, false, Arc::new(RwLock::new(Config::default()))).unwrap();
+        for p in &plugins {
+            assert!(
+                CATALOG.iter().any(|(n, _)| *n == p.name()),
+                "{} missing from CATALOG",
+                p.name()
+            );
+        }
+        // Every catalog entry is a plugin, except the ReviveDeleted switch.
+        assert_eq!(CATALOG.len(), plugins.len() + 1);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn unchanged_text_is_not_logged_as_an_edit() {
+        let path = temp_log("same");
+        let logger = MessageLogger::open(&path, false).unwrap();
+        let msg = r#"{"id":"4","channel_id":"c","content":"see https://a.com","author":{"username":"ben"}}"#;
+        logger.on_gateway_event("MESSAGE_CREATE", &json(msg));
+        logger.on_gateway_event("MESSAGE_UPDATE", &json(msg)); // embed resolved
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap_or_default()
+                .is_empty()
+        );
+        std::fs::remove_file(&path).ok();
     }
 
     #[test]

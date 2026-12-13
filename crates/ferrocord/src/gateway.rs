@@ -9,6 +9,7 @@
 //! decoded; `encoding=etf` is forwarded byte-for-byte without dispatch. Add an
 //! ETF codec if a target client defaults to it.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
@@ -88,6 +89,15 @@ where
             msg = client_rx.next() => {
                 let Some(msg) = msg else { break };
                 let msg = msg?;
+                // A session from before this proxy started: plugins never saw its
+                // READY (your id, names). Refuse the resume so the client logs in
+                // afresh; Discord hasn't heard from it yet, so IDENTIFY follows here.
+                if json && !SEEN_READY.load(Ordering::Relaxed) && is_resume(&msg) {
+                    tracing::info!("refusing a resume from before this proxy started");
+                    let compressed = target.contains("compress=");
+                    client_tx.send(reencode(&mut codec, br#"{"op":9,"d":false}"#, compressed)?).await?;
+                    continue;
+                }
                 let close = msg.is_close();
                 upstream_tx.send(msg).await?;
                 if close {
@@ -184,6 +194,7 @@ fn dispatch(plugins: &[Box<dyn Plugin>], config: &RwLock<Config>, value: &Value)
     };
     let data = value.get("d").unwrap_or(&Value::Null);
     if event == "READY" {
+        SEEN_READY.store(true, Ordering::Relaxed);
         // Plugins that are off still learn who you are (and names), so turning
         // one on live later works; their answer is ignored.
         for p in plugins.iter().filter(|p| !config.read().enabled(p.name())) {
@@ -197,6 +208,18 @@ fn dispatch(plugins: &[Box<dyn Plugin>], config: &RwLock<Config>, value: &Value)
         |n| config.read().enabled(n),
         |p| p.on_gateway_event(event, data),
     )
+}
+
+/// Whether any gateway connection in this process has seen a READY.
+static SEEN_READY: AtomicBool = AtomicBool::new(false);
+
+/// A client RESUME (op 6). Client→Discord frames are plain JSON text.
+fn is_resume(msg: &Message) -> bool {
+    let Message::Text(t) = msg else {
+        return false;
+    };
+    serde_json::from_str::<Value>(t.as_str())
+        .is_ok_and(|v| v.get("op").and_then(Value::as_u64) == Some(6))
 }
 
 fn reencode(codec: &mut Codec, bytes: &[u8], compressed: bool) -> Result<Message> {
@@ -409,6 +432,18 @@ mod tests {
         let other = json(r#"{"op":0,"t":"MESSAGE_CREATE","d":{}}"#);
         assert!(matches!(dispatch(&plugins, &off, &other), Action::Pass));
         assert!(!saw.load(Ordering::SeqCst)); // only READY reaches a disabled plugin
+    }
+
+    #[test]
+    fn spots_client_resume_only() {
+        let text = |s: &str| Message::text(s.to_owned());
+        assert!(is_resume(&text(
+            r#"{"op":6,"d":{"token":"t","session_id":"s","seq":5}}"#
+        )));
+        assert!(!is_resume(&text(r#"{"op":2,"d":{}}"#))); // identify
+        assert!(!is_resume(&text(r#"{"op":1,"d":5}"#))); // heartbeat
+        assert!(!is_resume(&text("not json")));
+        assert!(!is_resume(&Message::binary(vec![6u8])));
     }
 
     #[test]

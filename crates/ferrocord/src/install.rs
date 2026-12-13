@@ -7,16 +7,17 @@
 //!    updater can recreate its shortcuts and its own Run entry.
 //! 2. Every Discord shortcut (Start menu, desktop, taskbar pins) and Discord's
 //!    own Run entry are wrapped to start `ferrocordw launch -- <original command>`.
-//!    `launch` reuses the running proxy (or starts one) and sets `HTTPS_PROXY`.
+//!    `launch` reuses the running proxy (or starts one), so opening Discord
+//!    brings the proxy up first.
 //! 3. Windows' proxy auto-config (`AutoConfigURL`) points at the PAC script the
-//!    proxy serves, which sends only Discord's hosts through Ferrocord. Phoenix
-//!    (2.0.101493+) ignores `HTTPS_PROXY` but follows this system setting. If the
+//!    proxy serves, which sends only Discord's hosts through Ferrocord. This is
+//!    how Phoenix is routed: it (2.0.101493+) ignores `HTTPS_PROXY`. If the
 //!    proxy isn't running, other apps go direct, but Phoenix stays offline, which
 //!    is why step 2 makes opening Discord start the proxy first.
 //!
 //! The original command is kept inside the wrapped one, so uninstall restores it
 //! exactly without a backup file. Only Phoenix installs (`launcher_settings.toml`
-//! says `phoenix`) are wrapped: an Electron client ignores `HTTPS_PROXY`.
+//! says `phoenix`) are wrapped.
 //!
 //! Shortcuts and the registry are read and written through PowerShell
 //! (`WScript.Shell` for `.lnk` files); values travel in env vars, never spliced
@@ -44,7 +45,6 @@ pub fn install(channels: &[String]) -> Result<()> {
             stub.display()
         );
     }
-    check_pac()?;
     set_value(
         RUN_KEY,
         RUN_NAME,
@@ -59,7 +59,8 @@ pub fn install(channels: &[String]) -> Result<()> {
         .arg("background")
         .spawn()
         .context("starting the background proxy")?;
-    if !proxy_listening(crate::LISTEN) {
+    // Up to 5s for the new proxy to answer.
+    if !crate::owner::ferrocord_listening(crate::LISTEN, 25) {
         bail!(
             "the proxy didn't start listening on {}; see {} (is another program using the port?)",
             crate::LISTEN,
@@ -92,28 +93,14 @@ pub fn uninstall() -> Result<()> {
 }
 
 /// The PAC script's address, served by the proxy (see `pac_script` in main).
-/// Wait up to 5s for a `ferrocord.exe` to answer on `addr`.
-#[cfg(windows)]
-fn proxy_listening(addr: &str) -> bool {
-    for _ in 0..25 {
-        if let Ok(stream) = std::net::TcpStream::connect(addr)
-            && let (Ok(local), Ok(remote)) = (stream.local_addr(), stream.peer_addr())
-        {
-            return crate::owner::is_ferrocord(local, remote);
-        }
-        std::thread::sleep(std::time::Duration::from_millis(200));
-    }
-    false
-}
-
 fn pac_url() -> String {
     format!("http://{}/proxy.pac", crate::LISTEN)
 }
 
 /// Refuse to replace someone else's proxy auto-config script (a work or school
-/// script would break their network). Checked before install changes anything.
+/// script would break their network). `cmd_install` checks it before changing anything.
 #[cfg(windows)]
-fn check_pac() -> Result<()> {
+pub fn check_pac() -> Result<()> {
     match get_value(INTERNET_KEY, "AutoConfigURL")? {
         Some(existing) if !existing.is_empty() && existing != pac_url() => bail!(
             "Windows already uses a proxy auto-config script ({existing}); Ferrocord won't \
@@ -157,6 +144,11 @@ pub fn installed() -> Vec<&'static str> {
 #[cfg(not(windows))]
 pub fn install(_channels: &[String]) -> Result<()> {
     bail!("`ferrocord install` is Windows-only for now; use `ferrocord launch -- <cmd>`")
+}
+
+#[cfg(not(windows))]
+pub fn check_pac() -> Result<()> {
+    Ok(())
 }
 
 #[cfg(not(windows))]
@@ -516,15 +508,6 @@ mod tests {
     use super::*;
 
     const LOCAL: &str = r"C:\Users\amy\AppData\Local";
-
-    #[cfg(windows)]
-    #[test]
-    fn port_held_by_another_program_is_not_our_proxy() {
-        // The test runner (not ferrocord.exe) holds the port: install must not set the PAC.
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap().to_string();
-        assert!(!proxy_listening(&addr));
-    }
 
     #[test]
     fn recognises_discord_clients_only() {

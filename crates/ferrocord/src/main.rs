@@ -131,6 +131,8 @@ async fn main() -> anyhow::Result<()> {
 }
 
 fn cmd_install() -> anyhow::Result<()> {
+    // Before anything changes (config, CA), refuse to replace someone else's PAC.
+    install::check_pac()?;
     let cfg_path = config::default_path(&default_ca_dir()?);
     let Some(channels) = setup::run(&cfg_path, &install::installed())? else {
         println!("Cancelled; nothing was changed.");
@@ -194,24 +196,13 @@ fn cmd_untrust() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Connect to the busy port and ask Windows who owns the other end.
-async fn port_held_by_ferrocord() -> bool {
-    let Ok(stream) = tokio::net::TcpStream::connect(LISTEN).await else {
-        return false;
-    };
-    match (stream.local_addr(), stream.peer_addr()) {
-        (Ok(local), Ok(remote)) => owner::is_ferrocord(local, remote),
-        _ => false,
-    }
-}
-
 async fn run_proxy(launch: Option<std::process::Command>) -> anyhow::Result<()> {
     // Bind first: if a proxy (e.g. the one `install` starts at login) already
     // holds the port, `launch` just starts the client pointed at it, but only
     // if the holder is `ferrocord.exe`: anything else would get Discord's traffic.
     let listener = match TcpListener::bind(LISTEN).await {
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && launch.is_some() => {
-            if !port_held_by_ferrocord().await {
+            if !owner::ferrocord_listening(LISTEN, 1) {
                 anyhow::bail!(
                     "{LISTEN} is in use by a program that isn't Ferrocord; not starting Discord \
                      through it. Close that program (netstat -ano | findstr {LISTEN} shows its PID)"
@@ -247,7 +238,7 @@ async fn run_proxy(launch: Option<std::process::Command>) -> anyhow::Result<()> 
     let revive = cfg.read().enabled("ReviveDeleted");
     config::watch(cfg_path, cfg.clone());
 
-    let plugins = plugins::all(revive, cfg.clone())?;
+    let plugins = plugins::all(&ca_dir, revive, cfg.clone())?;
     tracing::info!(
         "loaded plugins: {}",
         plugins
@@ -470,15 +461,18 @@ async fn proxy_request(
             let req = rewrite_body(req, &plugins, &config, &method, &path).await?;
             // http1 serves one request at a time; the lock serializes sends and
             // drops once the response head arrives (the body streams after).
-            let resp = sender.lock().await.send_request(req).await?;
+            let mut sender = sender.lock().await;
+            // send_request errors if the connection is still finishing the last response.
+            sender.ready().await?;
+            let resp = sender.send_request(req).await?;
             Ok(resp.map(|b| b.map_err(|e| Box::new(e) as BoxError).boxed()))
         }
         Action::Drop => {
-            tracing::debug!("drop {method} {path}");
+            tracing::debug!("drop {method} {}", loggable_path(&path));
             Ok(canned(StatusCode::NO_CONTENT, Bytes::new()))
         }
         Action::Replace(value) => {
-            tracing::debug!("replace {method} {path}");
+            tracing::debug!("replace {method} {}", loggable_path(&path));
             Ok(canned(
                 StatusCode::OK,
                 Bytes::from(serde_json::to_vec(&value)?),
