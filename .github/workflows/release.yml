@@ -44,7 +44,7 @@ jobs:
           shopt -s nullglob
           files=(dist/ferrocord-"$TAG"-*.zip dist/ferrocord-"$TAG"-*.tar.gz)
           [[ ${#files[@]} -eq 1 ]] || { echo "::error::no archive for $TAG built; does the tag match the Cargo.toml version?"; exit 1; }
-          gh release upload "$TAG" "${files[0]}" "${files[0]}.sha256" --clobber --repo "$GITHUB_REPOSITORY"
+          gh release upload "$TAG" "${files[0]}" --clobber --repo "$GITHUB_REPOSITORY"
 
   # Only after every OS has attached its build, so no public release is missing one.
   publish:

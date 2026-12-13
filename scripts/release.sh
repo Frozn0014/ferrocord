@@ -10,8 +10,8 @@
 #   scripts/release.sh --publish --stable  ...as a normal release
 #
 # The version comes from crates/ferrocord/Cargo.toml. Without --publish it only
-# builds dist/ferrocord-v<version>-<os>-<arch>.zip|.tar.gz (+ .sha256), so you
-# can test it first. --publish also requires a clean main branch that matches
+# builds dist/ferrocord-v<version>-<os>-<arch>.zip|.tar.gz, so you can
+# test it first. --publish also requires a clean main branch that matches
 # origin/main; the release stays a draft (visible only to you) until the
 # workflow has attached the builds and published it.
 set -euo pipefail
@@ -78,14 +78,9 @@ else
     archive="$name-$os-$arch.tar.gz"
     (cd dist && tar -czf "$archive" "$name")
 fi
-# macOS has shasum but not always sha256sum; both print "<hash>  <file>".
-if command -v sha256sum >/dev/null; then sha=(sha256sum); else sha=(shasum -a 256); fi
-(cd dist && "${sha[@]}" "$archive" > "$archive.sha256")
-hash=$(cut -d' ' -f1 "dist/$archive.sha256")
 
 echo
 echo "Built dist/$archive"
-echo "SHA-256: $hash"
 
 if ! $publish; then
     echo
@@ -96,8 +91,6 @@ fi
 notes="**Windows:** download \`$name-windows-x64.zip\`, unzip it to a folder you'll keep, and double-click \`ferrocord.exe\`.
 
 **Linux / macOS:** the \`.tar.gz\` builds run the proxy only; there's no automatic install yet (see the README).
-
-Each archive's SHA-256 is in the \`.sha256\` file next to it.
 
 > Modifying the Discord client or its traffic breaks Discord's Terms of Service and can get your account limited or banned."
 
