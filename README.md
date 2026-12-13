@@ -117,7 +117,7 @@ Set `$env:RUST_LOG="debug"` for more detailed logs.
 
 ## Other platforms
 
-Run `ferrocord` to start the proxy, then trust `ca-cert.pem` from your config directory (`~/.config/ferrocord/` on Linux, `~/Library/Application Support/ferrocord/` on macOS) and set your system or client proxy to `http://127.0.0.1:47380`, or to the PAC at `http://127.0.0.1:47380/proxy.pac`. Automatic install isn't supported there yet.
+[Releases](https://github.com/Frozn0014/ferrocord/releases) also have `ferrocord-<version>-linux-x64.tar.gz` and `ferrocord-<version>-macos-arm64.tar.gz` (Apple silicon). Unpack one, run `ferrocord` to start the proxy, then trust `ca-cert.pem` from your config directory (`~/.config/ferrocord/` on Linux, `~/Library/Application Support/ferrocord/` on macOS) and set your system or client proxy to `http://127.0.0.1:47380`, or to the PAC at `http://127.0.0.1:47380/proxy.pac`. Automatic install isn't supported there yet. The macOS build isn't signed, so macOS blocks it at first; run `xattr -d com.apple.quarantine ferrocord ferrocordw` in the unpacked folder.
 
 ## Disclaimer
 

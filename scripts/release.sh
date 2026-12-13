@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
-# Build, check and package a Ferrocord release; with --publish, also tag it and
-# create a draft GitHub release. Run from Git Bash on Windows. The tag push starts
-# the release workflow (.github/workflows/release.yml), which runs this script on a
-# fresh runner, attaches its zip to the draft and publishes it.
+# Build, check and package a Ferrocord release for this OS; with --publish, also
+# tag it and create a draft GitHub release. Run --publish from Git Bash on Windows.
+# The tag push starts the release workflow (.github/workflows/release.yml), which
+# runs this script on fresh Windows, Linux and macOS runners, attaches each
+# archive to the draft and then publishes it.
 #
 #   scripts/release.sh                     build and package only
 #   scripts/release.sh --publish           ...then tag and draft a prerelease
 #   scripts/release.sh --publish --stable  ...as a normal release
 #
 # The version comes from crates/ferrocord/Cargo.toml. Without --publish it only
-# builds dist/ferrocord-v<version>-windows-x64.zip (+ .sha256), so you can test
-# the zip first. --publish also requires a clean main branch that matches
+# builds dist/ferrocord-v<version>-<os>-<arch>.zip|.tar.gz (+ .sha256), so you
+# can test it first. --publish also requires a clean main branch that matches
 # origin/main; the release stays a draft (visible only to you) until the
-# workflow has attached the zip and published it.
+# workflow has attached the builds and published it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -34,7 +35,7 @@ version=$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' crates/ferrocord/Cargo.toml
 tag="v$version"
 
 for f in LICENSE README.md; do
-    [[ -f "$f" ]] || die "$f is missing; it has to ship in the zip"
+    [[ -f "$f" ]] || die "$f is missing; it has to ship in the archive"
 done
 
 if $publish; then
@@ -46,35 +47,57 @@ if $publish; then
     [[ -z "$(git tag --list "$tag")" ]] || die "tag $tag already exists; bump the version in both Cargo.toml files"
 fi
 
-step "cargo fmt --check";     cargo fmt --check
+case "$(uname -s)" in
+    MINGW* | MSYS* | CYGWIN*) os=windows exe=.exe ;;
+    Linux) os=linux exe= ;;
+    Darwin) os=macos exe= ;;
+    *) die "unsupported OS: $(uname -s)" ;;
+esac
+case "$(uname -m)" in
+    x86_64 | amd64) arch=x64 ;;
+    arm64 | aarch64) arch=arm64 ;;
+    *) die "unsupported CPU: $(uname -m)" ;;
+esac
+
+# CI checks formatting on Windows only; do the same.
+if [[ $os == windows ]]; then step "cargo fmt --check"; cargo fmt --check; fi
 step "cargo clippy";          cargo clippy --all-targets --locked -- -D warnings
 step "cargo test";            cargo test --locked
 step "cargo build --release"; cargo build --release --locked -p ferrocord
 
 step "packaging $tag"
 name="ferrocord-$tag"
-zip="$name-windows-x64.zip"
 rm -rf dist
 mkdir -p "dist/$name"
-cp target/release/ferrocord.exe target/release/ferrocordw.exe README.md LICENSE "dist/$name/"
-# Git Bash has no `zip`; Windows' own tar (bsdtar) writes one, picked by the .zip name.
-(cd dist && /c/Windows/System32/tar.exe -a -c -f "$zip" "$name")
-(cd dist && sha256sum "$zip" > "$zip.sha256")
-hash=$(cut -d' ' -f1 "dist/$zip.sha256")
+cp "target/release/ferrocord$exe" "target/release/ferrocordw$exe" README.md LICENSE "dist/$name/"
+if [[ $os == windows ]]; then
+    archive="$name-$os-$arch.zip"
+    # Git Bash has no `zip`; Windows' own tar (bsdtar) writes one, picked by the .zip name.
+    (cd dist && /c/Windows/System32/tar.exe -a -c -f "$archive" "$name")
+else
+    archive="$name-$os-$arch.tar.gz"
+    (cd dist && tar -czf "$archive" "$name")
+fi
+# macOS has shasum but not always sha256sum; both print "<hash>  <file>".
+if command -v sha256sum >/dev/null; then sha=(sha256sum); else sha=(shasum -a 256); fi
+(cd dist && "${sha[@]}" "$archive" > "$archive.sha256")
+hash=$(cut -d' ' -f1 "dist/$archive.sha256")
 
 echo
-echo "Built dist/$zip"
+echo "Built dist/$archive"
 echo "SHA-256: $hash"
 
 if ! $publish; then
     echo
-    echo "Test the zip, then rerun with --publish to tag and release it."
+    echo "Test it, then rerun with --publish to tag and release it."
     exit 0
 fi
 
-notes="Download \`$zip\`, unzip it to a folder you'll keep, and double-click \`ferrocord.exe\`.
+notes="**Windows:** download \`$name-windows-x64.zip\`, unzip it to a folder you'll keep, and double-click \`ferrocord.exe\`.
 
-The SHA-256 is in \`$zip.sha256\`.
+**Linux / macOS:** the \`.tar.gz\` builds run the proxy only; there's no automatic install yet (see the README).
+
+Each archive's SHA-256 is in the \`.sha256\` file next to it.
 
 > Modifying the Discord client or its traffic breaks Discord's Terms of Service and can get your account limited or banned."
 
@@ -82,4 +105,4 @@ step "tag $tag";  git tag -a "$tag" -m "$tag"
 step "push $tag"; git push origin "$tag"
 step "gh release create --draft"
 gh release create "$tag" --draft --title "$tag" --notes "$notes" --generate-notes "${prerelease[@]}"
-printf '\n\033[32mDrafted %s\033[0m; the release workflow attaches the zip and publishes it (see the Actions tab)\n' "$tag"
+printf '\n\033[32mDrafted %s\033[0m; the release workflow attaches the builds and publishes it (see the Actions tab)\n' "$tag"

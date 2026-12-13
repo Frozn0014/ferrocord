@@ -1,14 +1,14 @@
 name: Release
 
-# release.sh --publish pushes the tag and creates a draft release; this builds the
-# zip, attaches it to the draft and publishes it, so no public release lacks its zip.
+# release.sh --publish pushes the tag and creates a draft release; this builds it on
+# Windows, Linux and macOS, attaches each archive to the draft, then publishes it.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: Tag of the draft release to build, attach the zip to and publish (e.g. v0.1.0)
+        description: Tag of the draft release to build, attach the builds to and publish (e.g. v0.1.0)
         required: true
 
 permissions:
@@ -19,8 +19,11 @@ env:
   TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
-  windows:
-    runs-on: windows-latest
+  build:
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     defaults:
       run:
         shell: bash
@@ -32,13 +35,22 @@ jobs:
           persist-credentials: false
       # rustup is preinstalled; no third-party action in a job holding a write token
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
-      # release.sh checks, builds and packages dist/ferrocord-<tag>-windows-x64.zip
+      # release.sh checks, builds and packages dist/ferrocord-<tag>-<os>-<arch>.{zip,tar.gz}
       - run: bash scripts/release.sh
-      - name: Attach the zip and publish the release
+      - name: Attach the build to the draft
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          zip="dist/ferrocord-$TAG-windows-x64.zip"
-          [[ -f "$zip" ]] || { echo "::error::$zip not built; does the tag match the Cargo.toml version?"; exit 1; }
-          gh release upload "$TAG" "$zip" "$zip.sha256" --clobber
-          gh release edit "$TAG" --draft=false
+          shopt -s nullglob
+          files=(dist/ferrocord-"$TAG"-*.zip dist/ferrocord-"$TAG"-*.tar.gz)
+          [[ ${#files[@]} -eq 1 ]] || { echo "::error::no archive for $TAG built; does the tag match the Cargo.toml version?"; exit 1; }
+          gh release upload "$TAG" "${files[0]}" "${files[0]}.sha256" --clobber --repo "$GITHUB_REPOSITORY"
+
+  # Only after every OS has attached its build, so no public release is missing one.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$TAG" --draft=false --repo "$GITHUB_REPOSITORY"
