@@ -4,7 +4,7 @@
 //! endpoints with `204 No Content`, which is exactly what `proxy_request` sends
 //! for `Action::Drop`, so the client sees a normal success.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::Path;
@@ -28,15 +28,29 @@ pub const CATALOG: &[(&str, &str)] = &[
         "replies don't ping the person you reply to",
     ),
     ("ClearURLs", "strip tracking parameters from links you send"),
+    (
+        "TextReplace",
+        "replace text in messages you send ([TextReplace] rules)",
+    ),
     ("MessageLogger", "log deleted and edited messages"),
     (
         "ReviveDeleted",
         "keep deleted messages visible (needs MessageLogger)",
     ),
+    (
+        "EditHistory",
+        "show the old text under edited messages (needs MessageLogger)",
+    ),
+    ("NoBlockedMessages", "hide messages from people you blocked"),
+    ("HideOthersTyping", "don't show when others are typing"),
     ("KeywordLogger", "log messages that mention your keywords"),
     (
         "RelationshipNotifier",
         "log when friends remove you or you lose a server",
+    ),
+    (
+        "FriendOnlineNotifier",
+        "notify you when a friend comes online",
     ),
     (
         "IgnoreActivities",
@@ -52,14 +66,30 @@ pub fn all(dir: &Path, revive: bool, config: Arc<RwLock<Config>>) -> Result<Vec<
     // Gateway dispatch stops at the first non-`Pass`, so plugins that only watch
     // events come before ones that rewrite the same events (IgnoreActivities
     // rewrites GUILD_CREATE, which RelationshipNotifier reads for names).
+    // NoBlockedMessages drops blocked users' MESSAGE_CREATE before the loggers
+    // see it. Request bodies go through every plugin in order: TextReplace
+    // runs before ClearURLs so links it inserts get cleaned too.
     Ok(vec![
         Box::new(NoTrack),
         Box::new(SilentTyping),
         Box::new(NoReplyMention),
+        Box::new(TextReplace {
+            config: config.clone(),
+        }),
         Box::new(ClearUrls),
-        Box::new(KeywordLogger::open(&dir.join("keywords.log"), config)?),
+        Box::new(NoBlockedMessages::default()),
+        Box::new(HideOthersTyping::default()),
+        Box::new(KeywordLogger::open(
+            &dir.join("keywords.log"),
+            config.clone(),
+        )?),
         Box::new(RelationshipNotifier::open(&dir.join("relationships.log"))?),
-        Box::new(MessageLogger::open(&dir.join("messages.log"), revive)?),
+        Box::new(FriendOnlineNotifier::default()),
+        Box::new(MessageLogger::open(
+            &dir.join("messages.log"),
+            revive,
+            config,
+        )?),
         Box::new(IgnoreActivities),
     ])
 }
@@ -112,10 +142,14 @@ impl Plugin for SilentTyping {
 /// into a MESSAGE_UPDATE (prefixed with a marker) instead of being forwarded, so
 /// the client keeps showing the message. It's a ghost — gone server-side, so it
 /// vanishes on reload and acting on it will error — but it stays on screen.
+///
+/// With `EditHistory` on (read live), an edit to someone else's cached message
+/// is shown with its earlier versions as small text under the new one.
 struct MessageLogger {
     cache: Mutex<MessageCache>,
     log: JsonlLog,
     revive: bool,
+    config: Arc<RwLock<Config>>,
     /// Our own user id, from `READY`. Own deletes aren't revived: the client
     /// removes them itself when its REST `DELETE` returns, so a ghost only flickers.
     self_id: Mutex<Option<String>>,
@@ -132,13 +166,18 @@ struct Cached {
     author_id: Option<String>,
     content: String,
     channel_id: String,
+    /// Earlier versions, oldest first (at most [`EDITS_CAP`]), for EditHistory.
+    edits: Vec<String>,
 }
 
 /// Keep at most this many messages cached (~a few MB of text).
 const CACHE_CAP: usize = 10_000;
 
+/// EditHistory shows at most this many earlier versions per message.
+const EDITS_CAP: usize = 5;
+
 impl MessageLogger {
-    fn open(path: &Path, revive: bool) -> Result<Self> {
+    fn open(path: &Path, revive: bool, config: Arc<RwLock<Config>>) -> Result<Self> {
         Ok(Self {
             cache: Mutex::new(MessageCache {
                 by_id: HashMap::new(),
@@ -146,6 +185,7 @@ impl MessageLogger {
             }),
             log: JsonlLog::open(path)?,
             revive,
+            config,
             self_id: Mutex::new(None),
         })
     }
@@ -192,6 +232,7 @@ impl MessageLogger {
                 .map(str::to_owned),
             content: str_field(data, "content").unwrap_or_default().to_owned(),
             channel_id: str_field(data, "channel_id").unwrap_or_default().to_owned(),
+            edits: Vec::new(),
         };
         let mut cache = self.cache.lock();
         // A fresh id joins the eviction queue; an update (same id) just overwrites.
@@ -218,29 +259,50 @@ impl Plugin for MessageLogger {
             "MESSAGE_UPDATE" => {
                 // Partial updates (e.g. embeds resolving) carry no `content`; skip.
                 if let (Some(new), Some(id)) = (str_field(data, "content"), str_field(data, "id")) {
+                    let history = self.config.read().enabled("EditHistory");
+                    let self_id = self.self_id.lock().clone();
                     // An update may carry only some fields (Discord docs), so for a
                     // cached message change just the text and keep its author.
                     let known = self.cache.lock().by_id.get_mut(id).map(|c| {
                         let old = std::mem::replace(&mut c.content, new.to_owned());
-                        (old, c.author.clone())
+                        if old != new {
+                            c.edits.push(old.clone());
+                            if c.edits.len() > EDITS_CAP {
+                                c.edits.remove(0);
+                            }
+                        }
+                        // Not on our own messages: the client edits from the text
+                        // it shows, so the history would end up in the edit box.
+                        let ours = c.author_id.is_some() && c.author_id == self_id;
+                        let shown = (history && !ours && !c.edits.is_empty())
+                            .then(|| with_history(new, &c.edits));
+                        (old, c.author.clone(), shown)
                     });
                     if known.is_none() {
                         self.remember(data);
                     }
-                    let (old, author) = known.unzip();
+                    let (old, author, shown) = match known {
+                        Some((old, author, shown)) => (Some(old), Some(author), shown),
+                        None => (None, None, None),
+                    };
                     // Link previews and pins resend the same text: not an edit.
-                    if old.as_deref() == Some(new) {
-                        return Action::Pass;
+                    if old.as_deref() != Some(new) {
+                        self.log.write(&json!({
+                            "ts": unix_millis(),
+                            "event": "edit",
+                            "id": id,
+                            "channel_id": str_field(data, "channel_id"),
+                            "author": author.unwrap_or_else(|| author_of(data)),
+                            "old": old,
+                            "new": new,
+                        }));
                     }
-                    self.log.write(&json!({
-                        "ts": unix_millis(),
-                        "event": "edit",
-                        "id": id,
-                        "channel_id": str_field(data, "channel_id"),
-                        "author": author.unwrap_or_else(|| author_of(data)),
-                        "old": old,
-                        "new": new,
-                    }));
+                    // Also on same-text updates, or they'd wipe the history shown.
+                    if let Some(content) = shown {
+                        let mut data = data.clone();
+                        data["content"] = Value::String(content);
+                        return Action::Replace(data);
+                    }
                 }
             }
             "MESSAGE_DELETE" => {
@@ -277,6 +339,22 @@ impl Plugin for MessageLogger {
         // Otherwise the logger never alters live traffic.
         Action::Pass
     }
+}
+
+/// `new` followed by each earlier version as a `-# ✏️ …` subtext line, oldest first.
+fn with_history(new: &str, edits: &[String]) -> String {
+    let mut out = new.to_owned();
+    for old in edits {
+        // Subtext covers one line, so fold multi-line versions onto it.
+        let old = old.replace('\n', " ");
+        out.push_str("\n-# ✏️ ");
+        out.push_str(if old.trim().is_empty() {
+            "(empty)"
+        } else {
+            &old
+        });
+    }
+    out
 }
 
 /// True for the endpoint that sends a message: `POST /channels/{id}/messages`.
@@ -329,10 +407,7 @@ impl Plugin for ClearUrls {
     }
 
     fn on_request_body(&self, method: &str, path: &str, body: &mut Value) {
-        let send_or_edit = matches!(method, "POST" | "PATCH")
-            && path.contains("/channels/")
-            && path.contains("/messages");
-        if !send_or_edit {
+        if !is_send_or_edit(method, path) {
             return;
         }
         if let Some(content) = body.get_mut("content")
@@ -343,6 +418,180 @@ impl Plugin for ClearUrls {
                 *content = Value::String(cleaned);
             }
         }
+    }
+}
+
+/// True for sending (`POST …/messages`) or editing (`PATCH …/messages/{id}`) a message.
+fn is_send_or_edit(method: &str, path: &str) -> bool {
+    matches!(method, "POST" | "PATCH") && path.contains("/channels/") && path.contains("/messages")
+}
+
+/// Replace text in messages you send or edit, by the `[TextReplace] rules` in
+/// the config (plain text, applied in order, read live).
+struct TextReplace {
+    config: Arc<RwLock<Config>>,
+}
+
+impl Plugin for TextReplace {
+    fn name(&self) -> &'static str {
+        "TextReplace"
+    }
+
+    fn on_request_body(&self, method: &str, path: &str, body: &mut Value) {
+        if !is_send_or_edit(method, path) {
+            return;
+        }
+        let Some(content) = body.get_mut("content") else {
+            return;
+        };
+        let Some(text) = content.as_str() else {
+            return;
+        };
+        let mut out = text.to_owned();
+        for rule in self.config.read().replacements() {
+            if !rule.find.is_empty() {
+                out = out.replace(&rule.find, &rule.replace);
+            }
+        }
+        if out != text {
+            *content = Value::String(out);
+        }
+    }
+}
+
+/// Hide new messages from people you blocked (relationship type 2), instead of
+/// the client's "blocked message" row, and strip them from the history the
+/// client loads over REST (`GET …/channels/{id}/messages`) on open or reload.
+#[derive(Default)]
+struct NoBlockedMessages {
+    blocked: Mutex<HashSet<String>>,
+}
+
+impl Plugin for NoBlockedMessages {
+    fn name(&self) -> &'static str {
+        "NoBlockedMessages"
+    }
+
+    fn on_gateway_event(&self, event: &str, data: &Value) -> Action {
+        let kind = data.get("type").and_then(Value::as_u64);
+        match event {
+            "READY" => {
+                *self.blocked.lock() = relationships(data)
+                    .filter(|r| r.get("type").and_then(Value::as_u64) == Some(2))
+                    .filter_map(|r| str_field(r, "id").map(str::to_owned))
+                    .collect();
+            }
+            // Blocking a friend arrives as an ADD of type 2; unblocking as a REMOVE.
+            "RELATIONSHIP_ADD" | "RELATIONSHIP_UPDATE" => {
+                if let Some(id) = str_field(data, "id") {
+                    let mut blocked = self.blocked.lock();
+                    if kind == Some(2) {
+                        blocked.insert(id.to_owned());
+                    } else {
+                        blocked.remove(id);
+                    }
+                }
+            }
+            "RELATIONSHIP_REMOVE" => {
+                if let Some(id) = str_field(data, "id") {
+                    self.blocked.lock().remove(id);
+                }
+            }
+            "MESSAGE_CREATE" => {
+                let author = data.get("author").and_then(|a| str_field(a, "id"));
+                if author.is_some_and(|id| self.blocked.lock().contains(id)) {
+                    return Action::Drop;
+                }
+            }
+            _ => {}
+        }
+        Action::Pass
+    }
+
+    fn wants_response(&self, method: &str, path: &str) -> bool {
+        method == "GET" && path.contains("/channels/") && path.ends_with("/messages")
+    }
+
+    // A short page makes the client think it reached the channel's start and
+    // stop loading, so ask Discord for the maximum and trim back after filtering.
+    // shortcut: a 100-message window that is nearly all blocked still comes back
+    // short; page past it if that bites.
+    fn on_request_query(&self, method: &str, path: &str, query: &mut String) {
+        if !self.wants_response(method, path)
+            || !scrolls_back(query)
+            || self.blocked.lock().is_empty()
+        {
+            return;
+        }
+        let mut parts: Vec<&str> = query
+            .split('&')
+            .filter(|p| !p.is_empty() && !p.starts_with("limit="))
+            .collect();
+        parts.push("limit=100");
+        *query = parts.join("&");
+    }
+
+    fn on_response_body(&self, _method: &str, _path: &str, query: &str, body: &mut Value) {
+        let blocked = self.blocked.lock();
+        if let Some(messages) = body.as_array_mut() {
+            let before = messages.len();
+            messages.retain(|m| {
+                let author = m.get("author").and_then(|a| str_field(a, "id"));
+                !author.is_some_and(|id| blocked.contains(id))
+            });
+            if scrolls_back(query) {
+                // Newest first, so this keeps the page right below the client's cursor.
+                let limit = query_param(query, "limit")
+                    .and_then(|l| l.parse().ok())
+                    .unwrap_or(50); // Discord's default
+                messages.truncate(limit);
+            }
+            tracing::debug!(
+                "NoBlockedMessages: history {before} → {} ({} blocked users)",
+                messages.len(),
+                blocked.len()
+            );
+        } else {
+            tracing::debug!("NoBlockedMessages: history response isn't a list");
+        }
+    }
+}
+
+/// A history request for the latest messages or those `before` an id. `around`
+/// and `after` windows sit elsewhere, so a bigger limit would shift them.
+fn scrolls_back(query: &str) -> bool {
+    query_param(query, "around").is_none() && query_param(query, "after").is_none()
+}
+
+fn query_param<'a>(query: &'a str, key: &str) -> Option<&'a str> {
+    query
+        .split('&')
+        .find_map(|p| p.strip_prefix(key)?.strip_prefix('='))
+}
+
+/// Hide the "X is typing…" indicator for everyone else.
+#[derive(Default)]
+struct HideOthersTyping {
+    self_id: Mutex<Option<String>>,
+}
+
+impl Plugin for HideOthersTyping {
+    fn name(&self) -> &'static str {
+        "HideOthersTyping"
+    }
+
+    fn on_gateway_event(&self, event: &str, data: &Value) -> Action {
+        match event {
+            "READY" => *self.self_id.lock() = ready_user_id(data),
+            "TYPING_START" => {
+                let user = str_field(data, "user_id");
+                if !(user.is_some() && user == self.self_id.lock().as_deref()) {
+                    return Action::Drop;
+                }
+            }
+            _ => {}
+        }
+        Action::Pass
     }
 }
 
@@ -538,8 +787,7 @@ impl RelationshipNotifier {
     }
 
     fn learn_user(&self, id: Option<&str>, user: Option<&Value>) {
-        let name =
-            user.and_then(|u| str_field(u, "global_name").or_else(|| str_field(u, "username")));
+        let name = user.and_then(display_name);
         if let (Some(id), Some(name)) = (id.or_else(|| user.and_then(|u| str_field(u, "id"))), name)
         {
             self.names.lock().insert(id.to_owned(), name.to_owned());
@@ -655,6 +903,152 @@ impl Plugin for RelationshipNotifier {
         }
         Action::Pass
     }
+}
+
+/// A Windows toast (and console line) when a friend goes from offline to online,
+/// idle or do-not-disturb. Friends appearing as invisible count as offline.
+#[derive(Default)]
+struct FriendOnlineNotifier {
+    state: Mutex<FriendState>,
+    last_toast: Mutex<Option<Instant>>,
+}
+
+#[derive(Default)]
+struct FriendState {
+    /// Friend ids and display names.
+    friends: HashMap<String, String>,
+    /// Friends currently not offline.
+    online: HashSet<String>,
+    /// Whether the login presences (READY_SUPPLEMENTAL) have arrived. Before
+    /// that we can't tell "just came online" from "was already online".
+    seeded: bool,
+}
+
+impl FriendOnlineNotifier {
+    /// Record `id`'s new status; true if a friend just came online.
+    fn update(&self, id: &str, status: &str) -> bool {
+        let mut s = self.state.lock();
+        if !s.friends.contains_key(id) {
+            return false;
+        }
+        if status == "offline" {
+            s.online.remove(id);
+            false
+        } else {
+            s.online.insert(id.to_owned()) && s.seeded
+        }
+    }
+}
+
+impl Plugin for FriendOnlineNotifier {
+    fn name(&self) -> &'static str {
+        "FriendOnlineNotifier"
+    }
+
+    fn on_gateway_event(&self, event: &str, data: &Value) -> Action {
+        match event {
+            "READY" => {
+                let users: HashMap<&str, &Value> = data
+                    .get("users")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|u| Some((str_field(u, "id")?, u)))
+                    .collect();
+                let friends = relationships(data)
+                    .filter(|r| r.get("type").and_then(Value::as_u64) == Some(1))
+                    .filter_map(|r| {
+                        let id = str_field(r, "id")?;
+                        let user = r.get("user").or_else(|| users.get(id).copied());
+                        let name = user.and_then(display_name).unwrap_or(id);
+                        Some((id.to_owned(), name.to_owned()))
+                    })
+                    .collect();
+                // A new session: presences come again in READY_SUPPLEMENTAL.
+                *self.state.lock() = FriendState {
+                    friends,
+                    ..FriendState::default()
+                };
+            }
+            "READY_SUPPLEMENTAL" => {
+                let friends = data
+                    .get("merged_presences")
+                    .and_then(|p| p.get("friends"))
+                    .and_then(Value::as_array);
+                for p in friends.into_iter().flatten() {
+                    if let (Some(id), Some(status)) =
+                        (str_field(p, "user_id"), str_field(p, "status"))
+                    {
+                        self.update(id, status);
+                    }
+                }
+                self.state.lock().seeded = true;
+            }
+            "RELATIONSHIP_ADD" if data.get("type").and_then(Value::as_u64) == Some(1) => {
+                if let Some(id) = str_field(data, "id") {
+                    let name = data.get("user").and_then(display_name).unwrap_or(id);
+                    self.state
+                        .lock()
+                        .friends
+                        .insert(id.to_owned(), name.to_owned());
+                }
+            }
+            "RELATIONSHIP_REMOVE" => {
+                if let Some(id) = str_field(data, "id") {
+                    let mut s = self.state.lock();
+                    s.friends.remove(id);
+                    s.online.remove(id);
+                }
+            }
+            "PRESENCE_UPDATE" => {
+                let id = data.get("user").and_then(|u| str_field(u, "id"));
+                if let (Some(id), Some(status)) = (id, str_field(data, "status"))
+                    && self.update(id, status)
+                {
+                    let name = self
+                        .state
+                        .lock()
+                        .friends
+                        .get(id)
+                        .cloned()
+                        .unwrap_or_default();
+                    tracing::info!("FriendOnlineNotifier: {name} is online");
+                    let mut last = self.last_toast.lock();
+                    if last.is_none_or(|t| t.elapsed() >= TOAST_GAP) {
+                        *last = Some(Instant::now());
+                        crate::notify::toast(
+                            "Friend online",
+                            &format!("{name} is {}", status_label(status)),
+                            &format!("discord://-/users/{id}"),
+                        );
+                    }
+                }
+            }
+            _ => {}
+        }
+        Action::Pass
+    }
+}
+
+fn status_label(status: &str) -> &str {
+    match status {
+        "idle" => "online (idle)",
+        "dnd" => "online (do not disturb)",
+        _ => "online",
+    }
+}
+
+/// The `relationships` list of a `READY` payload.
+fn relationships(data: &Value) -> impl Iterator<Item = &Value> {
+    data.get("relationships")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+}
+
+/// A user's display name, else their username.
+fn display_name(user: &Value) -> Option<&str> {
+    str_field(user, "global_name").or_else(|| str_field(user, "username"))
 }
 
 /// Hide what other people are playing or listening to. Custom statuses
@@ -812,6 +1206,212 @@ fn open_private_append(path: &Path) -> std::io::Result<File> {
 mod tests {
     use super::*;
 
+    fn test_config() -> Arc<RwLock<Config>> {
+        Arc::new(RwLock::new(Config::default()))
+    }
+
+    fn config_from(toml: &str) -> Arc<RwLock<Config>> {
+        Arc::new(RwLock::new(toml::from_str(toml).unwrap()))
+    }
+
+    #[test]
+    fn edit_history_shows_earlier_versions_on_others_messages_only() {
+        let path = temp_log("history");
+        let logger = MessageLogger::open(&path, false, test_config()).unwrap();
+        logger.on_gateway_event("READY", &json(r#"{"user":{"id":"me"}}"#));
+        let msg = |id: &str, author: &str, text: &str| {
+            json(&format!(
+                r#"{{"id":"{id}","channel_id":"c","content":"{text}","author":{{"id":"{author}","username":"x"}}}}"#
+            ))
+        };
+        logger.on_gateway_event("MESSAGE_CREATE", &msg("1", "them", "one"));
+        logger.on_gateway_event("MESSAGE_UPDATE", &msg("1", "them", "two"));
+        let Action::Replace(d) =
+            logger.on_gateway_event("MESSAGE_UPDATE", &msg("1", "them", r"three\nlines"))
+        else {
+            panic!("an edit to someone else's message should show its history");
+        };
+        assert_eq!(d["content"], "three\nlines\n-# ✏️ one\n-# ✏️ two");
+        // A same-text update (embed resolving) keeps the history on screen.
+        assert!(matches!(
+            logger.on_gateway_event("MESSAGE_UPDATE", &msg("1", "them", r"three\nlines")),
+            Action::Replace(_)
+        ));
+        // Our own messages are left alone, or the history lands in the edit box.
+        logger.on_gateway_event("MESSAGE_CREATE", &msg("2", "me", "a"));
+        assert!(matches!(
+            logger.on_gateway_event("MESSAGE_UPDATE", &msg("2", "me", "b")),
+            Action::Pass
+        ));
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn edit_history_off_passes_edits_through() {
+        let path = temp_log("history-off");
+        let config = config_from("[plugins]\nEditHistory = false\n");
+        let logger = MessageLogger::open(&path, false, config).unwrap();
+        let create = r#"{"id":"1","channel_id":"c","content":"a","author":{"id":"them"}}"#;
+        logger.on_gateway_event("MESSAGE_CREATE", &json(create));
+        let update = r#"{"id":"1","channel_id":"c","content":"b","author":{"id":"them"}}"#;
+        assert!(matches!(
+            logger.on_gateway_event("MESSAGE_UPDATE", &json(update)),
+            Action::Pass
+        ));
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn edit_history_keeps_the_last_few_versions() {
+        let edits: Vec<String> = (0..EDITS_CAP).map(|i| i.to_string()).collect();
+        assert_eq!(with_history("new", &[]), "new");
+        assert_eq!(with_history("n", &["".into()]), "n\n-# ✏️ (empty)");
+        assert_eq!(
+            with_history("n", &edits).matches("-# ✏️").count(),
+            EDITS_CAP
+        );
+    }
+
+    #[test]
+    fn text_replace_applies_rules_in_order_to_sends_and_edits() {
+        let plugin = TextReplace {
+            config: config_from(
+                r#"[TextReplace]
+                rules = [{ find = "{{shrug}}", replace = "¯\\_(ツ)_/¯" }, { find = "ツ", replace = "ツ!" }, { find = "", replace = "x" }]"#,
+            ),
+        };
+        let mut body = json(r#"{"content":"well {{shrug}}"}"#);
+        plugin.on_request_body("POST", "/api/v9/channels/1/messages", &mut body);
+        assert_eq!(body["content"], "well ¯\\_(ツ!)_/¯");
+        let mut edit = json(r#"{"content":"{{shrug}}"}"#);
+        plugin.on_request_body("PATCH", "/api/v9/channels/1/messages/2", &mut edit);
+        assert_eq!(edit["content"], "¯\\_(ツ!)_/¯");
+        // Other endpoints are untouched.
+        let mut other = json(r#"{"content":"{{shrug}}"}"#);
+        plugin.on_request_body("PATCH", "/api/v9/users/@me", &mut other);
+        assert_eq!(other["content"], "{{shrug}}");
+    }
+
+    #[test]
+    fn no_blocked_messages_drops_only_blocked_authors() {
+        let p = NoBlockedMessages::default();
+        p.on_gateway_event(
+            "READY",
+            &json(r#"{"relationships":[{"id":"b","type":2},{"id":"f","type":1}]}"#),
+        );
+        let from = |id: &str| json(&format!(r#"{{"id":"m","author":{{"id":"{id}"}}}}"#));
+        assert!(matches!(
+            p.on_gateway_event("MESSAGE_CREATE", &from("b")),
+            Action::Drop
+        ));
+        assert!(matches!(
+            p.on_gateway_event("MESSAGE_CREATE", &from("f")),
+            Action::Pass
+        ));
+        // Blocking a friend, then unblocking.
+        p.on_gateway_event("RELATIONSHIP_ADD", &json(r#"{"id":"f","type":2}"#));
+        assert!(matches!(
+            p.on_gateway_event("MESSAGE_CREATE", &from("f")),
+            Action::Drop
+        ));
+        p.on_gateway_event("RELATIONSHIP_REMOVE", &json(r#"{"id":"f","type":2}"#));
+        assert!(matches!(
+            p.on_gateway_event("MESSAGE_CREATE", &from("f")),
+            Action::Pass
+        ));
+    }
+
+    #[test]
+    fn no_blocked_messages_filters_history() {
+        let p = NoBlockedMessages::default();
+        p.on_gateway_event("READY", &json(r#"{"relationships":[{"id":"b","type":2}]}"#));
+        let path = "/api/v9/channels/1/messages";
+        assert!(p.wants_response("GET", path));
+        assert!(!p.wants_response("POST", path));
+        assert!(!p.wants_response("GET", "/api/v9/channels/1/messages/2"));
+        let mut history =
+            json(r#"[{"id":"1","author":{"id":"b"}},{"id":"2","author":{"id":"f"}}]"#);
+        p.on_response_body("GET", path, "", &mut history);
+        assert_eq!(history, json(r#"[{"id":"2","author":{"id":"f"}}]"#));
+    }
+
+    #[test]
+    fn no_blocked_messages_keeps_pages_full() {
+        let p = NoBlockedMessages::default();
+        let path = "/api/v9/channels/1/messages";
+        let widened = |q: &str| {
+            let mut q = q.to_owned();
+            p.on_request_query("GET", path, &mut q);
+            q
+        };
+        // Nobody blocked: leave the request alone.
+        assert_eq!(widened("limit=10"), "limit=10");
+        p.on_gateway_event("READY", &json(r#"{"relationships":[{"id":"b","type":2}]}"#));
+        assert_eq!(widened("limit=10"), "limit=100");
+        assert_eq!(widened("before=5&limit=10"), "before=5&limit=100");
+        assert_eq!(widened(""), "limit=100");
+        assert_eq!(widened("around=5&limit=10"), "around=5&limit=10");
+        assert_eq!(widened("after=5&limit=10"), "after=5&limit=10");
+
+        // 3 newest are blocked; the client asked for 2 and gets the next 2.
+        let mut history = json(
+            r#"[{"id":"9","author":{"id":"b"}},{"id":"8","author":{"id":"b"}},
+                {"id":"7","author":{"id":"b"}},{"id":"6","author":{"id":"f"}},
+                {"id":"5","author":{"id":"f"}},{"id":"4","author":{"id":"f"}}]"#,
+        );
+        p.on_response_body("GET", path, "before=10&limit=2", &mut history);
+        assert_eq!(
+            history,
+            json(r#"[{"id":"6","author":{"id":"f"}},{"id":"5","author":{"id":"f"}}]"#)
+        );
+    }
+
+    #[test]
+    fn hide_others_typing_keeps_only_our_own() {
+        let p = HideOthersTyping::default();
+        let typing = |id: &str| json(&format!(r#"{{"user_id":"{id}","channel_id":"c"}}"#));
+        // Before READY we don't know who we are: hide everyone.
+        assert!(matches!(
+            p.on_gateway_event("TYPING_START", &typing("me")),
+            Action::Drop
+        ));
+        p.on_gateway_event("READY", &json(r#"{"user":{"id":"me"}}"#));
+        assert!(matches!(
+            p.on_gateway_event("TYPING_START", &typing("me")),
+            Action::Pass
+        ));
+        assert!(matches!(
+            p.on_gateway_event("TYPING_START", &typing("you")),
+            Action::Drop
+        ));
+    }
+
+    // Through `update`, not PRESENCE_UPDATE, so tests don't pop real toasts.
+    #[test]
+    fn friend_online_fires_only_on_offline_to_online_after_login() {
+        let p = FriendOnlineNotifier::default();
+        p.on_gateway_event(
+            "READY",
+            &json(
+                r#"{"relationships":[{"id":"a","type":1},{"id":"b","type":1},{"id":"x","type":2}],
+                    "users":[{"id":"a","username":"alice"}]}"#,
+            ),
+        );
+        assert_eq!(p.state.lock().friends["a"], "alice");
+        assert_eq!(p.state.lock().friends["b"], "b"); // no name known: the id
+        // Before the login presences arrive, nothing fires.
+        assert!(!p.update("b", "online"));
+        p.on_gateway_event(
+            "READY_SUPPLEMENTAL",
+            &json(r#"{"merged_presences":{"friends":[{"user_id":"a","status":"online"}]}}"#),
+        );
+        assert!(!p.update("a", "idle")); // already online
+        assert!(!p.update("x", "online")); // not a friend
+        assert!(!p.update("b", "offline"));
+        assert!(p.update("b", "dnd")); // came online
+        assert!(!p.update("b", "online")); // still online
+    }
+
     #[test]
     fn notrack_drops_telemetry_only() {
         assert!(matches!(
@@ -860,7 +1460,7 @@ mod tests {
     #[test]
     fn logs_deleted_content_from_the_cache() {
         let path = temp_log("delete");
-        let logger = MessageLogger::open(&path, false).unwrap();
+        let logger = MessageLogger::open(&path, false, test_config()).unwrap();
         logger.on_gateway_event(
             "MESSAGE_CREATE",
             &json(r#"{"id":"1","channel_id":"c","content":"secret","author":{"username":"ben"}}"#),
@@ -878,7 +1478,7 @@ mod tests {
     #[test]
     fn revive_rewrites_delete_into_a_marked_edit() {
         let path = temp_log("revive");
-        let logger = MessageLogger::open(&path, true).unwrap();
+        let logger = MessageLogger::open(&path, true, test_config()).unwrap();
         logger.on_gateway_event(
             "MESSAGE_CREATE",
             &json(r#"{"id":"9","channel_id":"c","content":"oops","author":{"username":"ben"}}"#),
@@ -905,7 +1505,7 @@ mod tests {
     #[test]
     fn revive_skips_our_own_messages() {
         let path = temp_log("revive-self");
-        let logger = MessageLogger::open(&path, true).unwrap();
+        let logger = MessageLogger::open(&path, true, test_config()).unwrap();
         logger.on_gateway_event("READY", &json(r#"{"user":{"id":"me","username":"ben"}}"#));
         logger.on_gateway_event(
             "MESSAGE_CREATE",
@@ -933,7 +1533,7 @@ mod tests {
     #[test]
     fn cache_evicts_oldest_past_the_cap() {
         let path = temp_log("evict");
-        let logger = MessageLogger::open(&path, false).unwrap();
+        let logger = MessageLogger::open(&path, false, test_config()).unwrap();
         for i in 0..=CACHE_CAP {
             logger.remember(&json(&format!(r#"{{"id":"{i}","content":"m"}}"#)));
         }
@@ -953,7 +1553,7 @@ mod tests {
     #[test]
     fn partial_edit_keeps_the_cached_author() {
         let path = temp_log("partial");
-        let logger = MessageLogger::open(&path, true).unwrap();
+        let logger = MessageLogger::open(&path, true, test_config()).unwrap();
         logger.on_gateway_event("READY", &json(r#"{"user":{"id":"me"}}"#));
         logger.on_gateway_event(
             "MESSAGE_CREATE",
@@ -993,7 +1593,7 @@ mod tests {
     #[test]
     fn bulk_delete_logs_each_and_revives_what_it_can() {
         let path = temp_log("bulk");
-        let logger = MessageLogger::open(&path, true).unwrap();
+        let logger = MessageLogger::open(&path, true, test_config()).unwrap();
         logger.on_gateway_event(
             "MESSAGE_CREATE",
             &json(r#"{"id":"1","channel_id":"c","content":"spam","author":{"id":"x"}}"#),
@@ -1239,15 +1839,15 @@ mod tests {
                 p.name()
             );
         }
-        // Every catalog entry is a plugin, except the ReviveDeleted switch.
-        assert_eq!(CATALOG.len(), plugins.len() + 1);
+        // Every catalog entry is a plugin, except the ReviveDeleted and EditHistory switches.
+        assert_eq!(CATALOG.len(), plugins.len() + 2);
         std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
     fn unchanged_text_is_not_logged_as_an_edit() {
         let path = temp_log("same");
-        let logger = MessageLogger::open(&path, false).unwrap();
+        let logger = MessageLogger::open(&path, false, test_config()).unwrap();
         let msg = r#"{"id":"4","channel_id":"c","content":"see https://a.com","author":{"username":"ben"}}"#;
         logger.on_gateway_event("MESSAGE_CREATE", &json(msg));
         logger.on_gateway_event("MESSAGE_UPDATE", &json(msg)); // embed resolved
@@ -1262,7 +1862,7 @@ mod tests {
     #[test]
     fn logs_old_and_new_on_edit() {
         let path = temp_log("edit");
-        let logger = MessageLogger::open(&path, false).unwrap();
+        let logger = MessageLogger::open(&path, false, test_config()).unwrap();
         logger.on_gateway_event(
             "MESSAGE_CREATE",
             &json(r#"{"id":"2","channel_id":"c","content":"before","author":{"username":"ben"}}"#),

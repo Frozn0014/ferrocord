@@ -29,6 +29,22 @@ pub trait Plugin: Send + Sync {
     /// Unlike the other hooks every enabled plugin runs, in order, each editing
     /// the body in place, since two plugins may both touch one message send.
     fn on_request_body(&self, _method: &str, _path: &str, _body: &mut Value) {}
+
+    /// Whether this plugin wants the JSON response of this request in
+    /// `on_response_body`. Asked before sending, because a `true` makes the
+    /// proxy ask Discord for an uncompressed reply.
+    fn wants_response(&self, _method: &str, _path: &str) -> bool {
+        false
+    }
+
+    /// The query string (no `?`) of requests `on_request` passed, before they're
+    /// sent. Every enabled plugin edits it in place, in order.
+    fn on_request_query(&self, _method: &str, _path: &str, _query: &mut String) {}
+
+    /// JSON response bodies Discord → client, for requests `wants_response`
+    /// accepted. `query` is the client's original one. Like `on_request_body`,
+    /// every such plugin edits in place.
+    fn on_response_body(&self, _method: &str, _path: &str, _query: &str, _body: &mut Value) {}
 }
 
 /// The dispatch rule for every hook: skip plugins `enabled` says are off, and

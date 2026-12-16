@@ -27,6 +27,8 @@ pub struct Config {
     plugins: HashMap<String, bool>,
     #[serde(default, rename = "KeywordLogger")]
     keyword_logger: KeywordLoggerSettings,
+    #[serde(default, rename = "TextReplace")]
+    text_replace: TextReplaceSettings,
     #[serde(default)]
     install: InstallSettings,
 }
@@ -42,6 +44,20 @@ struct InstallSettings {
 struct KeywordLoggerSettings {
     #[serde(default)]
     keywords: Vec<String>,
+}
+
+/// `[TextReplace] rules = [{ find = "{{shrug}}", replace = "¯\\_(ツ)_/¯" }]`.
+#[derive(Deserialize, Default, PartialEq)]
+struct TextReplaceSettings {
+    #[serde(default)]
+    rules: Vec<Replacement>,
+}
+
+/// One TextReplace rule: every `find` in a message you send becomes `replace`.
+#[derive(Deserialize, Default, PartialEq)]
+pub struct Replacement {
+    pub find: String,
+    pub replace: String,
 }
 
 impl Config {
@@ -60,6 +76,11 @@ impl Config {
     /// Words KeywordLogger watches for (matched case-insensitively).
     pub fn keywords(&self) -> &[String] {
         &self.keyword_logger.keywords
+    }
+
+    /// TextReplace's rules, applied in order.
+    pub fn replacements(&self) -> &[Replacement] {
+        &self.text_replace.rules
     }
 
     /// Channels chosen at install (`None` before the first interactive install).

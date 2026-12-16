@@ -17,7 +17,9 @@ use ferrocord_core::ca::{CertAuthority, Leaf, default_ca_dir};
 use http_body_util::{BodyExt, Full, combinators::BoxBody};
 use hyper::body::{Bytes, Incoming};
 use hyper::client::conn::http1::SendRequest;
-use hyper::header::{CONTENT_LENGTH, CONTENT_TYPE};
+use hyper::header::{
+    ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, TRANSFER_ENCODING,
+};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
@@ -458,13 +460,35 @@ async fn proxy_request(
     match decide(&plugins, &config, &method, &path) {
         // ReplaceEvents is gateway-only; on REST it never arises, so forward.
         Action::Pass | Action::ReplaceEvents(_) => {
+            let mut req = req;
+            let wants = plugins
+                .iter()
+                .any(|p| config.read().enabled(p.name()) && p.wants_response(&method, &path));
+            if wants {
+                // So the reply comes back as plain JSON we can edit.
+                req.headers_mut().remove(ACCEPT_ENCODING);
+            }
+            let original_query = req.uri().query().unwrap_or("").to_owned();
+            let mut query = original_query.clone();
+            for p in plugins.iter().filter(|p| config.read().enabled(p.name())) {
+                p.on_request_query(&method, &path, &mut query);
+            }
+            if query != original_query {
+                *req.uri_mut() = format!("{path}?{query}").parse()?;
+            }
             let req = rewrite_body(req, &plugins, &config, &method, &path).await?;
             // http1 serves one request at a time; the lock serializes sends and
             // drops once the response head arrives (the body streams after).
-            let mut sender = sender.lock().await;
-            // send_request errors if the connection is still finishing the last response.
-            sender.ready().await?;
-            let resp = sender.send_request(req).await?;
+            let resp = {
+                let mut sender = sender.lock().await;
+                // send_request errors if the connection is still finishing the last response.
+                sender.ready().await?;
+                sender.send_request(req).await?
+            };
+            if wants {
+                return rewrite_response(resp, &plugins, &config, &method, &path, &original_query)
+                    .await;
+            }
             Ok(resp.map(|b| b.map_err(|e| Box::new(e) as BoxError).boxed()))
         }
         Action::Drop => {
@@ -548,6 +572,51 @@ fn apply_body_plugins(
     for p in plugins.iter().filter(|p| config.read().enabled(p.name())) {
         p.on_request_body(method, path, body);
     }
+}
+
+/// Buffer a JSON response, let every enabled plugin that asked for it edit it,
+/// and send the result on. Anything not plain JSON streams through untouched.
+/// shortcut: buffers without a size cap; fine for the message lists plugins ask
+/// for (≤100 messages), add one if a plugin ever wants big responses.
+async fn rewrite_response(
+    resp: Response<Incoming>,
+    plugins: &[Box<dyn Plugin>],
+    config: &RwLock<config::Config>,
+    method: &str,
+    path: &str,
+    query: &str,
+) -> Result<Response<ProxyBody>, BoxError> {
+    let is_json = resp
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| ct.starts_with("application/json"));
+    if !is_json || resp.headers().contains_key(CONTENT_ENCODING) {
+        return Ok(resp.map(|b| b.map_err(|e| Box::new(e) as BoxError).boxed()));
+    }
+
+    let (mut parts, body) = resp.into_parts();
+    let mut bytes = body.collect().await?.to_bytes();
+    if let Ok(original) = serde_json::from_slice::<Value>(&bytes) {
+        let mut value = original.clone();
+        for p in plugins
+            .iter()
+            .filter(|p| config.read().enabled(p.name()) && p.wants_response(method, path))
+        {
+            p.on_response_body(method, path, query, &mut value);
+        }
+        if value != original {
+            tracing::debug!("rewrote response of {method} {}", loggable_path(path));
+            bytes = Bytes::from(serde_json::to_vec(&value)?);
+        }
+    }
+    // The body is whole now: a fixed length replaces any chunked framing.
+    parts.headers.remove(TRANSFER_ENCODING);
+    parts.headers.insert(CONTENT_LENGTH, bytes.len().into());
+    Ok(Response::from_parts(
+        parts,
+        Full::new(bytes).map_err(|e| match e {}).boxed(),
+    ))
 }
 
 /// A response we generate ourselves instead of forwarding one from Discord.
