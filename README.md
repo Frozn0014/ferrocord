@@ -18,10 +18,15 @@ Discord Phoenix is a compiled native app with no JavaScript, DOM or React, so Ve
 | **SilentTyping** | Others don't see when you're typing |
 | **NoReplyMention** | Replies don't ping the person you reply to |
 | **ClearURLs** | Strips tracking parameters (`utm_*`, `fbclid`, `si`, …) from links you send |
+| **TextReplace** | Replaces text in messages you send, by rules you set in the config |
 | **MessageLogger** | Logs deleted and edited messages to a private file |
 | **ReviveDeleted** | Deleted messages stay visible, marked `🗑️🔴 [DELETED]` (needs MessageLogger) |
+| **EditHistory** | Edited messages show their earlier versions as small text underneath (needs MessageLogger) |
+| **NoBlockedMessages** | New messages from people you blocked are hidden completely |
+| **HideOthersTyping** | You don't see when others are typing |
 | **KeywordLogger** | Logs messages that contain your keywords and shows a Windows notification |
 | **RelationshipNotifier** | Tells you when a friend removes you or you lose a server |
+| **FriendOnlineNotifier** | Shows a Windows notification when a friend comes online |
 | **IgnoreActivities** | Hides what other people are playing or listening to |
 
 ## Requirements
@@ -83,6 +88,12 @@ ReviveDeleted = true
 
 [KeywordLogger]
 keywords = ["ferrocord", "my-username"]
+
+[TextReplace]
+# Plain text, applied in order to messages you send or edit.
+rules = [
+  { find = "{{shrug}}", replace = "¯\\_(ツ)_/¯" },
+]
 
 [install]
 channels = ["canary"]
