@@ -4,11 +4,15 @@
 //! spot, so writing it is enough to turn a plugin on or off while Discord
 //! runs, and it works whether or not the proxy link is up. Plain file handling
 //! with no Windows calls, so it's tested on any platform.
+//!
+//! The theme (`theme`, `recolor`) lives in the same file under `[ui.theme]`;
+//! [`update`] is the one way either writes it.
 
 // Only the Windows panel uses this; the tests use it everywhere.
 #![cfg_attr(not(windows), allow(dead_code))]
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::SystemTime;
 
 /// Where the proxy keeps its config, without moving any of its files.
@@ -93,12 +97,12 @@ impl Switches {
     }
 }
 
-fn modified(path: &Path) -> Option<SystemTime> {
+pub fn modified(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
 /// The whole file as a table; a missing file is an empty one.
-fn read(path: &Path) -> Result<toml::Table, String> {
+pub fn read(path: &Path) -> Result<toml::Table, String> {
     match std::fs::read_to_string(path) {
         Ok(text) => toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(toml::Table::new()),
@@ -106,15 +110,35 @@ fn read(path: &Path) -> Result<toml::Table, String> {
     }
 }
 
+/// The table at `key` in `doc`, made (replacing anything else there) if
+/// needed.
+pub fn table<'a>(doc: &'a mut toml::Table, key: &str) -> &'a mut toml::Table {
+    if !matches!(doc.get(key), Some(toml::Value::Table(_))) {
+        doc.insert(key.into(), toml::Table::new().into());
+    }
+    match doc.get_mut(key) {
+        Some(toml::Value::Table(t)) => t,
+        _ => unreachable!("a table was put there above"),
+    }
+}
+
 /// Sets `[plugins] name = on` in the file at `path`, creating it if needed.
 fn set_plugin(path: &Path, name: &str, on: bool) -> Result<(), String> {
+    update(path, |doc| {
+        table(doc, "plugins").insert(name.to_owned(), on.into());
+    })
+}
+
+/// Serialises every read-modify-write of the file: the panel's plugin
+/// switches and the theme saver run on different threads.
+static WRITING: Mutex<()> = Mutex::new(());
+
+/// Reads the file at `path`, lets `edit` change it and writes it back,
+/// creating it if needed. A file that doesn't parse is left alone.
+pub fn update(path: &Path, edit: impl FnOnce(&mut toml::Table)) -> Result<(), String> {
+    let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let mut doc = read(path)?;
-    if !matches!(doc.get("plugins"), Some(toml::Value::Table(_))) {
-        doc.insert("plugins".into(), toml::Table::new().into());
-    }
-    if let Some(toml::Value::Table(plugins)) = doc.get_mut("plugins") {
-        plugins.insert(name.to_owned(), on.into());
-    }
+    edit(&mut doc);
     let text = toml::to_string(&doc).map_err(|e| e.to_string())?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;

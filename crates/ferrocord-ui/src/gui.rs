@@ -16,6 +16,7 @@ use ferrocord_core::link::Change;
 
 use crate::config::{self, Switches};
 use crate::history::{self, Filter, History};
+use crate::theme::{self as palette, Mapping, Rgb};
 
 /// One egui texture, as the renderer needs it.
 pub struct Texture {
@@ -181,6 +182,7 @@ impl Gui {
 enum Tab {
     Plugins,
     Messages,
+    Theme,
 }
 
 thread_local! {
@@ -189,6 +191,21 @@ thread_local! {
     static SWITCHES: RefCell<Option<Option<Switches>>> = const { RefCell::new(None) };
     static TAB: Cell<Tab> = const { Cell::new(Tab::Plugins) };
     static FILTER: RefCell<Filter> = RefCell::new(Filter::default());
+    /// The panel asked for the colours of the app's frame.
+    static SAMPLE_REQUESTED: Cell<bool> = const { Cell::new(false) };
+    /// The colours found, most common first, with the share of the frame
+    /// each covers.
+    static SAMPLES: RefCell<Vec<(Rgb, f32)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Whether the panel asked for the frame's colours since the last call. The
+/// overlay reads the frame and answers with [`set_samples`].
+pub fn take_sample_request() -> bool {
+    SAMPLE_REQUESTED.replace(false)
+}
+
+pub fn set_samples(samples: Vec<(Rgb, f32)>) {
+    SAMPLES.set(samples);
 }
 
 const RED: Color32 = Color32::from_rgb(0xf2, 0x3f, 0x43);
@@ -206,9 +223,14 @@ fn panel(ctx: &Context) {
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut tab, Tab::Plugins, "Plugins");
                 ui.selectable_value(&mut tab, Tab::Messages, "Deleted & edited");
+                ui.selectable_value(&mut tab, Tab::Theme, "Theme");
             });
             TAB.set(tab);
             ui.separator();
+            if tab == Tab::Theme {
+                theme_editor(ui);
+                return;
+            }
             SWITCHES.with_borrow_mut(|switches| {
                 let mut switches = switches
                     .get_or_insert_with(|| config::default_path().map(Switches::load))
@@ -222,6 +244,7 @@ fn panel(ctx: &Context) {
                         ui.label("Couldn't find Ferrocord's config folder.");
                     }
                     (Tab::Messages, switches) => messages(ui, switches.as_deref()),
+                    (Tab::Theme, _) => {} // Shown above.
                 }
             });
         });
@@ -352,4 +375,106 @@ fn plugin_list(ui: &mut egui::Ui, switches: &mut Switches) {
     }
     ui.small(switches.path().display().to_string())
         .on_hover_text("Ferrocord's config file");
+}
+
+/// Recolouring the app: which of its colours to change and what each
+/// becomes, picked from the window or by hand. Edits show at once.
+fn theme_editor(ui: &mut egui::Ui) {
+    let (mut theme, problem, path) = crate::recolor::snapshot();
+    let before = theme.clone();
+    ui.checkbox(&mut theme.enabled, "Recolour the app");
+    ui.horizontal(|ui| {
+        ui.label("Reach");
+        ui.add(egui::Slider::new(&mut theme.reach, palette::REACH_RANGE).fixed_decimals(2))
+            .on_hover_text(
+                "How far around each listed colour, and around each blend of two, \
+                 other colours move along with it.",
+            );
+    });
+    ui.add_space(4.0);
+    ui.label(format!(
+        "Colours ({}/{})",
+        theme.colors.len(),
+        palette::MAX_COLORS
+    ));
+    let mut remove = None;
+    egui::ScrollArea::vertical()
+        .id_salt("ferrocord-theme")
+        .auto_shrink([false, true])
+        .max_height(ui.ctx().content_rect().height() * 0.35)
+        .show(ui, |ui| {
+            if theme.colors.is_empty() {
+                ui.weak("None yet. Pick some from the window below.");
+            }
+            for (i, mapping) in theme.colors.iter_mut().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.color_edit_button_srgb(&mut mapping.from)
+                        .on_hover_text("The app's colour");
+                    ui.color_edit_button_srgb(&mut mapping.to)
+                        .on_hover_text("What it becomes");
+                    ui.monospace(format!(
+                        "{} → {}",
+                        palette::hex(mapping.from),
+                        palette::hex(mapping.to)
+                    ));
+                    if ui.small_button("×").on_hover_text("Remove").clicked() {
+                        remove = Some(i);
+                    }
+                });
+            }
+        });
+    if let Some(i) = remove {
+        theme.colors.remove(i);
+    }
+    ui.add_space(4.0);
+    if ui
+        .button("Pick colours from this window")
+        .on_hover_text("Lists the colours covering most of the app right now, before any theme.")
+        .clicked()
+    {
+        SAMPLE_REQUESTED.set(true);
+    }
+    SAMPLES.with_borrow(|samples| {
+        let new: Vec<_> = samples
+            .iter()
+            .filter(|(color, _)| !theme.colors.iter().any(|m| palette::close(m.from, *color)))
+            .collect();
+        if new.is_empty() {
+            return;
+        }
+        ui.small("Click one to add it:");
+        ui.horizontal_wrapped(|ui| {
+            for &&(color, share) in &new {
+                let full = theme.colors.len() >= palette::MAX_COLORS;
+                let swatch = egui::Button::new("")
+                    .fill(Color32::from_rgb(color[0], color[1], color[2]))
+                    .min_size(Vec2::splat(22.0));
+                let hover = format!(
+                    "{} · {:.1}% of the window",
+                    palette::hex(color),
+                    share * 100.0
+                );
+                if ui.add_enabled(!full, swatch).on_hover_text(hover).clicked() {
+                    theme.colors.push(Mapping {
+                        from: color,
+                        to: color,
+                    });
+                }
+            }
+        });
+    });
+    ui.add_space(4.0);
+    ui.separator();
+    ui.small("List the text colours too, even unchanged, so text edges blend cleanly.");
+    ui.small("Hiding the panel (Ctrl+Shift+F12) keeps the theme on.");
+    if let Some(problem) = problem {
+        ui.colored_label(RED, problem);
+    }
+    if let Some(path) = path {
+        ui.small(path.display().to_string())
+            .on_hover_text("Saved under [ui.theme] in Ferrocord's config file");
+    }
+    if theme != before {
+        crate::recolor::set(theme);
+    }
 }

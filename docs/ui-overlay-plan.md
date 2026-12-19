@@ -117,7 +117,32 @@ ferrocord.exe (proxy + launcher) ──named pipe── ferrocord_ui.dll (inside
 5. **Themes.** A full-window post-process pass that remaps colours through a
    palette or lookup table. GPUI only presents on change, so it's cheap. Tune
    against target colours rather than shifting all hues, because DirectWrite
-   text edges carry blended colours.
+   text edges carry blended colours. A theme is a list of up to 16 colour
+   pairs (`from` → `to`) under `[ui.theme]` in `config.toml`. Every pair of
+   listed colours is also a line through RGB: a blend of two listed colours
+   moves to the same blend of their targets, so anti-aliased edges follow.
+   GPUI's text is ClearType, which blends each channel by its own amount, so
+   near a line each channel follows its own blend, and inside the box two
+   colours span the distance from their line counts for a tenth. A line that
+   passes within two levels of a third listed colour is dropped in favour of
+   its halves through that colour, which keeps nearly collinear greys from
+   fighting over the pixels around them. Everything else fades out with
+   distance up to `reach`. A 3D lookup table doesn't work: Discord's greys
+   are a few levels apart with targets further apart than that, more than an
+   interpolated table of any sensible size resolves. So the shader evaluates
+   the mapping per pixel from a constant buffer of lines (at most 136), and
+   `theme.rs` keeps a Rust copy that the tests check, plus a copy of the
+   shader's loop over the packed buffer. The pass reads the saved copy of the
+   app's frame, now bound as a shader resource, and writes every pixel of the
+   back buffer, both when the app presents and when the overlay redraws.
+   Composition swap chains are unpremultiplied first. A watcher thread reloads
+   the theme when the file changes and saves the panel's edits within half a
+   second. Both it and the plugin switches write the file through one locked
+   read-modify-write. The panel's Theme tab edits the list with colour
+   pickers and can list the colours covering most of the window, read back
+   from the untouched frame, to add with a click. Images change too where
+   their colours fall near the listed ones; muted colours inside the box
+   from the darkest to the lightest listed colour move a little.
 6. **Anchoring.** Use UI Automation control bounds to dock overlay buttons next
    to Discord's own controls.
 7. **Ship.** `ferrocord launch` loads the DLL when `[ui] enabled = true`;

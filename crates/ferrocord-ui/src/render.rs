@@ -78,25 +78,9 @@ impl Renderer {
         // SAFETY: plain COM calls creating objects on the app's live device;
         // every descriptor outlives the call it's passed to.
         unsafe {
-            let device1: ID3D11Device1 = device.cast()?;
-            let single = device.GetCreationFlags() & D3D11_CREATE_DEVICE_SINGLETHREADED.0;
-            let flags = if single != 0 {
-                D3D11_1_CREATE_DEVICE_CONTEXT_STATE_SINGLETHREADED.0 as u32
-            } else {
-                0
-            };
-            let mut state = None;
-            device1.CreateDeviceContextState(
-                flags,
-                &[device.GetFeatureLevel()],
-                D3D11_SDK_VERSION,
-                &ID3D11Device1::IID,
-                None,
-                Some(&mut state),
-            )?;
-
-            let vs_code = compile(s!("vs"), s!("vs_4_0"))?;
-            let ps_code = compile(s!("ps"), s!("ps_4_0"))?;
+            let state = context_state(device)?;
+            let vs_code = compile(SHADER, s!("vs"), s!("vs_4_0"))?;
+            let ps_code = compile(SHADER, s!("ps"), s!("ps_4_0"))?;
             let mut vertex_shader = None;
             device.CreateVertexShader(blob(&vs_code), None, Some(&mut vertex_shader))?;
             let mut pixel_shader = None;
@@ -189,7 +173,7 @@ impl Renderer {
 
             Ok(Renderer {
                 device: device.clone(),
-                state: state.expect("CreateDeviceContextState succeeded without a state"),
+                state,
                 vertex_shader: vertex_shader.expect("no vertex shader"),
                 pixel_shader: pixel_shader.expect("no pixel shader"),
                 layout: layout.expect("no input layout"),
@@ -440,16 +424,41 @@ impl Renderer {
     }
 }
 
-/// Our shader's entry point `entry`, compiled for `target`.
-fn compile(entry: PCSTR, target: PCSTR) -> Result<ID3DBlob> {
+/// A device context state object for `device`, holding a pipeline of our own
+/// that starts from defaults (see the module docs).
+pub fn context_state(device: &ID3D11Device) -> Result<ID3DDeviceContextState> {
+    // SAFETY: plain COM calls on the app's live device.
+    unsafe {
+        let device1: ID3D11Device1 = device.cast()?;
+        let single = device.GetCreationFlags() & D3D11_CREATE_DEVICE_SINGLETHREADED.0;
+        let flags = if single != 0 {
+            D3D11_1_CREATE_DEVICE_CONTEXT_STATE_SINGLETHREADED.0 as u32
+        } else {
+            0
+        };
+        let mut state = None;
+        device1.CreateDeviceContextState(
+            flags,
+            &[device.GetFeatureLevel()],
+            D3D11_SDK_VERSION,
+            &ID3D11Device1::IID,
+            None,
+            Some(&mut state),
+        )?;
+        Ok(state.expect("CreateDeviceContextState succeeded without a state"))
+    }
+}
+
+/// Entry point `entry` of the HLSL in `source`, compiled for `target`.
+pub fn compile(source: &str, entry: PCSTR, target: PCSTR) -> Result<ID3DBlob> {
     let mut code = None;
     let mut errors = None;
     // SAFETY: the source is a valid buffer of the given length, and the out
     // pointers are valid for the call.
     let result = unsafe {
         D3DCompile(
-            SHADER.as_ptr() as *const c_void,
-            SHADER.len(),
+            source.as_ptr() as *const c_void,
+            source.len(),
             s!("ferrocord-ui"),
             None,
             None,
@@ -470,7 +479,7 @@ fn compile(entry: PCSTR, target: PCSTR) -> Result<ID3DBlob> {
     Ok(code.expect("D3DCompile succeeded without code"))
 }
 
-fn blob(blob: &ID3DBlob) -> &[u8] {
+pub fn blob(blob: &ID3DBlob) -> &[u8] {
     // SAFETY: a blob's pointer and size describe its buffer, which lives as
     // long as the blob.
     unsafe {
@@ -534,4 +543,16 @@ unsafe fn write<T>(
         context.Unmap(buffer, 0);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shader_compiles() {
+        for (entry, target) in [(s!("vs"), s!("vs_4_0")), (s!("ps"), s!("ps_4_0"))] {
+            compile(SHADER, entry, target).unwrap();
+        }
+    }
 }

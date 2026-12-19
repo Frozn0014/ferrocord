@@ -9,6 +9,11 @@
 //! back, draw, and present again ourselves. That runs from the window's
 //! procedure on the app's UI thread, never in the middle of one of its frames
 //! (see `window::on_repaint_message`).
+//!
+//! With a theme on, the frame goes out recoloured: instead of copying the
+//! saved frame back as it is, the recolour pass (`recolor`) reads it and
+//! writes the recoloured image into the back buffer, both when the app
+//! presents and when we redraw. The overlay draws on top of that.
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -18,15 +23,21 @@ use std::time::Duration;
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, ID3D11Device, ID3D11DeviceContext1,
-    ID3D11RenderTargetView, ID3D11Texture2D,
+    D3D11_BIND_SHADER_RESOURCE, D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE,
+    D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING, ID3D11Device,
+    ID3D11DeviceContext1, ID3D11RenderTargetView, ID3D11ShaderResourceView, ID3D11Texture2D,
 };
-use windows::Win32::Graphics::Dxgi::IDXGISwapChain;
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM,
+};
+use windows::Win32::Graphics::Dxgi::{IDXGISwapChain, IDXGISwapChain1};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::core::{Interface, Result};
 
 use crate::log::log;
+use crate::recolor::Recolor;
 use crate::render::Renderer;
+use crate::theme::Rgb;
 use crate::window;
 
 /// The swap chain's current buffers, remade after each resize.
@@ -36,6 +47,9 @@ struct Buffers {
     view: ID3D11RenderTargetView,
     /// The app's last frame, before the overlay was drawn on it.
     saved: ID3D11Texture2D,
+    /// `saved` for the recolour pass to read; `None` if it couldn't be made,
+    /// and themes then stay off on this swap chain.
+    saved_view: Option<ID3D11ShaderResourceView>,
     width: u32,
     height: u32,
 }
@@ -48,6 +62,12 @@ struct Target {
     /// `None` if it couldn't be made; the overlay then stays off on this
     /// swap chain.
     renderer: Option<Renderer>,
+    /// `None` if it couldn't be made; themes then stay off on this swap
+    /// chain.
+    recolor: Option<Recolor>,
+    /// Whether the swap chain's colour is premultiplied by alpha (a
+    /// composition swap chain) rather than alpha being ignored.
+    premultiplied: bool,
     /// `None` between a resize and the next frame.
     buffers: Option<Buffers>,
     /// Said in the log that no window matched this swap chain.
@@ -111,6 +131,7 @@ pub fn before_present(swap_chain: *mut c_void) {
         // SAFETY: both textures belong to this swap chain's device and have
         // the same size and format.
         unsafe { target.context.CopyResource(&buffers.saved, &buffers.buffer) };
+        recolor_frame(target);
         let delay = draw(target, hwnd);
         if let Some(old) = replaced {
             // The window's device was lost and it made a new swap chain.
@@ -170,7 +191,7 @@ fn draw(target: &mut Target, hwnd: isize) -> Option<Duration> {
     // SAFETY: a plain call; a stale handle gives 0.
     let dpi = unsafe { GetDpiForWindow(HWND(hwnd as _)) };
     let pixels_per_point = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
-    window::with(hwnd, |w| {
+    let delay = window::with(hwnd, |w| {
         let frame = w.gui.run(size, pixels_per_point);
         if let Err(e) = renderer.render(
             &target.context,
@@ -184,7 +205,95 @@ fn draw(target: &mut Target, hwnd: isize) -> Option<Duration> {
         w.gui.free(&frame.free);
         frame.repaint_after
     })
-    .flatten()
+    .flatten();
+    if crate::gui::take_sample_request() {
+        match read_frame(target) {
+            Ok(pixels) => crate::gui::set_samples(crate::theme::dominant(pixels, 16, 0.001)),
+            Err(e) => log!("couldn't read the frame's colours: {e}"),
+        }
+        // Show what was found.
+        return Some(Duration::ZERO);
+    }
+    delay
+}
+
+/// Writes the app's saved frame into the back buffer recoloured, if a theme
+/// is on. Returns whether it did; if not, the back buffer is untouched.
+fn recolor_frame(target: &mut Target) -> bool {
+    let Some(theme) = crate::recolor::current() else {
+        return false;
+    };
+    let (Some(recolor), Some(buffers)) = (target.recolor.as_mut(), target.buffers.as_ref()) else {
+        return false;
+    };
+    let Some(source) = &buffers.saved_view else {
+        return false;
+    };
+    let size = (buffers.width, buffers.height);
+    recolor.apply(
+        &target.context,
+        source,
+        &buffers.view,
+        size,
+        &theme,
+        target.premultiplied,
+    );
+    true
+}
+
+/// The colours of the app's last frame, before any theme or overlay, every
+/// other pixel each way. Transparent pixels are left out. Copying the frame
+/// to the CPU waits for the GPU, so this only runs when the panel asks.
+fn read_frame(target: &Target) -> Result<Vec<Rgb>> {
+    let Some(buffers) = target.buffers.as_ref() else {
+        return Ok(Vec::new());
+    };
+    // SAFETY: plain COM calls on this swap chain's device. The mapped memory
+    // is read within the texture's rows (`RowPitch` apart, `width` four-byte
+    // pixels each) and unmapped before returning.
+    unsafe {
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        buffers.saved.GetDesc(&mut desc);
+        let bgr = match desc.Format {
+            DXGI_FORMAT_B8G8R8A8_UNORM => true,
+            DXGI_FORMAT_R8G8B8A8_UNORM => false,
+            other => {
+                log!("can't read colours from a frame in format {}", other.0);
+                return Ok(Vec::new());
+            }
+        };
+        let staging_desc = D3D11_TEXTURE2D_DESC {
+            Usage: D3D11_USAGE_STAGING,
+            BindFlags: 0,
+            CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+            MiscFlags: 0,
+            ..desc
+        };
+        let mut staging = None;
+        target
+            .device
+            .CreateTexture2D(&staging_desc, None, Some(&mut staging))?;
+        let staging = staging.expect("CreateTexture2D succeeded without a texture");
+        target.context.CopyResource(&staging, &buffers.saved);
+        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        target
+            .context
+            .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+        let (width, height) = (desc.Width as usize, desc.Height as usize);
+        let mut pixels = Vec::with_capacity(width.div_ceil(2) * height.div_ceil(2));
+        for y in (0..height).step_by(2) {
+            let row = (mapped.pData as *const u8).add(y * mapped.RowPitch as usize);
+            for x in (0..width).step_by(2) {
+                let [c0, g, c2, a] = (row.add(x * 4) as *const [u8; 4]).read_unaligned();
+                if target.premultiplied && a != 255 {
+                    continue;
+                }
+                pixels.push(if bgr { [c2, g, c0] } else { [c0, g, c2] });
+            }
+        }
+        target.context.Unmap(&staging, 0);
+        Ok(pixels)
+    }
 }
 
 /// Redraws the overlay on `hwnd` over the app's last frame and presents it.
@@ -194,9 +303,11 @@ pub fn repaint(hwnd: isize) {
     };
     let drawn = with_targets(|targets| {
         let target = targets.get_mut(&key)?;
-        let buffers = target.buffers.as_ref()?;
-        // SAFETY: as in `before_present`, the other way round.
-        unsafe { target.context.CopyResource(&buffers.buffer, &buffers.saved) };
+        if !recolor_frame(target) {
+            let buffers = target.buffers.as_ref()?;
+            // SAFETY: as in `before_present`, the other way round.
+            unsafe { target.context.CopyResource(&buffers.buffer, &buffers.saved) };
+        }
         let delay = draw(target, hwnd);
         Some((target.swap_chain.clone(), delay))
     })
@@ -245,11 +356,23 @@ fn create_target(swap_chain: *mut c_void) -> Result<Target> {
     let renderer = Renderer::new(&device)
         .inspect_err(|e| log!("couldn't set up the renderer: {e}"))
         .ok();
+    let recolor = Recolor::new(&device)
+        .inspect_err(|e| log!("couldn't set up the recolour pass: {e}"))
+        .ok();
+    // SAFETY: a plain COM call on the app's live swap chain.
+    let premultiplied = unsafe {
+        swap_chain
+            .cast::<IDXGISwapChain1>()
+            .and_then(|s| s.GetDesc1())
+            .is_ok_and(|desc| desc.AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED)
+    };
     Ok(Target {
         swap_chain: swap_chain.clone(),
         device,
         context,
         renderer,
+        recolor,
+        premultiplied,
         buffers: None,
         unmatched_logged: false,
     })
@@ -267,19 +390,41 @@ fn create_buffers(target: &Target) -> Result<Buffers> {
             .CreateRenderTargetView(&buffer, None, Some(&mut view))?;
         let saved_desc = D3D11_TEXTURE2D_DESC {
             Usage: D3D11_USAGE_DEFAULT,
-            BindFlags: 0,
+            BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
             CPUAccessFlags: 0,
             MiscFlags: 0,
             ..desc
         };
+        // Readable by shaders for the recolour pass; if the device won't
+        // have that, a plain copy still serves the overlay.
         let mut saved = None;
-        target
+        let readable = target
             .device
-            .CreateTexture2D(&saved_desc, None, Some(&mut saved))?;
+            .CreateTexture2D(&saved_desc, None, Some(&mut saved))
+            .inspect_err(|e| log!("frame copy can't be read by shaders, so no themes: {e}"))
+            .is_ok();
+        if !readable {
+            let plain = D3D11_TEXTURE2D_DESC {
+                BindFlags: 0,
+                ..saved_desc
+            };
+            target
+                .device
+                .CreateTexture2D(&plain, None, Some(&mut saved))?;
+        }
+        let saved = saved.expect("CreateTexture2D succeeded without a texture");
+        let mut saved_view = None;
+        if readable {
+            let _ = target
+                .device
+                .CreateShaderResourceView(&saved, None, Some(&mut saved_view))
+                .inspect_err(|e| log!("couldn't make a view of the frame copy: {e}"));
+        }
         Ok(Buffers {
             buffer,
             view: view.expect("CreateRenderTargetView succeeded without a view"),
-            saved: saved.expect("CreateTexture2D succeeded without a texture"),
+            saved,
+            saved_view,
             width: desc.Width,
             height: desc.Height,
         })

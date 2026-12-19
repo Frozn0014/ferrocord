@@ -5,7 +5,8 @@
 //! and draws on the back buffer before each frame goes out, and subclasses the
 //! app's windows to take the pointer input meant for what it draws. The UI
 //! itself is egui. A named pipe to the proxy (`link`) carries what the proxy
-//! knows, such as deleted and edited messages. See `docs/ui-overlay-plan.md`.
+//! knows, such as deleted and edited messages. A theme (`theme`, `recolor`)
+//! can recolour the app's frames. See `docs/ui-overlay-plan.md`.
 //!
 //! Everything is Windows-only. On other targets this builds to an empty
 //! library, so the workspace still checks there.
@@ -27,8 +28,11 @@ mod log;
 #[cfg(windows)]
 mod overlay;
 #[cfg(windows)]
+mod recolor;
+#[cfg(windows)]
 mod render;
 mod routing;
+mod theme;
 #[cfg(windows)]
 mod window;
 
@@ -44,7 +48,8 @@ mod entry {
     use windows::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
     use windows::core::{BOOL, PCWSTR};
 
-    /// Starts the threads that install the hooks and connect to the proxy.
+    /// Starts the threads that install the hooks, connect to the proxy and
+    /// watch the theme.
     /// Nothing else runs under the loader lock.
     #[unsafe(no_mangle)]
     extern "system" fn DllMain(module: HINSTANCE, reason: u32, _reserved: *mut c_void) -> BOOL {
@@ -56,6 +61,7 @@ mod entry {
             pin();
             std::thread::spawn(crate::hooks::install);
             crate::link::start();
+            crate::recolor::start();
         }
         BOOL(1)
     }

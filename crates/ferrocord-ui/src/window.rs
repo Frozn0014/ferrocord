@@ -95,9 +95,14 @@ static HANDLES: Mutex<Vec<isize>> = Mutex::new(Vec::new());
 /// Asks every attached window to redraw the overlay, from any thread: the
 /// proxy link calls it when what the panel shows has changed.
 pub fn wake_all() {
-    if !visible() {
-        return;
+    if visible() {
+        repaint_all();
     }
+}
+
+/// Redraws every attached window from any thread, whether or not the overlay
+/// is shown: a theme change has to reach the app's frames either way.
+pub fn repaint_all() {
     let Ok(handles) = HANDLES.lock() else { return };
     for &hwnd in handles.iter() {
         // SAFETY: a plain call; a stale handle just fails. The message is
