@@ -10,8 +10,7 @@
 //! `catch_unwind`, and after a panic they only forward to the original.
 
 use std::ffi::c_void;
-use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Graphics::Direct3D::{
@@ -24,13 +23,14 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
-    DXGI_PRESENT_TEST, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1,
-    DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIAdapter, IDXGIDevice,
-    IDXGIFactory2,
+    DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET, DXGI_PRESENT_TEST, DXGI_SCALING_STRETCH,
+    DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT,
+    IDXGIAdapter, IDXGIDevice, IDXGIFactory2,
 };
 use windows::Win32::System::Memory::{PAGE_PROTECTION_FLAGS, PAGE_READWRITE, VirtualProtect};
 use windows::core::{HRESULT, Interface, Result};
 
+use crate::guard::guarded;
 use crate::log::log;
 
 /// `IDXGISwapChain` vtable slots: IUnknown (3), IDXGIObject (4),
@@ -43,8 +43,6 @@ type ResizeBuffersFn = unsafe extern "system" fn(*mut c_void, u32, u32, u32, i32
 
 static ORIGINAL_PRESENT: AtomicUsize = AtomicUsize::new(0);
 static ORIGINAL_RESIZE_BUFFERS: AtomicUsize = AtomicUsize::new(0);
-/// Set after a hook body panics. From then on the hooks only forward.
-static BROKEN: AtomicBool = AtomicBool::new(false);
 
 /// Installs the hooks. Runs on its own thread, started from `DllMain`.
 pub fn install() {
@@ -152,18 +150,6 @@ unsafe fn replace_slot(slot: *mut usize, hook: usize) -> Result<usize> {
     }
 }
 
-/// Runs `f`, catching a panic so it can't unwind into the app. After the first
-/// panic it isn't called again.
-fn guarded(what: &str, f: impl FnOnce()) {
-    if BROKEN.load(Ordering::Relaxed) {
-        return;
-    }
-    if catch_unwind(AssertUnwindSafe(f)).is_err() {
-        BROKEN.store(true, Ordering::Relaxed);
-        log!("{what} panicked; the overlay is off until the app restarts");
-    }
-}
-
 unsafe extern "system" fn hooked_present(
     this: *mut c_void,
     sync_interval: u32,
@@ -171,10 +157,26 @@ unsafe extern "system" fn hooked_present(
 ) -> HRESULT {
     // A test present shows nothing, so there's nothing to draw on.
     if flags & DXGI_PRESENT_TEST.0 == 0 {
-        guarded("Present hook", || crate::overlay::before_present(this));
+        let _ = guarded("Present hook", || crate::overlay::before_present(this));
     }
+    // SAFETY: DXGI called us with a live swap chain.
+    let result = unsafe { present_original(this, sync_interval, flags) };
+    if result == DXGI_ERROR_DEVICE_REMOVED || result == DXGI_ERROR_DEVICE_RESET {
+        // The app will rebuild its device and swap chain; let go of the old.
+        let _ = guarded("Present hook", || crate::overlay::forget(this as usize));
+    }
+    result
+}
+
+/// Calls the real `Present`, skipping the overlay. For redrawing the overlay
+/// over a frame the app already presented.
+///
+/// # Safety
+/// `this` must be a live swap chain of the kind the hooks patched.
+pub unsafe fn present_original(this: *mut c_void, sync_interval: u32, flags: u32) -> HRESULT {
     // SAFETY: set before the slot was patched, and it's the function the
-    // slot held, with the same signature.
+    // slot held, with the same signature. `this` is a live swap chain whose
+    // vtable we patched, so the hooks are installed and the original is set.
     unsafe {
         let original: PresentFn = std::mem::transmute(ORIGINAL_PRESENT.load(Ordering::Acquire));
         original(this, sync_interval, flags)
@@ -190,7 +192,7 @@ unsafe extern "system" fn hooked_resize_buffers(
     flags: u32,
 ) -> HRESULT {
     // `ResizeBuffers` fails while anyone holds a view of the old buffers.
-    guarded("ResizeBuffers hook", || crate::overlay::before_resize(this));
+    let _ = guarded("ResizeBuffers hook", || crate::overlay::before_resize(this));
     // SAFETY: as in `hooked_present`.
     unsafe {
         let original: ResizeBuffersFn =

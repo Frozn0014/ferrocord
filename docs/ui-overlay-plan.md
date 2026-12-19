@@ -20,8 +20,11 @@ Checked against Phoenix 2.0.101989 and the current GPUI source
   its device and swap chain.
 - `GPUI_DISABLE_DIRECT_COMPOSITION` switches GPUI to a plain HWND swap chain
   (`DXGI_ALPHA_MODE_IGNORE`).
-- Input reaches the window procedure as `WM_POINTER*` messages plus the usual
-  keyboard and IME messages.
+- GPUI 0.3 reads the mouse through the classic `WM_MOUSEMOVE` and
+  `WM_*BUTTON*` messages, and handles `WM_KEYDOWN` in its message loop before
+  dispatching it, so a window procedure doesn't reliably see key presses.
+- GPUI only presents when its UI changes, and draws from inside its window
+  procedure (`WM_PAINT` and its own `WM_USER` messages).
 - GPUI exposes a UI Automation tree through AccessKit.
 - The Phoenix process doesn't require signed modules or forbid dynamic code,
   and CFG isn't strict.
@@ -69,8 +72,15 @@ ferrocord.exe (proxy + launcher) ──named pipe── ferrocord_ui.dll (inside
    before forwarding `ResizeBuffers`. Every hook body runs under
    `catch_unwind`; after a panic the hooks only forward.
 2. **Input.** Subclass the window procedure. Pointer events over an overlay
-   panel go to the overlay, everything else passes through. A hotkey shows and
-   hides the overlay.
+   panel go to the overlay, everything else passes through; a press belongs to
+   whoever it started on until every button is up. The panel can be dragged.
+   Ctrl+Shift+F12 shows and hides the overlay, caught by a `WH_GETMESSAGE`
+   hook because GPUI takes key presses before dispatch. Because GPUI doesn't
+   present when only the overlay changed, each frame is copied aside before we
+   draw on it, and the overlay redraws by copying it back and presenting
+   again from the UI thread, never in the middle of one of GPUI's frames.
+   Swap chains are matched to windows by which window procedure is running
+   when they present, checked against the client size.
 3. **egui.** Render egui with premultiplied output. First panel: turn plugins
    on and off live.
 4. **Proxy link.** A named pipe carrying JSON between the DLL and the proxy.

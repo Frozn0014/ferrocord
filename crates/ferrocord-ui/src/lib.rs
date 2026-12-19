@@ -2,18 +2,26 @@
 //!
 //! Loaded into a GPUI app (Discord Phoenix, or `tools/gpui-testbed` while
 //! developing), it hooks the D3D11 swap chain's `Present` and `ResizeBuffers`
-//! and draws on the back buffer before each frame goes out. See
+//! and draws on the back buffer before each frame goes out, and subclasses the
+//! app's windows to take the pointer input meant for what it draws. See
 //! `docs/ui-overlay-plan.md`.
 //!
 //! Everything is Windows-only. On other targets this builds to an empty
 //! library, so the workspace still checks there.
 
 #[cfg(windows)]
+mod guard;
+#[cfg(windows)]
 mod hooks;
+#[cfg(windows)]
+mod input;
 #[cfg(windows)]
 mod log;
 #[cfg(windows)]
 mod overlay;
+mod routing;
+#[cfg(windows)]
+mod window;
 
 #[cfg(windows)]
 mod entry {
