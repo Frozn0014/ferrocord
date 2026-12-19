@@ -144,7 +144,29 @@ ferrocord.exe (proxy + launcher) ──named pipe── ferrocord_ui.dll (inside
    their colours fall near the listed ones; muted colours inside the box
    from the darkest to the lightest listed colour move a little.
 6. **Anchoring.** Use UI Automation control bounds to dock overlay buttons next
-   to Discord's own controls.
+   to Discord's own controls. `ferrocord-ui` looks up Phoenix's stable
+   automation IDs on a background MTA thread, only while the overlay is
+   visible. It refreshes shortly after a Discord frame and once a second while
+   idle; UI Automation calls have a one-second timeout and never run under the
+   overlay state lock. When an anchor or its neighbouring controls move, the
+   overlay redraws. Bounds are kept in screen pixels and converted to client
+   egui points at draw time. The message-history button sits 8 points before
+   the row containing `tb-pins`, centred on that row; controls in other rows
+   (such as the channel title) don't block it, and it is omitted if there is
+   no room. It draws a line-based bin icon and a red count badge, and opens the
+   current-channel history tab below the button. The GPUI testbed now models
+   Phoenix's header and a member-list toggle that moves its controls.
+
+   The placement and anchor logic is covered by 40 passing `ferrocord-ui`
+   tests, and Clippy passes with warnings denied. The handoff reported that
+   the testbed found the anchor and placed the button correctly. In this
+   continuation, the testbed process loaded the DLL but did not expose a
+   window to the desktop, so the icon, hover, click, panel placement, and
+   moving-header behavior could not be rechecked visually. The count badge
+   also still needs a live proxy or pipe stand-in. Direct Discord runtime
+   verification remains outstanding. UI Automation makes GPUI build its
+   accessibility tree on every frame after the first query; queries stop when
+   the overlay is hidden, but the tree itself may keep a small ongoing cost.
 7. **Ship.** `ferrocord launch` loads the DLL when `[ui] enabled = true`;
    holding Shift while launching skips it. Install and uninstall cover it,
    the README's "can't add UI" line changes, and CI builds the crate.

@@ -21,7 +21,7 @@ use std::ffi::c_void;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_BIND_SHADER_RESOURCE, D3D11_CPU_ACCESS_READ, D3D11_MAP_READ, D3D11_MAPPED_SUBRESOURCE,
     D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, D3D11_USAGE_STAGING, ID3D11Device,
@@ -31,9 +31,12 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R8G8B8A8_UNORM,
 };
 use windows::Win32::Graphics::Dxgi::{IDXGISwapChain, IDXGISwapChain1};
+use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::core::{Interface, Result};
 
+use crate::dock::{Dock, place_left};
+use crate::gui::Docked;
 use crate::log::log;
 use crate::recolor::Recolor;
 use crate::render::Renderer;
@@ -130,6 +133,8 @@ pub fn before_present(swap_chain: *mut c_void) {
         };
         // SAFETY: both textures belong to this swap chain's device and have
         // the same size and format.
+        // The app drew something new, so its controls may have moved.
+        crate::anchor::refresh();
         unsafe { target.context.CopyResource(&buffers.saved, &buffers.buffer) };
         recolor_frame(target);
         let delay = draw(target, hwnd);
@@ -191,8 +196,9 @@ fn draw(target: &mut Target, hwnd: isize) -> Option<Duration> {
     // SAFETY: a plain call; a stale handle gives 0.
     let dpi = unsafe { GetDpiForWindow(HWND(hwnd as _)) };
     let pixels_per_point = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
+    let docks = docked(hwnd, pixels_per_point);
     let delay = window::with(hwnd, |w| {
-        let frame = w.gui.run(size, pixels_per_point);
+        let frame = w.gui.run(size, pixels_per_point, &docks);
         if let Err(e) = renderer.render(
             &target.context,
             &buffers.view,
@@ -215,6 +221,43 @@ fn draw(target: &mut Target, hwnd: isize) -> Option<Duration> {
         return Some(Duration::ZERO);
     }
     delay
+}
+
+/// Size of a docked button, and its gap from the app's controls, in points:
+/// Phoenix's header buttons are 32 square and 8 apart.
+const DOCK_SIZE: f32 = 32.0;
+const DOCK_GAP: f32 = 8.0;
+
+/// Where the window's docked buttons go, in egui points, from what UI
+/// Automation last found. A dock with no room is left out.
+fn docked(hwnd: isize, pixels_per_point: f32) -> Vec<Docked> {
+    let found = crate::anchor::found(hwnd);
+    if found.is_empty() {
+        return Vec::new();
+    }
+    // What was found is in screen pixels; the window may have moved since.
+    let mut origin = POINT::default();
+    // SAFETY: a plain call with a valid in/out pointer; a stale handle fails.
+    if !unsafe { ClientToScreen(HWND(hwnd as _), &mut origin) }.as_bool() {
+        return Vec::new();
+    }
+    let size = (DOCK_SIZE * pixels_per_point).round() as i32;
+    let gap = (DOCK_GAP * pixels_per_point).round() as i32;
+    let mut docks: Vec<Docked> = found
+        .iter()
+        .filter_map(|(&dock, found)| {
+            let spot = place_left(&found.offset(-origin.x, -origin.y), size, size, gap)?;
+            let min = egui::pos2(spot.left as f32, spot.top as f32) / pixels_per_point;
+            let max = egui::pos2(spot.right as f32, spot.bottom as f32) / pixels_per_point;
+            Some(Docked {
+                dock,
+                rect: egui::Rect::from_min_max(min, max),
+            })
+        })
+        .collect();
+    // The same order every run, for egui.
+    docks.sort_by_key(|d| Dock::ALL.iter().position(|&a| a == d.dock));
+    docks
 }
 
 /// Writes the app's saved frame into the back buffer recoloured, if a theme

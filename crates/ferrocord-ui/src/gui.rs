@@ -15,6 +15,7 @@ use egui::{Color32, Context, CursorIcon, Event, Pos2, RawInput, Rect, Vec2, View
 use ferrocord_core::link::Change;
 
 use crate::config::{self, Switches};
+use crate::dock::Dock;
 use crate::history::{self, Filter, History};
 use crate::theme::{self as palette, Mapping, Rgb};
 
@@ -38,6 +39,12 @@ pub struct Frame {
     pub free: Vec<TextureId>,
     /// When egui wants to run again without new input; `None` for never.
     pub repaint_after: Option<Duration>,
+}
+
+/// A docked button and where it goes, in points.
+pub struct Docked {
+    pub dock: Dock,
+    pub rect: Rect,
 }
 
 pub struct Gui {
@@ -93,8 +100,9 @@ impl Gui {
         &self.textures
     }
 
-    /// Runs egui over the queued events for a client area of `size` pixels.
-    pub fn run(&mut self, size: (u32, u32), pixels_per_point: f32) -> Frame {
+    /// Runs egui over the queued events for a client area of `size` pixels,
+    /// with the docked buttons that fit.
+    pub fn run(&mut self, size: (u32, u32), pixels_per_point: f32, docks: &[Docked]) -> Frame {
         self.pixels_per_point = pixels_per_point;
         let mut input = RawInput {
             screen_rect: Some(Rect::from_min_size(
@@ -112,7 +120,10 @@ impl Gui {
             .entry(ViewportId::ROOT)
             .or_default()
             .native_pixels_per_point = Some(pixels_per_point);
-        let mut output = self.ctx.run_pass(input, panel);
+        let mut output = self.ctx.run_pass(input, |ctx| {
+            dock_buttons(ctx, docks);
+            panel(ctx);
+        });
         self.cursor = output.platform_output.cursor_icon;
         // Taken out, not moved: the delta checks on drop that it was emptied.
         for (id, deltas) in std::mem::take(&mut output.textures_delta.set) {
@@ -196,6 +207,16 @@ thread_local! {
     /// The colours found, most common first, with the share of the frame
     /// each covers.
     static SAMPLES: RefCell<Vec<(Rgb, f32)>> = const { RefCell::new(Vec::new()) };
+    /// Whether the panel is open. Closing it leaves the docked buttons.
+    static PANEL_OPEN: Cell<bool> = const { Cell::new(true) };
+    /// Where to put the panel on its next run: a docked button just opened
+    /// it, and it goes next to that.
+    static PANEL_AT: Cell<Option<Pos2>> = const { Cell::new(None) };
+}
+
+/// Opens the panel where it was.
+pub fn open_panel() {
+    PANEL_OPEN.set(true);
 }
 
 /// Whether the panel asked for the frame's colours since the last call. The
@@ -213,41 +234,161 @@ const RED: Color32 = Color32::from_rgb(0xf2, 0x3f, 0x43);
 /// The panel: turn the proxy's plugins on and off, and browse deleted and
 /// edited messages.
 fn panel(ctx: &Context) {
-    egui::Window::new("Ferrocord")
+    let mut open = PANEL_OPEN.get();
+    if !open {
+        return;
+    }
+    let mut window = egui::Window::new("Ferrocord")
+        .open(&mut open)
         .default_pos([16.0, 16.0])
-        .default_width(320.0)
+        .default_width(PANEL_WIDTH)
         .resizable(false)
-        .collapsible(true)
-        .show(ctx, |ui| {
-            let mut tab = TAB.get();
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut tab, Tab::Plugins, "Plugins");
-                ui.selectable_value(&mut tab, Tab::Messages, "Deleted & edited");
-                ui.selectable_value(&mut tab, Tab::Theme, "Theme");
-            });
-            TAB.set(tab);
-            ui.separator();
-            if tab == Tab::Theme {
-                theme_editor(ui);
-                return;
-            }
-            SWITCHES.with_borrow_mut(|switches| {
-                let mut switches = switches
-                    .get_or_insert_with(|| config::default_path().map(Switches::load))
-                    .as_mut();
-                if let Some(switches) = &mut switches {
-                    switches.refresh();
-                }
-                match (tab, switches) {
-                    (Tab::Plugins, Some(switches)) => plugin_list(ui, switches),
-                    (Tab::Plugins, None) => {
-                        ui.label("Couldn't find Ferrocord's config folder.");
-                    }
-                    (Tab::Messages, switches) => messages(ui, switches.as_deref()),
-                    (Tab::Theme, _) => {} // Shown above.
-                }
-            });
+        .collapsible(true);
+    if let Some(pos) = PANEL_AT.take() {
+        window = window.current_pos(pos);
+    }
+    window.show(ctx, |ui| {
+        let mut tab = TAB.get();
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut tab, Tab::Plugins, "Plugins");
+            ui.selectable_value(&mut tab, Tab::Messages, "Deleted & edited");
+            ui.selectable_value(&mut tab, Tab::Theme, "Theme");
         });
+        TAB.set(tab);
+        ui.separator();
+        if tab == Tab::Theme {
+            theme_editor(ui);
+            return;
+        }
+        SWITCHES.with_borrow_mut(|switches| {
+            let mut switches = switches
+                .get_or_insert_with(|| config::default_path().map(Switches::load))
+                .as_mut();
+            if let Some(switches) = &mut switches {
+                switches.refresh();
+            }
+            match (tab, switches) {
+                (Tab::Plugins, Some(switches)) => plugin_list(ui, switches),
+                (Tab::Plugins, None) => {
+                    ui.label("Couldn't find Ferrocord's config folder.");
+                }
+                (Tab::Messages, switches) => messages(ui, switches.as_deref()),
+                (Tab::Theme, _) => {} // Shown above.
+            }
+        });
+    });
+    PANEL_OPEN.set(open);
+}
+
+/// The panel's width, in points.
+const PANEL_WIDTH: f32 = 320.0;
+
+/// Discord's colours for icons, idle and hovered.
+const ICON: Color32 = Color32::from_rgb(0xb5, 0xba, 0xc1);
+const ICON_HOVER: Color32 = Color32::from_rgb(0xdb, 0xde, 0xe1);
+
+fn dock_buttons(ctx: &Context, docks: &[Docked]) {
+    for docked in docks {
+        match docked.dock {
+            Dock::Messages => messages_button(ctx, docked.rect),
+        }
+    }
+}
+
+/// The channel header's button for this channel's deleted and edited
+/// messages, with how many there are. It opens the panel on that page, just
+/// under the button, and closes it again.
+fn messages_button(ctx: &Context, rect: Rect) {
+    let count =
+        crate::link::with(|history, _| history.select(&Filter::Current).count()).unwrap_or(0);
+    let showing = PANEL_OPEN.get() && TAB.get() == Tab::Messages;
+    egui::Area::new(egui::Id::unique("ferrocord-dock-messages"))
+        .fixed_pos(rect.min)
+        .order(egui::Order::Foreground)
+        .constrain(false)
+        .show(ctx, |ui| {
+            let (response, painter) = ui.allocate_painter(rect.size(), egui::Sense::click());
+            let rect = response.rect;
+            let lit = response.hovered() || showing;
+            if lit {
+                painter.rect_filled(rect, 4.0, Color32::from_white_alpha(16));
+            }
+            bin_icon(&painter, rect, if lit { ICON_HOVER } else { ICON });
+            if count > 0 {
+                badge(&painter, rect, count);
+            }
+            let hover = match count {
+                0 => "Nothing deleted or edited in this channel".to_owned(),
+                1 => "1 deleted or edited message in this channel".to_owned(),
+                n => format!("{n} deleted or edited messages in this channel"),
+            };
+            if response.on_hover_text(hover).clicked() {
+                if showing {
+                    PANEL_OPEN.set(false);
+                } else {
+                    PANEL_OPEN.set(true);
+                    TAB.set(Tab::Messages);
+                    FILTER.set(Filter::Current);
+                    // Under the button, right edges lined up; egui keeps it
+                    // on screen.
+                    PANEL_AT.set(Some(Pos2::new(
+                        rect.right() - PANEL_WIDTH,
+                        rect.bottom() + 8.0,
+                    )));
+                }
+            }
+        });
+}
+
+/// A waste bin, drawn in strokes in the middle of `button`: egui's built-in
+/// fonts have no glyph for one.
+fn bin_icon(painter: &egui::Painter, button: Rect, color: Color32) {
+    let s = button.height() * 0.5;
+    let c = button.center();
+    let (top, bottom) = (c.y - s / 2.0, c.y + s / 2.0);
+    let at = |x: f32, y: f32| Pos2::new(c.x + x * s, y);
+    let stroke = egui::Stroke::new((s / 10.0).max(1.0), color);
+    let lid = top + 0.2 * s;
+    // Handle, lid, then the body narrowing to its foot, with two ribs.
+    painter.line(
+        vec![at(-0.15, lid), at(-0.15, top), at(0.15, top), at(0.15, lid)],
+        stroke,
+    );
+    painter.line_segment([at(-0.45, lid), at(0.45, lid)], stroke);
+    painter.line(
+        vec![
+            at(-0.33, lid),
+            at(-0.27, bottom),
+            at(0.27, bottom),
+            at(0.33, lid),
+        ],
+        stroke,
+    );
+    for x in [-0.1, 0.1] {
+        painter.line_segment([at(x, lid + 0.22 * s), at(x, bottom - 0.18 * s)], stroke);
+    }
+}
+
+/// A red count in the button's top right corner, like Discord's own.
+fn badge(painter: &egui::Painter, button: Rect, count: usize) {
+    let text = if count > 99 {
+        "99+".to_owned()
+    } else {
+        count.to_string()
+    };
+    let galley = painter.layout_no_wrap(
+        text,
+        egui::FontId::proportional(button.height() * 0.3),
+        Color32::WHITE,
+    );
+    let height = galley.size().y + 2.0;
+    let width = (galley.size().x + 6.0).max(height);
+    let pill = Rect::from_min_size(
+        Pos2::new(button.right() - width, button.top()),
+        Vec2::new(width, height),
+    );
+    painter.rect_filled(pill, height / 2.0, RED);
+    painter.galley(pill.center() - galley.size() / 2.0, galley, Color32::WHITE);
 }
 
 /// Deleted and edited messages, for the channel you're on or one you pick.

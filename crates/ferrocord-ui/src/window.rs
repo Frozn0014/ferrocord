@@ -100,22 +100,31 @@ pub fn wake_all() {
     }
 }
 
+/// Every attached window's handle, from any thread.
+pub fn handles() -> Vec<isize> {
+    HANDLES.lock().map(|h| h.clone()).unwrap_or_default()
+}
+
 /// Redraws every attached window from any thread, whether or not the overlay
 /// is shown: a theme change has to reach the app's frames either way.
 pub fn repaint_all() {
-    let Ok(handles) = HANDLES.lock() else { return };
-    for &hwnd in handles.iter() {
-        // SAFETY: a plain call; a stale handle just fails. The message is
-        // handled on the window's own thread.
-        let _ = unsafe {
-            PostMessageW(
-                Some(HWND(hwnd as _)),
-                repaint_message(),
-                WPARAM(0),
-                LPARAM(0),
-            )
-        };
+    for hwnd in handles() {
+        post_repaint(hwnd);
     }
+}
+
+/// Asks one window to redraw the overlay, from any thread.
+pub fn post_repaint(hwnd: isize) {
+    // SAFETY: a plain call; a stale handle just fails. The message is
+    // handled on the window's own thread.
+    let _ = unsafe {
+        PostMessageW(
+            Some(HWND(hwnd as _)),
+            repaint_message(),
+            WPARAM(0),
+            LPARAM(0),
+        )
+    };
 }
 
 /// The message we post to a window to have the overlay redrawn on it.
@@ -172,6 +181,12 @@ pub fn schedule_repaint(hwnd: isize, delay: Duration) {
 pub fn toggle() {
     let now = !VISIBLE.fetch_xor(true, Ordering::Relaxed);
     log!("overlay {}", if now { "shown" } else { "hidden" });
+    if now {
+        // Shown with the panel open, so it's reachable without a docked
+        // button.
+        crate::gui::open_panel();
+        crate::anchor::refresh();
+    }
     for hwnd in all() {
         if !now {
             with(hwnd, |w| {
@@ -341,6 +356,7 @@ fn detach(hwnd: HWND, original: isize) {
     if let Ok(mut handles) = HANDLES.lock() {
         handles.retain(|&h| h != key);
     }
+    crate::anchor::forget(key);
     if let Some(Some(swap_chain)) = WINDOWS
         .with_borrow_mut(|w| w.remove(&key))
         .map(|w| w.swap_chain)
