@@ -7,7 +7,7 @@
 Discord Phoenix is a compiled native app with no JavaScript, DOM or React, so Vencord-style patching can't work on it. Ferrocord works at the network layer instead. It runs as a local HTTPS proxy on `127.0.0.1:47380` between Discord and Discord's servers, decrypts that traffic with a certificate authority created on your PC, and lets plugins pass, change or drop REST requests and gateway events.
 
 - It works with Phoenix without knowing anything about the client's internals.
-- It **can't add UI**: no new buttons, panels or themes. Plugins can only change traffic.
+- Its optional UI overlay adds buttons, panels and themes inside Discord Phoenix; network plugins continue to change traffic.
 - Only Discord's own domains are decrypted. The CA is name-constrained to them, so it can't be used to sign certificates for any other site, and all other traffic is never touched.
 
 ## Plugins
@@ -39,7 +39,7 @@ Discord Phoenix is a compiled native app with no JavaScript, DOM or React, so Ve
 ### From a release
 
 1. Download `ferrocord-<version>-windows-x64.zip` from [Releases](https://github.com/Frozn0014/ferrocord/releases).
-2. **Unzip it to a folder you'll keep**, e.g. `%LOCALAPPDATA%\Programs\Ferrocord`. Your Discord shortcuts will point at this folder, so don't run it from Downloads. Keep `ferrocord.exe` and `ferrocordw.exe` together.
+2. **Unzip it to a folder you'll keep**, e.g. `%LOCALAPPDATA%\Programs\Ferrocord`. Your Discord shortcuts will point at this folder, so don't run it from Downloads. Keep all included files together, including `ferrocord_ui.dll`.
 3. Double-click `ferrocord.exe` and answer the setup questions. (From a terminal, the same thing is `.\ferrocord.exe install`.)
 4. Restart Discord.
 
@@ -97,6 +97,10 @@ rules = [
 
 [install]
 channels = ["canary"]
+
+[ui]
+# Load the in-process overlay when launching Discord. Holding Shift skips it.
+enabled = false
 ```
 
 ## Files

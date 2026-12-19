@@ -1,8 +1,12 @@
 //! Ferrocord's in-process UI layer.
 //!
 //! Loaded into a GPUI app (Discord Phoenix, or `tools/gpui-testbed` while
-//! developing), it hooks the D3D11 swap chain's `Present` and `ResizeBuffers`
-//! and draws on the back buffer before each frame goes out, and subclasses the
+//! developing), it draws on the app's window one of two ways. Where the app
+//! presents a swap chain (the testbed), it hooks `Present` and `ResizeBuffers`
+//! and draws on the back buffer before each frame goes out. Where the app
+//! draws into DirectComposition surfaces instead (Phoenix), it puts a
+//! composition layer of its own above the app's content (`layer`) and draws
+//! there. Either way it subclasses the
 //! app's windows to take the pointer input meant for what it draws. The UI
 //! itself is egui. A named pipe to the proxy (`link`) carries what the proxy
 //! knows, such as deleted and edited messages. A theme (`theme`, `recolor`)
@@ -25,7 +29,11 @@ mod history;
 #[cfg(windows)]
 mod hooks;
 #[cfg(windows)]
+mod imports;
+#[cfg(windows)]
 mod input;
+#[cfg(windows)]
+mod layer;
 #[cfg(windows)]
 mod link;
 #[cfg(windows)]

@@ -12,7 +12,7 @@
 //! its own messages), so once a window is subclassed, every frame it presents
 //! happens while our procedure is on the stack, and [`current`] names it.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -22,9 +22,10 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CallWindowProcW, DefWindowProcW, EnumThreadWindows, GW_OWNER, GWL_EXSTYLE,
-    GWLP_WNDPROC, GetClassNameW, GetClientRect, GetWindow, GetWindowLongPtrW, HC_ACTION, MSG,
-    PM_REMOVE, PostMessageW, RegisterWindowMessageW, SetTimer, SetWindowLongPtrW,
-    SetWindowsHookExW, WH_GETMESSAGE, WM_NCDESTROY, WM_NULL, WNDPROC, WS_EX_TOOLWINDOW,
+    GWLP_WNDPROC, GetClassNameW, GetClientRect, GetWindow, GetWindowLongPtrW,
+    GetWindowThreadProcessId, HC_ACTION, MSG, PM_REMOVE, PostMessageW, RegisterWindowMessageW,
+    SetTimer, SetWindowLongPtrW, SetWindowsHookExW, WH_GETMESSAGE, WM_NCDESTROY, WM_NULL, WNDPROC,
+    WS_EX_TOOLWINDOW,
 };
 use windows::core::{BOOL, w};
 
@@ -62,7 +63,6 @@ thread_local! {
     static WINDOWS: RefCell<HashMap<isize, Attached>> = RefCell::new(HashMap::new());
     /// Windows whose original procedure is running, innermost last.
     static RUNNING: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
-    static HOOKED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Runs `f` on the window's state, if it's one of ours.
@@ -205,14 +205,87 @@ pub fn attach_thread_windows() {
     // SAFETY: plain calls; the callback only runs during `EnumThreadWindows`.
     unsafe {
         let thread = GetCurrentThreadId();
-        if !HOOKED.get() {
-            match SetWindowsHookExW(WH_GETMESSAGE, Some(get_message_hook), None, thread) {
-                Ok(_) => log!("hotkey hook installed on thread {thread}"),
-                Err(e) => log!("couldn't install the hotkey hook: {e}"),
-            }
-            HOOKED.set(true);
-        }
+        hook_thread(thread);
         let _ = EnumThreadWindows(thread, Some(attach_if_ours), LPARAM(0));
+    }
+}
+
+/// Threads with our message hook.
+static HOOKED_THREADS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+/// Windows to attach once their thread's message hook runs (see [`adopt`]).
+static PENDING: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+static HAS_PENDING: AtomicBool = AtomicBool::new(false);
+
+/// Installs the hotkey hook on `thread`, once. Works from any thread of this
+/// process: a thread-specific hook in our own code needs no module handle.
+fn hook_thread(thread: u32) {
+    let Ok(mut hooked) = HOOKED_THREADS.lock() else {
+        return;
+    };
+    if hooked.contains(&thread) {
+        return;
+    }
+    hooked.push(thread);
+    // SAFETY: `get_message_hook` lives as long as the process (the DLL is
+    // pinned).
+    match unsafe { SetWindowsHookExW(WH_GETMESSAGE, Some(get_message_hook), None, thread) } {
+        Ok(_) => log!("hotkey hook installed on thread {thread}"),
+        Err(e) => log!("couldn't install the hotkey hook on thread {thread}: {e}"),
+    }
+}
+
+/// Subclasses `hwnd` without waiting for a `Present`, for apps drawn through
+/// our composition layer. From any thread: on the window's own thread it
+/// attaches now; otherwise the window's thread does it the next time its
+/// message hook runs, which a posted `WM_NULL` brings about.
+pub fn adopt(hwnd: isize) {
+    let mut pid = 0;
+    // SAFETY: plain calls; a stale handle gives thread 0.
+    let thread = unsafe { GetWindowThreadProcessId(HWND(hwnd as _), Some(&mut pid)) };
+    if thread == 0 {
+        return;
+    }
+    // SAFETY: a plain call.
+    if thread == unsafe { GetCurrentThreadId() } {
+        attach_thread_windows();
+        request_repaint(hwnd);
+        return;
+    }
+    if let Ok(mut pending) = PENDING.lock()
+        && !pending.contains(&hwnd)
+    {
+        pending.push(hwnd);
+        HAS_PENDING.store(true, Ordering::Release);
+    }
+    hook_thread(thread);
+    // SAFETY: a plain call; a stale handle just fails.
+    let _ = unsafe { PostMessageW(Some(HWND(hwnd as _)), WM_NULL, WPARAM(0), LPARAM(0)) };
+    log!("window {hwnd:#x} belongs to thread {thread}; attaching from there");
+}
+
+/// On a window's thread, from its message hook: attaches the windows
+/// [`adopt`] left for this thread.
+fn attach_pending() {
+    let Ok(mut pending) = PENDING.lock() else {
+        return;
+    };
+    // SAFETY: a plain call.
+    let thread = unsafe { GetCurrentThreadId() };
+    let mine: Vec<isize> = pending
+        .iter()
+        .copied()
+        // SAFETY: a plain call; a stale handle gives thread 0.
+        .filter(|&h| unsafe { GetWindowThreadProcessId(HWND(h as _), None) } == thread)
+        .collect();
+    if mine.is_empty() {
+        return;
+    }
+    pending.retain(|h| !mine.contains(h));
+    HAS_PENDING.store(!pending.is_empty(), Ordering::Release);
+    drop(pending);
+    attach_thread_windows();
+    for hwnd in mine {
+        request_repaint(hwnd);
     }
 }
 
@@ -370,6 +443,9 @@ fn detach(hwnd: HWND, original: isize) {
 /// message loop looks at it. GPUI handles key presses there, before they're
 /// dispatched, so the window procedure can't be relied on to see the hotkey.
 unsafe extern "system" fn get_message_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code == HC_ACTION as i32 && HAS_PENDING.load(Ordering::Acquire) {
+        let _ = guarded("pending windows", attach_pending);
+    }
     // Only messages being removed: a peek would toggle twice.
     if code == HC_ACTION as i32 && wparam.0 == PM_REMOVE.0 as usize {
         // SAFETY: for WH_GETMESSAGE, `lparam` points at the message, which

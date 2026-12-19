@@ -97,7 +97,24 @@ async fn main() -> anyhow::Result<()> {
                 }
                 _ => None,
             };
-            let cmd = launch::command(&rest, LISTEN, channel.as_deref())?;
+            let mut cmd = launch::command(&rest, LISTEN, channel.as_deref())?;
+            let cfg = config::load(&config::default_path(&default_ca_dir()?));
+            cmd.env(
+                "FERROCORD_UI_ENABLED",
+                if cfg.ui_enabled() { "1" } else { "0" },
+            );
+            #[cfg(windows)]
+            cmd.env(
+                "FERROCORD_UI_SKIP",
+                if unsafe {
+                    windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(0x10)
+                } < 0
+                {
+                    "1"
+                } else {
+                    "0"
+                },
+            );
             run_proxy(Some(cmd)).await
         }
         Some("background") => {
@@ -211,12 +228,12 @@ async fn run_proxy(launch: Option<std::process::Command>) -> anyhow::Result<()> 
                      through it. Close that program (netstat -ano | findstr {LISTEN} shows its PID)"
                 );
             }
-            if let Some(mut cmd) = launch {
+            if let Some(cmd) = launch {
                 tracing::info!(
                     "proxy already running on {LISTEN}; starting {:?}",
                     cmd.get_program()
                 );
-                cmd.spawn().context("starting the Discord client")?;
+                start_client(cmd)?;
             }
             return Ok(());
         }
@@ -291,6 +308,15 @@ async fn ctrl_c() {
 /// exits, and Phoenix goes offline without a proxy, so serving stops only on Ctrl+C.
 fn start_client(cmd: std::process::Command) -> anyhow::Result<()> {
     tracing::info!("starting client: {:?}", cmd.get_program());
+    let enabled = cmd
+        .get_envs()
+        .any(|(k, v)| k == "FERROCORD_UI_ENABLED" && v.is_some_and(|x| x == "1"));
+    let skip = cmd
+        .get_envs()
+        .any(|(k, v)| k == "FERROCORD_UI_SKIP" && v.is_some_and(|x| x == "1"));
+    if enabled {
+        return launch::start(cmd, true, skip);
+    }
     let mut child = tokio::process::Command::from(cmd)
         .spawn()
         .context("starting the Discord client")?;

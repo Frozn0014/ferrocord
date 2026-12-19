@@ -75,6 +75,9 @@ struct Target {
     buffers: Option<Buffers>,
     /// Said in the log that no window matched this swap chain.
     unmatched_logged: bool,
+    /// Our own composition layer's swap chain (see `layer`) rather than the
+    /// app's: it starts clear each time instead of from the app's frame.
+    layer: bool,
 }
 
 /// Holds COM objects that are only touched from the app's render thread, but
@@ -99,7 +102,7 @@ pub fn before_present(swap_chain: *mut c_void) {
     let drawn = with_targets(|targets| {
         let target = match targets.entry(key) {
             Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => match create_target(swap_chain) {
+            Entry::Vacant(entry) => match create_target(swap_chain, false) {
                 Ok(target) => entry.insert(target),
                 Err(e) => {
                     log!("couldn't set up swap chain {key:#x}: {e}");
@@ -212,7 +215,7 @@ fn draw(target: &mut Target, hwnd: isize) -> Option<Duration> {
         frame.repaint_after
     })
     .flatten();
-    if crate::gui::take_sample_request() {
+    if !target.layer && crate::gui::take_sample_request() {
         match read_frame(target) {
             Ok(pixels) => crate::gui::set_samples(crate::theme::dominant(pixels, 16, 0.001)),
             Err(e) => log!("couldn't read the frame's colours: {e}"),
@@ -341,6 +344,10 @@ fn read_frame(target: &Target) -> Result<Vec<Rgb>> {
 
 /// Redraws the overlay on `hwnd` over the app's last frame and presents it.
 pub fn repaint(hwnd: isize) {
+    if let Some(swap_chain) = crate::layer::swap_chain(hwnd) {
+        repaint_layer(hwnd, &swap_chain);
+        return;
+    }
     let Some(Some(key)) = window::with(hwnd, |w| w.swap_chain) else {
         return;
     };
@@ -370,6 +377,101 @@ pub fn repaint(hwnd: isize) {
     }
 }
 
+/// Gets the target for our layer's swap chain ready to draw on: made if new,
+/// resized to `size` if that changed, buffers made, cleared to transparent.
+/// Returns `None` if it couldn't be.
+fn prepare_layer<'a>(
+    targets: &'a mut HashMap<usize, Target>,
+    swap_chain: &IDXGISwapChain1,
+    size: Option<(u32, u32)>,
+) -> Option<&'a mut Target> {
+    let key = swap_chain.as_raw() as usize;
+    let target = match targets.entry(key) {
+        Entry::Occupied(entry) => entry.into_mut(),
+        Entry::Vacant(entry) => match create_target(swap_chain.as_raw(), true) {
+            Ok(target) => entry.insert(target),
+            Err(e) => {
+                log!("couldn't set up the layer's swap chain {key:#x}: {e}");
+                return None;
+            }
+        },
+    };
+    // SAFETY: a plain query on our own live swap chain.
+    let current = unsafe { swap_chain.GetDesc1() }
+        .ok()
+        .map(|d| (d.Width, d.Height));
+    if let Some((width, height)) = size
+        && current.is_some_and(|c| c != (width, height))
+    {
+        // Our hold on the buffers has to go before they can be resized.
+        target.buffers = None;
+        // SAFETY: our own live swap chain, made through the patched factory.
+        let result = unsafe { crate::hooks::resize_original(swap_chain.as_raw(), width, height) };
+        if result.is_err() {
+            log!("couldn't resize the layer to {width}x{height}: {result:?}");
+        } else {
+            log!("layer resized to {width}x{height}");
+        }
+    }
+    if target.buffers.is_none() {
+        match create_buffers(target) {
+            Ok(buffers) => target.buffers = Some(buffers),
+            Err(e) => {
+                log!("couldn't get the layer's buffers: {e}");
+                return None;
+            }
+        }
+    }
+    let buffers = target.buffers.as_ref()?;
+    // SAFETY: a plain call on our device's context with our own view.
+    unsafe {
+        target
+            .context
+            .ClearRenderTargetView(&buffers.view, &[0.0, 0.0, 0.0, 0.0])
+    };
+    Some(target)
+}
+
+/// Presents our layer's swap chain. Our layer is a composition swap chain,
+/// whose `Present` sends no window messages, so this runs under the lock,
+/// which keeps our device's context to one thread at a time.
+fn present_layer(swap_chain: &IDXGISwapChain1) {
+    // SAFETY: our own live swap chain, made through the patched factory.
+    let result = unsafe { crate::hooks::present_original(swap_chain.as_raw(), 0, 0) };
+    if result.is_err() {
+        log!("presenting the layer failed: {result:?}");
+    }
+}
+
+/// Clears our new layer's swap chain and presents it, so the layer shows
+/// nothing until the overlay first draws.
+pub fn clear_layer(swap_chain: &IDXGISwapChain1) {
+    with_targets(|targets| {
+        if prepare_layer(targets, swap_chain, None).is_some() {
+            present_layer(swap_chain);
+        }
+    });
+}
+
+/// Redraws the overlay into our layer on `hwnd` and presents it. Runs on the
+/// window's thread, like the other repaints.
+fn repaint_layer(hwnd: isize, swap_chain: &IDXGISwapChain1) {
+    let (width, height) = window::client_size(hwnd);
+    let size = (width.max(1) as u32, height.max(1) as u32);
+    let key = swap_chain.as_raw() as usize;
+    window::with(hwnd, |w| w.swap_chain = Some(key));
+    let delay = with_targets(|targets| {
+        let target = prepare_layer(targets, swap_chain, Some(size))?;
+        let delay = draw(target, hwnd);
+        present_layer(swap_chain);
+        delay
+    })
+    .flatten();
+    if let Some(delay) = delay {
+        window::schedule_repaint(hwnd, delay);
+    }
+}
+
 /// Called by the `ResizeBuffers` hook: drops our hold on the old buffers,
 /// which `ResizeBuffers` needs. The renderer stays.
 pub fn before_resize(swap_chain: *mut c_void) {
@@ -385,7 +487,7 @@ pub fn forget(swap_chain: usize) {
     with_targets(|targets| targets.remove(&swap_chain));
 }
 
-fn create_target(swap_chain: *mut c_void) -> Result<Target> {
+fn create_target(swap_chain: *mut c_void, layer: bool) -> Result<Target> {
     // SAFETY: the hook was handed a live swap chain, which stays alive for
     // this call.
     let swap_chain = unsafe { IDXGISwapChain::from_raw_borrowed(&swap_chain) }
@@ -418,6 +520,7 @@ fn create_target(swap_chain: *mut c_void) -> Result<Target> {
         premultiplied,
         buffers: None,
         unmatched_logged: false,
+        layer,
     })
 }
 
