@@ -193,6 +193,8 @@ fn dispatch(plugins: &[Box<dyn Plugin>], config: &RwLock<Config>, value: &Value)
         return Action::Pass;
     };
     let data = value.get("d").unwrap_or(&Value::Null);
+    // Before any plugin, so it sees every event as Discord sent it.
+    crate::link::client().on_gateway_event(event, data);
     if event == "READY" {
         SEEN_READY.store(true, Ordering::Relaxed);
         // Plugins that are off still learn who you are (and names), so turning

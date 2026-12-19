@@ -525,6 +525,8 @@ dependencies = [
  "flate2",
  "parking_lot 0.13.0",
  "rcgen",
+ "serde",
+ "serde_json",
  "zstd",
 ]
 

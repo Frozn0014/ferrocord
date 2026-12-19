@@ -13,6 +13,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use ferrocord::{Action, Plugin};
+use ferrocord_core::link::Change;
 use parking_lot::{Mutex, RwLock};
 use serde_json::{Value, json};
 
@@ -174,6 +175,14 @@ impl MessageLogger {
             "content": cached.as_ref().map(|c| c.content.clone()),
         }));
         let (c, channel) = (cached?, channel?);
+        crate::link::client().logged(
+            &channel,
+            id,
+            &c.author,
+            Change::Deleted {
+                content: c.content.clone(),
+            },
+        );
         let ours = c.author_id.is_some() && c.author_id == *self.self_id.lock();
         (self.revive && !ours).then(|| {
             json!({
@@ -251,6 +260,20 @@ impl Plugin for MessageLogger {
                     };
                     // Link previews and pins resend the same text: not an edit.
                     if old.as_deref() != Some(new) {
+                        // The overlay only shows edits whose old text it knows.
+                        if let (Some(old), Some(author), Some(channel)) =
+                            (&old, &author, str_field(data, "channel_id"))
+                        {
+                            crate::link::client().logged(
+                                channel,
+                                id,
+                                author,
+                                Change::Edited {
+                                    old: old.clone(),
+                                    new: new.to_owned(),
+                                },
+                            );
+                        }
                         self.log.write(&json!({
                             "ts": unix_millis(),
                             "event": "edit",

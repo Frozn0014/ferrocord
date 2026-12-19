@@ -6,14 +6,16 @@
 //! the Gui keeps a CPU copy of every texture and the renderer uploads from
 //! that whenever its copy is out of date.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use egui::epaint::{ClippedPrimitive, ImageData, TextureId};
 use egui::{Color32, Context, CursorIcon, Event, Pos2, RawInput, Rect, Vec2, ViewportId};
+use ferrocord_core::link::Change;
 
 use crate::config::{self, Switches};
+use crate::history::{self, Filter, History};
 
 /// One egui texture, as the renderer needs it.
 pub struct Texture {
@@ -174,32 +176,155 @@ impl Gui {
     }
 }
 
+/// The panel's pages.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Plugins,
+    Messages,
+}
+
 thread_local! {
     /// The plugin switches, shared by every window's panel; the inner `None`
     /// if the config folder couldn't be found.
     static SWITCHES: RefCell<Option<Option<Switches>>> = const { RefCell::new(None) };
+    static TAB: Cell<Tab> = const { Cell::new(Tab::Plugins) };
+    static FILTER: RefCell<Filter> = RefCell::new(Filter::default());
 }
 
-/// The first panel: turn the proxy's plugins on and off.
+const RED: Color32 = Color32::from_rgb(0xf2, 0x3f, 0x43);
+
+/// The panel: turn the proxy's plugins on and off, and browse deleted and
+/// edited messages.
 fn panel(ctx: &Context) {
     egui::Window::new("Ferrocord")
         .default_pos([16.0, 16.0])
-        .default_width(300.0)
+        .default_width(320.0)
         .resizable(false)
         .collapsible(true)
         .show(ctx, |ui| {
+            let mut tab = TAB.get();
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut tab, Tab::Plugins, "Plugins");
+                ui.selectable_value(&mut tab, Tab::Messages, "Deleted & edited");
+            });
+            TAB.set(tab);
+            ui.separator();
             SWITCHES.with_borrow_mut(|switches| {
-                let Some(switches) = switches
+                let mut switches = switches
                     .get_or_insert_with(|| config::default_path().map(Switches::load))
-                    .as_mut()
-                else {
-                    ui.label("Couldn't find Ferrocord's config folder.");
-                    return;
-                };
-                switches.refresh();
-                plugin_list(ui, switches);
+                    .as_mut();
+                if let Some(switches) = &mut switches {
+                    switches.refresh();
+                }
+                match (tab, switches) {
+                    (Tab::Plugins, Some(switches)) => plugin_list(ui, switches),
+                    (Tab::Plugins, None) => {
+                        ui.label("Couldn't find Ferrocord's config folder.");
+                    }
+                    (Tab::Messages, switches) => messages(ui, switches.as_deref()),
+                }
             });
         });
+}
+
+/// Deleted and edited messages, for the channel you're on or one you pick.
+fn messages(ui: &mut egui::Ui, switches: Option<&Switches>) {
+    let shown = crate::link::with(|history, connected| {
+        FILTER.with_borrow_mut(|filter| {
+            if !connected {
+                ui.colored_label(RED, "Not connected to the Ferrocord proxy.")
+                    .on_hover_text("The list fills in once the proxy is running.");
+            } else if switches.is_some_and(|s| !s.enabled("MessageLogger")) {
+                ui.colored_label(RED, "MessageLogger is off, so nothing new is logged.");
+            }
+            channel_picker(ui, history, filter);
+            ui.add_space(4.0);
+            entry_list(ui, history, filter);
+        })
+    });
+    if shown.is_none() {
+        ui.label("The message list is unavailable.");
+    }
+    // "5 min ago" moves on its own.
+    ui.ctx().request_repaint_after(Duration::from_secs(30));
+}
+
+fn channel_picker(ui: &mut egui::Ui, history: &History, filter: &mut Filter) {
+    let current = match &history.channel {
+        Some(channel) => format!("This channel ({})", history::label(channel)),
+        None => "This channel".to_owned(),
+    };
+    let selected = match &*filter {
+        Filter::Current => current.clone(),
+        Filter::All => "All channels".to_owned(),
+        Filter::Channel(id) => history
+            .channels()
+            .into_iter()
+            .find(|(c, _)| c.id == *id)
+            .map_or_else(|| format!("channel {id}"), |(c, _)| history::label(c)),
+    };
+    egui::ComboBox::from_id_salt("ferrocord-channel")
+        .selected_text(selected)
+        .width(ui.available_width())
+        .truncate()
+        .show_ui(ui, |ui| {
+            ui.selectable_value(filter, Filter::Current, current);
+            ui.selectable_value(filter, Filter::All, "All channels");
+            ui.separator();
+            for (channel, count) in history.channels() {
+                let text = format!("{} ({count})", history::label(channel));
+                ui.selectable_value(filter, Filter::Channel(channel.id.clone()), text);
+            }
+        });
+}
+
+fn entry_list(ui: &mut egui::Ui, history: &History, filter: &Filter) {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    let all = *filter == Filter::All;
+    let mut any = false;
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, true])
+        .max_height(ui.ctx().content_rect().height() * 0.6)
+        .show(ui, |ui| {
+            for entry in history.select(filter) {
+                any = true;
+                ui.horizontal_wrapped(|ui| {
+                    ui.strong(&entry.author);
+                    let kind = match entry.change {
+                        Change::Deleted { .. } => "deleted",
+                        Change::Edited { .. } => "edited",
+                    };
+                    ui.weak(format!("{kind} · {}", history::ago(now, entry.ts)));
+                    if all {
+                        ui.weak(format!("in {}", history::label(&entry.channel)));
+                    }
+                });
+                match &entry.change {
+                    Change::Deleted { content } => {
+                        ui.label(text_or_empty(content));
+                    }
+                    Change::Edited { old, new } => {
+                        ui.label(egui::RichText::new(text_or_empty(old)).strikethrough());
+                        ui.label(text_or_empty(new));
+                    }
+                }
+                ui.separator();
+            }
+            if !any {
+                ui.weak("Nothing deleted or edited here since the proxy started.");
+            }
+        });
+}
+
+/// Messages with only an attachment or embed have no text.
+fn text_or_empty(text: &str) -> &str {
+    if text.trim().is_empty() {
+        "(no text)"
+    } else {
+        text
+    }
 }
 
 fn plugin_list(ui: &mut egui::Ui, switches: &mut Switches) {
@@ -223,7 +348,7 @@ fn plugin_list(ui: &mut egui::Ui, switches: &mut Switches) {
     ui.small("Changes reach the running proxy within two seconds.");
     ui.small("ReviveDeleted applies after the proxy restarts.");
     if let Some(error) = &switches.error {
-        ui.colored_label(Color32::from_rgb(0xf2, 0x3f, 0x43), error);
+        ui.colored_label(RED, error);
     }
     ui.small(switches.path().display().to_string())
         .on_hover_text("Ferrocord's config file");

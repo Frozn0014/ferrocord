@@ -2,8 +2,8 @@
 //!
 //! The proxy polls that file every two seconds and applies `[plugins]` on the
 //! spot, so writing it is enough to turn a plugin on or off while Discord
-//! runs. The proxy link in phase 4 can replace this. Plain file handling with
-//! no Windows calls, so it's tested on any platform.
+//! runs, and it works whether or not the proxy link is up. Plain file handling
+//! with no Windows calls, so it's tested on any platform.
 
 // Only the Windows panel uses this; the tests use it everywhere.
 #![cfg_attr(not(windows), allow(dead_code))]

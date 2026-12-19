@@ -4,8 +4,8 @@
 //! developing), it hooks the D3D11 swap chain's `Present` and `ResizeBuffers`
 //! and draws on the back buffer before each frame goes out, and subclasses the
 //! app's windows to take the pointer input meant for what it draws. The UI
-//! itself is egui. See
-//! `docs/ui-overlay-plan.md`.
+//! itself is egui. A named pipe to the proxy (`link`) carries what the proxy
+//! knows, such as deleted and edited messages. See `docs/ui-overlay-plan.md`.
 //!
 //! Everything is Windows-only. On other targets this builds to an empty
 //! library, so the workspace still checks there.
@@ -15,10 +15,13 @@ mod config;
 mod guard;
 #[cfg(windows)]
 mod gui;
+mod history;
 #[cfg(windows)]
 mod hooks;
 #[cfg(windows)]
 mod input;
+#[cfg(windows)]
+mod link;
 #[cfg(windows)]
 mod log;
 #[cfg(windows)]
@@ -41,8 +44,8 @@ mod entry {
     use windows::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
     use windows::core::{BOOL, PCWSTR};
 
-    /// Starts a thread that installs the hooks. Nothing else runs under the
-    /// loader lock.
+    /// Starts the threads that install the hooks and connect to the proxy.
+    /// Nothing else runs under the loader lock.
     #[unsafe(no_mangle)]
     extern "system" fn DllMain(module: HINSTANCE, reason: u32, _reserved: *mut c_void) -> BOOL {
         if reason == DLL_PROCESS_ATTACH {
@@ -52,6 +55,7 @@ mod entry {
             }
             pin();
             std::thread::spawn(crate::hooks::install);
+            crate::link::start();
         }
         BOOL(1)
     }

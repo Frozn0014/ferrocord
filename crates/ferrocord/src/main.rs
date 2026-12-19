@@ -2,6 +2,7 @@ mod config;
 mod gateway;
 mod install;
 mod launch;
+mod link;
 mod notify;
 mod owner;
 mod plugins;
@@ -258,6 +259,10 @@ async fn run_proxy(launch: Option<std::process::Command>) -> anyhow::Result<()> 
         config: cfg,
     });
 
+    // The overlay inside Discord talks to the proxy over a named pipe.
+    #[cfg(windows)]
+    tokio::spawn(link::pipe::serve(link::client()));
+
     tracing::info!("ferrocord listening on {LISTEN} (Ctrl+C to stop)");
 
     if let Some(cmd) = launch {
@@ -456,6 +461,7 @@ async fn proxy_request(
     let method = req.method().as_str().to_owned();
     let path = req.uri().path().to_owned();
     tracing::debug!("rest {method} {}", loggable_path(&path));
+    link::client().on_request(&method, &path);
 
     match decide(&plugins, &config, &method, &path) {
         // ReplaceEvents is gateway-only; on REST it never arises, so forward.

@@ -99,6 +99,21 @@ ferrocord.exe (proxy + launcher) ──named pipe── ferrocord_ui.dll (inside
    waits until a panel has something to type into.
 4. **Proxy link.** A named pipe carrying JSON between the DLL and the proxy.
    First feature: browse deleted and edited messages for the current channel.
+   The pipe is `\\.\pipe\ferrocord-ui`, one JSON object per line, with the
+   message types in `ferrocord_core::link` so both ends share them. Its
+   DACL lets in only the user running the proxy, since it carries message
+   text. The overlay says hello with a protocol version; the proxy answers
+   with its own, a backlog (the last thousand deletes and edits it saw, and
+   the current channel), then pushes each change. An overlay that falls
+   behind is sent the backlog again. The proxy works out the current channel
+   from REST requests that only happen in the open channel (loading its
+   messages, typing, sending, marking read) and learns channel names from
+   `READY`, `GUILD_CREATE` and channel events, before any plugin runs. The
+   DLL's link thread retries every two seconds while the proxy is away and
+   posts a repaint to each window when something changes. The panel gets a
+   second tab listing deletes and edits for the open channel, any channel
+   that has some, or all of them. Plugin switches still go through
+   `config.toml`, so they work without the link.
 5. **Themes.** A full-window post-process pass that remaps colours through a
    palette or lookup table. GPUI only presents on change, so it's cheap. Tune
    against target colours rather than shifting all hues, because DirectWrite

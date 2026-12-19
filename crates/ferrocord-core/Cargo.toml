@@ -3,7 +3,7 @@ name = "ferrocord-core"
 version = "0.2.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
-description = "Core of Ferrocord: local CA, Discord host list and gateway stream codecs."
+description = "Core of Ferrocord: local CA, Discord host list, gateway stream codecs and the overlay link protocol."
 repository = "https://github.com/Frozn0014/ferrocord"
 
 [dependencies]
@@ -13,4 +13,6 @@ flate2 = "1.1.11"
 parking_lot = "0.13.0"
 # x509-parser: lets Issuer::from_ca_cert_pem rebuild the signer from the stored CA cert.
 rcgen = { version = "0.14.12", features = ["x509-parser"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 zstd = "0.14.5"

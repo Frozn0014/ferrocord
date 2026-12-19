@@ -14,8 +14,8 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -86,6 +86,31 @@ pub fn client_size(hwnd: isize) -> (i32, i32) {
     // SAFETY: a plain call; a stale handle just fails.
     let _ = unsafe { GetClientRect(HWND(hwnd as _), &mut rect) };
     (rect.right - rect.left, rect.bottom - rect.top)
+}
+
+/// Every attached window, for threads other than the UI thread, which can't
+/// see [`WINDOWS`].
+static HANDLES: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+
+/// Asks every attached window to redraw the overlay, from any thread: the
+/// proxy link calls it when what the panel shows has changed.
+pub fn wake_all() {
+    if !visible() {
+        return;
+    }
+    let Ok(handles) = HANDLES.lock() else { return };
+    for &hwnd in handles.iter() {
+        // SAFETY: a plain call; a stale handle just fails. The message is
+        // handled on the window's own thread.
+        let _ = unsafe {
+            PostMessageW(
+                Some(HWND(hwnd as _)),
+                repaint_message(),
+                WPARAM(0),
+                LPARAM(0),
+            )
+        };
+    }
 }
 
 /// The message we post to a window to have the overlay redrawn on it.
@@ -197,6 +222,9 @@ unsafe extern "system" fn attach_if_ours(hwnd: HWND, _: LPARAM) -> BOOL {
                 },
             )
         });
+        if let Ok(mut handles) = HANDLES.lock() {
+            handles.push(key);
+        }
         log!("attached to window {key:#x}");
     });
     BOOL(1)
@@ -305,6 +333,9 @@ fn detach(hwnd: HWND, original: isize) {
         }
     }
     let key = hwnd.0 as isize;
+    if let Ok(mut handles) = HANDLES.lock() {
+        handles.retain(|&h| h != key);
+    }
     if let Some(Some(swap_chain)) = WINDOWS
         .with_borrow_mut(|w| w.remove(&key))
         .map(|w| w.swap_chain)
