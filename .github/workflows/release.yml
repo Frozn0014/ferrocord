@@ -1,14 +1,15 @@
 name: Release
 
 # release.sh --publish pushes the tag and creates a draft release; this builds it on
-# Windows, Linux and macOS, attaches each archive to the draft, then publishes it.
+# Windows, Linux and macOS and attaches each archive to the draft. The release stays
+# a draft until you publish it by hand on GitHub.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: Tag of the draft release to build, attach the builds to and publish (e.g. v0.1.0)
+        description: Tag of the draft release to build and attach the builds to (e.g. v0.1.0)
         required: true
 
 permissions:
@@ -45,12 +46,3 @@ jobs:
           files=(dist/ferrocord-"$TAG"-*.zip dist/ferrocord-"$TAG"-*.tar.gz)
           [[ ${#files[@]} -eq 1 ]] || { echo "::error::no archive for $TAG built; does the tag match the Cargo.toml version?"; exit 1; }
           gh release upload "$TAG" "${files[0]}" --clobber --repo "$GITHUB_REPOSITORY"
-
-  # Only after every OS has attached its build, so no public release is missing one.
-  publish:
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release edit "$TAG" --draft=false --repo "$GITHUB_REPOSITORY"
