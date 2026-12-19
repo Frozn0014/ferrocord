@@ -1,43 +1,23 @@
-//! Decides who gets each pointer event, the overlay or the app, and moves the
-//! overlay's panel. Plain logic with no Windows calls, so it's tested on any
-//! platform; `input` turns window messages into [`Pointer`] events and acts on
-//! the [`Outcome`].
+//! Decides who gets each pointer event, the overlay or the app. Plain logic
+//! with no Windows calls, so it's tested on any platform; `input` turns window
+//! messages into [`Pointer`] events, says whether each one is over the
+//! overlay, and acts on the [`Outcome`].
 //!
 //! The rules:
 //! - A press belongs to whoever it started on, until every button is up. A
-//!   drag that starts on the panel stays with the overlay when it leaves the
-//!   panel, and one that starts in the app stays with the app when it crosses
-//!   the panel.
-//! - With no button down, events over the visible panel go to the overlay and
-//!   the rest go to the app.
+//!   drag that starts on the overlay stays with the overlay when it leaves it,
+//!   and one that starts in the app stays with the app when it crosses the
+//!   overlay.
+//! - With no button down, events over the overlay go to the overlay and the
+//!   rest go to the app.
 //! - A button release the overlay didn't see the press for always goes to the
 //!   app, so the app never misses the end of its own press.
+//!
+//! Each side is told when the pointer leaves it for the other, so neither
+//! keeps a hover state for something the pointer is no longer over.
 
 // Only `input` uses this, and it's Windows-only; the tests use it everywhere.
 #![cfg_attr(not(windows), allow(dead_code))]
-
-/// A rectangle in client pixels, right and bottom exclusive.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Rect {
-    pub left: i32,
-    pub top: i32,
-    pub right: i32,
-    pub bottom: i32,
-}
-
-impl Rect {
-    pub fn contains(&self, x: i32, y: i32) -> bool {
-        (self.left..self.right).contains(&x) && (self.top..self.bottom).contains(&y)
-    }
-
-    pub fn width(&self) -> i32 {
-        self.right - self.left
-    }
-
-    pub fn height(&self) -> i32 {
-        self.bottom - self.top
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {
@@ -71,6 +51,19 @@ pub enum Pointer {
     Leave,
 }
 
+impl Pointer {
+    /// Where the event happened; `None` for [`Pointer::Leave`].
+    pub fn position(&self) -> Option<(i32, i32)> {
+        match *self {
+            Pointer::Move(x, y)
+            | Pointer::Down(_, x, y)
+            | Pointer::Up(_, x, y)
+            | Pointer::Wheel(x, y) => Some((x, y)),
+            Pointer::Leave => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Route {
     Overlay,
@@ -90,14 +83,13 @@ pub enum Capture {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Outcome {
     pub route: Route,
-    /// The panel's look or position changed.
-    pub repaint: bool,
-    /// The pointer just moved onto the panel: tell the app it left, so it
-    /// drops its hover state instead of keeping it under the panel.
-    pub app_leave: bool,
-    /// Ask Windows for a leave message, so the panel's hover ends when the
+    /// The pointer just moved onto the overlay: tell the app it left, so it
+    /// drops its hover state instead of keeping it under the overlay. Also
+    /// ask Windows for a leave message, so the overlay's hover ends when the
     /// pointer leaves the window from over it.
-    pub track_leave: bool,
+    pub app_leave: bool,
+    /// The pointer is no longer the overlay's: tell it the pointer is gone.
+    pub overlay_leave: bool,
     pub capture: Capture,
 }
 
@@ -105,195 +97,93 @@ impl Outcome {
     fn to(route: Route) -> Self {
         Outcome {
             route,
-            repaint: false,
             app_leave: false,
-            track_leave: false,
+            overlay_leave: false,
             capture: Capture::Keep,
         }
     }
 }
 
-/// Where the panel starts, in client pixels.
-pub const DEFAULT_PANEL: Rect = Rect {
-    left: 16,
-    top: 16,
-    right: 256,
-    bottom: 56,
-};
-
-/// The overlay's panel in one window.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Panel {
-    pub rect: Rect,
-    pub hovered: bool,
-    /// While dragging: the press point's offset from the panel's top left.
-    drag: Option<(i32, i32)>,
-}
-
-impl Panel {
-    pub fn dragging(&self) -> bool {
-        self.drag.is_some()
-    }
-}
-
 /// Routing state for one window.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Router {
-    panel: Panel,
     /// Buttons down in the current press, as `Button::bit`s.
     pressed: u8,
     /// Who the current press belongs to; `None` with no button down.
     owner: Option<Route>,
-}
-
-impl Default for Router {
-    fn default() -> Self {
-        Router {
-            panel: Panel {
-                rect: DEFAULT_PANEL,
-                hovered: false,
-                drag: None,
-            },
-            pressed: 0,
-            owner: None,
-        }
-    }
+    /// The overlay has seen the pointer and hasn't been told it left.
+    overlay_has_pointer: bool,
 }
 
 impl Router {
-    pub fn panel(&self) -> &Panel {
-        &self.panel
-    }
-
-    /// Whether the point is over the panel, for hit testing and the cursor.
-    pub fn over_panel(&self, visible: bool, x: i32, y: i32) -> bool {
-        visible && self.panel.rect.contains(x, y)
-    }
-
     /// Whether the overlay owns the press in progress.
     pub fn overlay_pressed(&self) -> bool {
         self.owner == Some(Route::Overlay)
     }
 
-    /// The overlay was hidden: drop hover and any drag. A press the overlay
-    /// owns stays its own until the buttons are up.
-    pub fn hide(&mut self) {
-        self.panel.hovered = false;
-        self.panel.drag = None;
+    /// The overlay was hidden. Returns whether it must be told the pointer
+    /// left. A press the overlay owns stays its own until the buttons are up.
+    pub fn hide(&mut self) -> bool {
+        std::mem::take(&mut self.overlay_has_pointer)
     }
 
-    /// Routes one event. `visible` says whether the overlay is shown, and
-    /// `client` is the window's client size, which bounds the panel.
-    pub fn handle(&mut self, visible: bool, client: (i32, i32), event: Pointer) -> Outcome {
-        match event {
-            Pointer::Down(button, x, y) => self.down(visible, button, x, y),
-            Pointer::Up(button, x, y) => self.up(visible, button, x, y),
-            Pointer::Move(x, y) => self.moved(visible, client, x, y),
-            Pointer::Wheel(x, y) => match self.owner {
-                Some(owner) => Outcome::to(owner),
-                None if self.over_panel(visible, x, y) => Outcome::to(Route::Overlay),
-                None => Outcome::to(Route::App),
+    /// Routes one event. `over` says whether the event's position is over
+    /// the visible overlay; it's ignored for [`Pointer::Leave`].
+    pub fn handle(&mut self, over: bool, event: Pointer) -> Outcome {
+        let route = match event {
+            Pointer::Down(button, ..) => {
+                let route =
+                    *self
+                        .owner
+                        .get_or_insert(if over { Route::Overlay } else { Route::App });
+                self.pressed |= button.bit();
+                route
+            }
+            Pointer::Up(button, ..) => match self.owner {
+                Some(owner) if self.pressed & button.bit() != 0 => {
+                    self.pressed &= !button.bit();
+                    owner
+                }
+                _ => Route::App,
+            },
+            Pointer::Move(..) | Pointer::Wheel(..) => match self.owner {
+                Some(owner) => owner,
+                None if over => Route::Overlay,
+                None => Route::App,
             },
             Pointer::Leave => {
                 let mut outcome = Outcome::to(Route::App);
-                if self.panel.hovered && !self.overlay_pressed() {
-                    self.panel.hovered = false;
-                    outcome.repaint = true;
+                if !self.overlay_pressed() {
+                    outcome.overlay_leave = std::mem::take(&mut self.overlay_has_pointer);
                 }
-                outcome
+                return outcome;
             }
-        }
-    }
-
-    fn down(&mut self, visible: bool, button: Button, x: i32, y: i32) -> Outcome {
-        let mut outcome;
-        match self.owner {
-            Some(owner) => outcome = Outcome::to(owner),
-            None => {
-                let owner = if self.over_panel(visible, x, y) {
-                    Route::Overlay
-                } else {
-                    Route::App
-                };
-                self.owner = Some(owner);
-                outcome = Outcome::to(owner);
-                if owner == Route::Overlay {
-                    outcome.capture = Capture::Set;
-                }
-            }
-        }
-        self.pressed |= button.bit();
-        if outcome.route == Route::Overlay && button == Button::Left && self.panel.drag.is_none() {
-            self.panel.drag = Some((x - self.panel.rect.left, y - self.panel.rect.top));
-            outcome.repaint = true;
-        }
-        outcome
-    }
-
-    fn up(&mut self, visible: bool, button: Button, x: i32, y: i32) -> Outcome {
-        let Some(owner) = self.owner.filter(|_| self.pressed & button.bit() != 0) else {
-            return Outcome::to(Route::App);
         };
-        let mut outcome = Outcome::to(owner);
-        self.pressed &= !button.bit();
-        if button == Button::Left && self.panel.drag.take().is_some() {
-            outcome.repaint = true;
+        let mut outcome = Outcome::to(route);
+        match event {
+            Pointer::Down(..) if route == Route::Overlay && self.pressed.count_ones() == 1 => {
+                outcome.capture = Capture::Set;
+            }
+            Pointer::Up(..) if self.owner.is_some() && self.pressed == 0 => {
+                self.owner = None;
+                if route == Route::Overlay {
+                    outcome.capture = Capture::Release;
+                }
+            }
+            _ => {}
         }
-        if self.pressed == 0 {
-            self.owner = None;
-            if owner == Route::Overlay {
-                outcome.capture = Capture::Release;
+        match route {
+            Route::Overlay => {
+                outcome.app_leave = !std::mem::replace(&mut self.overlay_has_pointer, true)
             }
-            // The press may have ended somewhere else than it started.
-            let over = self.over_panel(visible, x, y);
-            if over != self.panel.hovered {
-                self.panel.hovered = over;
-                outcome.repaint = true;
-                outcome.track_leave = over;
-                outcome.app_leave = over && owner == Route::App;
-            }
+            Route::App => outcome.overlay_leave = std::mem::take(&mut self.overlay_has_pointer),
+        }
+        // An overlay press released off the overlay: the overlay gets the
+        // release, then loses the pointer.
+        if route == Route::Overlay && self.owner.is_none() && !over {
+            outcome.overlay_leave = std::mem::take(&mut self.overlay_has_pointer);
         }
         outcome
-    }
-
-    fn moved(&mut self, visible: bool, client: (i32, i32), x: i32, y: i32) -> Outcome {
-        match self.owner {
-            Some(Route::Overlay) => {
-                let mut outcome = Outcome::to(Route::Overlay);
-                if let Some((dx, dy)) = self.panel.drag {
-                    let moved = place(self.panel.rect, x - dx, y - dy, client);
-                    if moved != self.panel.rect {
-                        self.panel.rect = moved;
-                        outcome.repaint = true;
-                    }
-                }
-                outcome
-            }
-            Some(Route::App) => Outcome::to(Route::App),
-            None => {
-                let over = self.over_panel(visible, x, y);
-                let mut outcome = Outcome::to(if over { Route::Overlay } else { Route::App });
-                if over != self.panel.hovered {
-                    self.panel.hovered = over;
-                    outcome.repaint = true;
-                    outcome.app_leave = over;
-                    outcome.track_leave = over;
-                }
-                outcome
-            }
-        }
-    }
-}
-
-/// `rect` moved to `(left, top)`, kept inside a client area of `client`.
-fn place(rect: Rect, left: i32, top: i32, client: (i32, i32)) -> Rect {
-    let left = left.min(client.0 - rect.width()).max(0);
-    let top = top.min(client.1 - rect.height()).max(0);
-    Rect {
-        left,
-        top,
-        right: left + rect.width(),
-        bottom: top + rect.height(),
     }
 }
 
@@ -301,81 +191,78 @@ fn place(rect: Rect, left: i32, top: i32, client: (i32, i32)) -> Rect {
 mod tests {
     use super::*;
 
-    const CLIENT: (i32, i32) = (800, 600);
-    /// A point on the default panel, and one well away from it.
+    /// A point on the overlay, and one well away from it.
     const ON: (i32, i32) = (20, 20);
     const OFF: (i32, i32) = (400, 300);
 
+    fn over(event: Pointer) -> bool {
+        event
+            .position()
+            .is_some_and(|(x, y)| (0..100).contains(&x) && (0..100).contains(&y))
+    }
+
     fn run(router: &mut Router, event: Pointer) -> Outcome {
-        router.handle(true, CLIENT, event)
+        router.handle(over(event), event)
     }
 
     #[test]
     fn moves_go_to_whoever_is_under_the_pointer() {
         let mut r = Router::default();
-        assert_eq!(run(&mut r, Pointer::Move(OFF.0, OFF.1)).route, Route::App);
+        let o = run(&mut r, Pointer::Move(OFF.0, OFF.1));
+        assert_eq!(o.route, Route::App);
+        assert!(!o.overlay_leave && !o.app_leave);
         let onto = run(&mut r, Pointer::Move(ON.0, ON.1));
         assert_eq!(onto.route, Route::Overlay);
-        assert!(onto.repaint && onto.app_leave && onto.track_leave);
-        assert!(r.panel().hovered);
+        assert!(onto.app_leave);
         let again = run(&mut r, Pointer::Move(ON.0 + 1, ON.1));
-        assert!(!again.repaint && !again.app_leave);
+        assert!(!again.app_leave);
         let off = run(&mut r, Pointer::Move(OFF.0, OFF.1));
         assert_eq!(off.route, Route::App);
-        assert!(off.repaint && !off.app_leave);
-        assert!(!r.panel().hovered);
+        assert!(off.overlay_leave && !off.app_leave);
     }
 
     #[test]
-    fn hidden_panel_takes_nothing() {
+    fn hidden_overlay_takes_nothing() {
         let mut r = Router::default();
-        let o = r.handle(false, CLIENT, Pointer::Move(ON.0, ON.1));
+        assert_eq!(r.handle(false, Pointer::Move(ON.0, ON.1)).route, Route::App);
+        let o = r.handle(false, Pointer::Down(Button::Left, ON.0, ON.1));
         assert_eq!(o.route, Route::App);
-        assert!(!o.repaint);
-        let o = r.handle(false, CLIENT, Pointer::Down(Button::Left, ON.0, ON.1));
-        assert_eq!(o.route, Route::App);
-        assert_eq!(
-            r.handle(false, CLIENT, Pointer::Wheel(ON.0, ON.1)).route,
-            Route::App
-        );
+        assert_eq!(o.capture, Capture::Keep);
     }
 
     #[test]
-    fn drag_from_the_panel_moves_it_and_stays_with_the_overlay() {
+    fn press_on_the_overlay_stays_with_it_when_it_leaves() {
         let mut r = Router::default();
         run(&mut r, Pointer::Move(ON.0, ON.1));
         let down = run(&mut r, Pointer::Down(Button::Left, ON.0, ON.1));
         assert_eq!(down.route, Route::Overlay);
         assert_eq!(down.capture, Capture::Set);
-        assert!(r.panel().dragging());
+        assert!(r.overlay_pressed());
 
         let mv = run(&mut r, Pointer::Move(OFF.0, OFF.1));
         assert_eq!(mv.route, Route::Overlay);
-        assert!(mv.repaint);
-        let rect = r.panel().rect;
-        assert_eq!((rect.left, rect.top), (OFF.0 - 4, OFF.1 - 4));
-        assert_eq!(rect.width(), DEFAULT_PANEL.width());
+        assert!(!mv.overlay_leave);
 
         let up = run(&mut r, Pointer::Up(Button::Left, OFF.0, OFF.1));
         assert_eq!(up.route, Route::Overlay);
         assert_eq!(up.capture, Capture::Release);
-        assert!(!r.panel().dragging());
-        // It was released over the panel's new spot, so it's still hovered.
-        assert!(r.panel().hovered);
+        // Released off the overlay, so it loses the pointer after the release.
+        assert!(up.overlay_leave);
+        assert!(!r.overlay_pressed());
+        assert!(!run(&mut r, Pointer::Move(OFF.0, OFF.1)).overlay_leave);
     }
 
     #[test]
-    fn drag_keeps_the_panel_inside_the_window() {
+    fn press_released_back_on_the_overlay_keeps_its_hover() {
         let mut r = Router::default();
         run(&mut r, Pointer::Down(Button::Left, ON.0, ON.1));
-        run(&mut r, Pointer::Move(-500, 5000));
-        let rect = r.panel().rect;
-        assert_eq!(rect.left, 0);
-        assert_eq!(rect.bottom, CLIENT.1);
+        let up = run(&mut r, Pointer::Up(Button::Left, ON.0 + 5, ON.1));
+        assert!(!up.overlay_leave);
+        assert!(!run(&mut r, Pointer::Move(ON.0, ON.1)).app_leave);
     }
 
     #[test]
-    fn press_in_the_app_stays_with_the_app_over_the_panel() {
+    fn press_in_the_app_stays_with_the_app_over_the_overlay() {
         let mut r = Router::default();
         assert_eq!(
             run(&mut r, Pointer::Down(Button::Left, OFF.0, OFF.1)).route,
@@ -383,13 +270,13 @@ mod tests {
         );
         let mv = run(&mut r, Pointer::Move(ON.0, ON.1));
         assert_eq!(mv.route, Route::App);
-        assert!(!r.panel().hovered);
-        // Released over the panel: the app gets the release, then the panel
-        // is hovered and the app is told the pointer left.
+        assert!(!mv.app_leave);
         let up = run(&mut r, Pointer::Up(Button::Left, ON.0, ON.1));
         assert_eq!(up.route, Route::App);
-        assert!(up.repaint && up.app_leave);
-        assert!(r.panel().hovered);
+        // The next move over the overlay hands it the pointer.
+        let mv = run(&mut r, Pointer::Move(ON.0, ON.1));
+        assert_eq!(mv.route, Route::Overlay);
+        assert!(mv.app_leave);
     }
 
     #[test]
@@ -399,17 +286,19 @@ mod tests {
         let up = run(&mut r, Pointer::Up(Button::Left, ON.0, ON.1));
         assert_eq!(up.route, Route::App);
         assert_eq!(up.capture, Capture::Keep);
+        assert!(up.overlay_leave);
     }
 
     #[test]
     fn second_button_joins_the_first_press() {
         let mut r = Router::default();
-        run(&mut r, Pointer::Down(Button::Right, ON.0, ON.1));
-        assert!(!r.panel().dragging());
         assert_eq!(
-            run(&mut r, Pointer::Down(Button::Left, OFF.0, OFF.1)).route,
-            Route::Overlay
+            run(&mut r, Pointer::Down(Button::Right, ON.0, ON.1)).capture,
+            Capture::Set
         );
+        let second = run(&mut r, Pointer::Down(Button::Left, OFF.0, OFF.1));
+        assert_eq!(second.route, Route::Overlay);
+        assert_eq!(second.capture, Capture::Keep);
         let up = run(&mut r, Pointer::Up(Button::Right, OFF.0, OFF.1));
         assert_eq!(up.route, Route::Overlay);
         assert_eq!(up.capture, Capture::Keep);
@@ -444,30 +333,29 @@ mod tests {
     }
 
     #[test]
-    fn leave_clears_hover_but_not_during_an_overlay_press() {
+    fn leave_ends_hover_but_not_during_an_overlay_press() {
         let mut r = Router::default();
         run(&mut r, Pointer::Move(ON.0, ON.1));
         let leave = run(&mut r, Pointer::Leave);
         assert_eq!(leave.route, Route::App);
-        assert!(leave.repaint && !r.panel().hovered);
+        assert!(leave.overlay_leave);
+        assert!(!run(&mut r, Pointer::Leave).overlay_leave);
 
         run(&mut r, Pointer::Move(ON.0, ON.1));
         run(&mut r, Pointer::Down(Button::Left, ON.0, ON.1));
-        assert!(!run(&mut r, Pointer::Leave).repaint);
-        assert!(r.panel().hovered);
+        assert!(!run(&mut r, Pointer::Leave).overlay_leave);
     }
 
     #[test]
-    fn hide_drops_hover_and_drag() {
+    fn hide_ends_hover_and_keeps_the_press() {
         let mut r = Router::default();
         run(&mut r, Pointer::Move(ON.0, ON.1));
         run(&mut r, Pointer::Down(Button::Left, ON.0, ON.1));
-        r.hide();
-        assert!(!r.panel().hovered && !r.panel().dragging());
+        assert!(r.hide());
+        assert!(!r.hide());
         // The press is still the overlay's until it ends.
         assert_eq!(
-            r.handle(false, CLIENT, Pointer::Up(Button::Left, ON.0, ON.1))
-                .route,
+            r.handle(false, Pointer::Up(Button::Left, ON.0, ON.1)).route,
             Route::Overlay
         );
     }

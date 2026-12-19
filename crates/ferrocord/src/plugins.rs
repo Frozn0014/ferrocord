@@ -18,45 +18,9 @@ use serde_json::{Value, json};
 
 use crate::config::Config;
 
-/// What the installer offers, in menu order: each plugin's `name()` plus the
-/// `ReviveDeleted` switch. Keep in step with [`all`].
-pub const CATALOG: &[(&str, &str)] = &[
-    ("NoTrack", "block Discord's analytics and telemetry"),
-    ("SilentTyping", "don't show others when you're typing"),
-    (
-        "NoReplyMention",
-        "replies don't ping the person you reply to",
-    ),
-    ("ClearURLs", "strip tracking parameters from links you send"),
-    (
-        "TextReplace",
-        "replace text in messages you send ([TextReplace] rules)",
-    ),
-    ("MessageLogger", "log deleted and edited messages"),
-    (
-        "ReviveDeleted",
-        "keep deleted messages visible (needs MessageLogger)",
-    ),
-    (
-        "EditHistory",
-        "show the old text under edited messages (needs MessageLogger)",
-    ),
-    ("NoBlockedMessages", "hide messages from people you blocked"),
-    ("HideOthersTyping", "don't show when others are typing"),
-    ("KeywordLogger", "log messages that mention your keywords"),
-    (
-        "RelationshipNotifier",
-        "log when friends remove you or you lose a server",
-    ),
-    (
-        "FriendOnlineNotifier",
-        "notify you when a friend comes online",
-    ),
-    (
-        "IgnoreActivities",
-        "hide what other people are playing or listening to",
-    ),
-];
+/// What the installer and the overlay offer. It lives in `ferrocord-core` so
+/// `ferrocord-ui` shows the same list. Keep in step with [`all`].
+pub use ferrocord_core::CATALOG;
 
 /// Every plugin registered in the running proxy, in dispatch order.
 /// `revive` keeps deleted messages visible in the client (see [`MessageLogger`]);

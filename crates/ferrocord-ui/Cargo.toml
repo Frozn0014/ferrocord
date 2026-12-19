@@ -11,9 +11,11 @@ publish = false
 crate-type = ["cdylib"]
 
 [target."cfg(windows)".dependencies]
+egui = { version = "0.38.1", default-features = false, features = ["default_fonts"] }
 windows = { version = "0.101", features = [
   "Win32_Foundation",
   "Win32_Graphics_Direct3D",
+  "Win32_Graphics_Direct3D_Fxc",
   "Win32_Graphics_Direct3D11",
   "Win32_Graphics_Dxgi",
   "Win32_Graphics_Dxgi_Common",
@@ -22,6 +24,11 @@ windows = { version = "0.101", features = [
   "Win32_System_SystemServices",
   "Win32_System_Threading",
   "Win32_Graphics_Gdi",
+  "Win32_UI_HiDpi",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_WindowsAndMessaging",
 ] }
+
+[dependencies]
+ferrocord-core = { version = "0.2.0", path = "../ferrocord-core" }
+toml = "1.2.3"

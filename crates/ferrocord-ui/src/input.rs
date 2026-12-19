@@ -1,27 +1,36 @@
 //! Turns window messages into [`Pointer`] events for the router, and acts on
-//! what it decides: swallows what belongs to the overlay, passes the rest on.
+//! what it decides: hands what belongs to the overlay to its egui UI and
+//! swallows it, passes the rest on.
 //!
 //! GPUI 0.3 reads the mouse through the classic `WM_MOUSEMOVE` and
 //! `WM_*BUTTON*` messages. `WM_POINTER*` are handled too, for builds that
 //! turn on `EnableMouseInPointer`; a pointer message the app doesn't handle
 //! comes back as a mouse message, which the router copes with.
+//!
+//! Keyboard input isn't routed yet: the overlay has nothing to type into.
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
-    VK_CONTROL, VK_F12, VK_SHIFT,
+    VK_CONTROL, VK_F12, VK_MENU, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, HTCLIENT, IDC_ARROW, IDC_SIZEALL, LoadCursorW, MSG, SetCursor, WM_KEYDOWN,
-    WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDBLCLK, WM_MBUTTONDOWN,
-    WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_POINTERDOWN,
-    WM_POINTERHWHEEL, WM_POINTERUP, WM_POINTERUPDATE, WM_POINTERWHEEL, WM_RBUTTONDBLCLK,
-    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDBLCLK,
-    WM_XBUTTONDOWN, WM_XBUTTONUP, XBUTTON1,
+    GetCursorPos, HTCLIENT, IDC_ARROW, IDC_HAND, IDC_IBEAM, IDC_NO, IDC_SIZEALL, IDC_SIZENESW,
+    IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IDC_WAIT, KillTimer, LoadCursorW, MSG, SetCursor,
+    WHEEL_DELTA, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDBLCLK, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_NCHITTEST, WM_POINTERDOWN, WM_POINTERHWHEEL, WM_POINTERUP, WM_POINTERUPDATE,
+    WM_POINTERWHEEL, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SYSKEYDOWN,
+    WM_SYSKEYUP, WM_TIMER, WM_XBUTTONDBLCLK, WM_XBUTTONDOWN, WM_XBUTTONUP, XBUTTON1,
 };
+use windows::core::PCWSTR;
 
 use std::cell::Cell;
+
+use egui::{
+    CursorIcon, Event, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, TouchPhase, Vec2,
+};
 
 use crate::routing::{Button, Capture, Pointer, Route};
 use crate::window;
@@ -55,29 +64,36 @@ pub fn handle(hwnd: isize, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Handled 
         return Handled::taken(0);
     }
     match msg {
-        // Over the panel the window must report client area, or a click on a
-        // custom title bar would drag the window instead.
+        WM_TIMER if wparam.0 == window::REPAINT_TIMER => {
+            // SAFETY: a plain call on our own window.
+            let _ = unsafe { KillTimer(Some(HWND(hwnd as _)), window::REPAINT_TIMER) };
+            window::request_repaint(hwnd);
+            Handled::taken(0)
+        }
+        // Over the overlay the window must report client area, or a click on
+        // a custom title bar would drag the window instead.
         WM_NCHITTEST => {
             let (x, y) = to_client(hwnd, words(lparam));
-            if over_panel(hwnd, x, y) {
+            if over_overlay(hwnd, x, y) {
                 return Handled::taken(HTCLIENT as isize);
             }
             Handled::default()
         }
         WM_SETCURSOR => set_cursor(hwnd, lparam),
         _ => match pointer_event(hwnd, msg, wparam, lparam) {
-            Some(event) => route(hwnd, event),
+            Some(event) => route(hwnd, msg, wparam, event),
             None => Handled::default(),
         },
     }
 }
 
-fn over_panel(hwnd: isize, x: i32, y: i32) -> bool {
-    window::with(hwnd, |w| w.router.over_panel(window::visible(), x, y)).unwrap_or(false)
+/// Whether the point (client pixels) is over something the overlay drew.
+fn over_overlay(hwnd: isize, x: i32, y: i32) -> bool {
+    window::visible() && window::with(hwnd, |w| w.gui.hit(x, y)).unwrap_or(false)
 }
 
-/// Shows an arrow over the panel, or a move cursor while dragging it. GPUI
-/// would otherwise show whatever its own hover state last picked.
+/// Shows the cursor egui asks for over the overlay and during its presses.
+/// GPUI would otherwise show whatever its own hover state last picked.
 fn set_cursor(hwnd: isize, lparam: LPARAM) -> Handled {
     if lparam.0 as u32 & 0xffff != HTCLIENT {
         return Handled::default();
@@ -88,23 +104,51 @@ fn set_cursor(hwnd: isize, lparam: LPARAM) -> Handled {
         return Handled::default();
     }
     let (x, y) = to_client(hwnd, (point.x, point.y));
-    let state = window::with(hwnd, |w| {
-        (
-            w.router.overlay_pressed() || w.router.over_panel(window::visible(), x, y),
-            w.router.panel().dragging(),
-        )
-    });
-    let Some((true, dragging)) = state else {
+    let ours = window::with(hwnd, |w| w.router.overlay_pressed()).unwrap_or(false)
+        || over_overlay(hwnd, x, y);
+    let Some(icon) = window::with(hwnd, |w| w.gui.cursor()).filter(|_| ours) else {
         return Handled::default();
     };
-    let shape = if dragging { IDC_SIZEALL } else { IDC_ARROW };
+    let shape = match icon {
+        CursorIcon::None => {
+            // SAFETY: hiding the cursor needs no handle.
+            unsafe { SetCursor(None) };
+            return Handled::taken(1);
+        }
+        CursorIcon::PointingHand => IDC_HAND,
+        CursorIcon::Text | CursorIcon::VerticalText => IDC_IBEAM,
+        CursorIcon::Wait | CursorIcon::Progress => IDC_WAIT,
+        CursorIcon::NotAllowed | CursorIcon::NoDrop => IDC_NO,
+        CursorIcon::Move | CursorIcon::Grab | CursorIcon::Grabbing | CursorIcon::AllScroll => {
+            IDC_SIZEALL
+        }
+        CursorIcon::ResizeHorizontal
+        | CursorIcon::ResizeEast
+        | CursorIcon::ResizeWest
+        | CursorIcon::ResizeColumn => IDC_SIZEWE,
+        CursorIcon::ResizeVertical
+        | CursorIcon::ResizeNorth
+        | CursorIcon::ResizeSouth
+        | CursorIcon::ResizeRow => IDC_SIZENS,
+        CursorIcon::ResizeNeSw | CursorIcon::ResizeNorthEast | CursorIcon::ResizeSouthWest => {
+            IDC_SIZENESW
+        }
+        CursorIcon::ResizeNwSe | CursorIcon::ResizeNorthWest | CursorIcon::ResizeSouthEast => {
+            IDC_SIZENWSE
+        }
+        _ => IDC_ARROW,
+    };
+    set_system_cursor(shape);
+    Handled::taken(1)
+}
+
+fn set_system_cursor(shape: PCWSTR) {
     // SAFETY: system cursors need no module and are never freed.
     unsafe {
         if let Ok(cursor) = LoadCursorW(None, shape) {
             SetCursor(Some(cursor));
         }
     }
-    Handled::taken(1)
 }
 
 fn pointer_event(hwnd: isize, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<Pointer> {
@@ -150,12 +194,33 @@ fn pointer_event(hwnd: isize, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Optio
     })
 }
 
-fn route(hwnd: isize, event: Pointer) -> Handled {
-    let client = window::client_size(hwnd);
-    let Some(outcome) = window::with(hwnd, |w| w.router.handle(window::visible(), client, event))
-    else {
+fn route(hwnd: isize, msg: u32, wparam: WPARAM, event: Pointer) -> Handled {
+    let over = event
+        .position()
+        .is_some_and(|(x, y)| over_overlay(hwnd, x, y));
+    let Some(outcome) = window::with(hwnd, |w| {
+        let outcome = w.router.handle(over, event);
+        let mut fed = false;
+        if outcome.route == Route::Overlay
+            && let Some(input) = egui_event(&w.gui, msg, wparam, event)
+        {
+            // egui scrolls what's under the pointer, which it may not have
+            // seen move there.
+            if let Pointer::Wheel(x, y) = event {
+                w.gui.push(Event::PointerMoved(w.gui.to_points(x, y)));
+            }
+            w.gui.push(input);
+            fed = true;
+        }
+        if outcome.overlay_leave {
+            w.gui.push(Event::PointerGone);
+            fed = true;
+        }
+        (outcome, fed)
+    }) else {
         return Handled::default();
     };
+    let (outcome, fed) = outcome;
     let handle = HWND(hwnd as _);
     // SAFETY: plain calls on our own live window, made on its thread. They
     // may send messages to the window, which is why no state is borrowed
@@ -170,7 +235,7 @@ fn route(hwnd: isize, event: Pointer) -> Handled {
             }
             Capture::Keep => {}
         }
-        if outcome.track_leave {
+        if outcome.app_leave {
             let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT {
                 cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
                 dwFlags: TME_LEAVE,
@@ -179,12 +244,63 @@ fn route(hwnd: isize, event: Pointer) -> Handled {
             });
         }
     }
-    if outcome.repaint {
+    if fed {
         window::request_repaint(hwnd);
     }
     Handled {
         result: (outcome.route == Route::Overlay).then_some(LRESULT(0)),
         app_leave: outcome.app_leave,
+    }
+}
+
+/// The egui event for a pointer message routed to the overlay.
+fn egui_event(gui: &crate::gui::Gui, msg: u32, wparam: WPARAM, event: Pointer) -> Option<Event> {
+    let button = |button: Button| match button {
+        Button::Left => PointerButton::Primary,
+        Button::Right => PointerButton::Secondary,
+        Button::Middle => PointerButton::Middle,
+        Button::X1 => PointerButton::Extra1,
+        Button::X2 => PointerButton::Extra2,
+    };
+    Some(match event {
+        Pointer::Move(x, y) => Event::PointerMoved(gui.to_points(x, y)),
+        Pointer::Down(b, x, y) | Pointer::Up(b, x, y) => Event::PointerButton {
+            pos: gui.to_points(x, y),
+            button: button(b),
+            pressed: matches!(event, Pointer::Down(..)),
+            modifiers: modifiers(),
+        },
+        Pointer::Wheel(..) => {
+            // The high word of wParam is the distance, in 120ths of a notch.
+            let notches = (wparam.0 >> 16) as u16 as i16 as f32 / WHEEL_DELTA as f32;
+            // Wheel up scrolls content down; tilting right scrolls it left.
+            let delta = if matches!(msg, WM_MOUSEHWHEEL | WM_POINTERHWHEEL) {
+                Vec2::new(-notches, 0.0)
+            } else {
+                Vec2::new(0.0, notches)
+            };
+            Event::MouseWheel {
+                unit: MouseWheelUnit::Line,
+                delta,
+                phase: TouchPhase::Move,
+                source: MouseWheelSource::Wheel,
+                modifiers: modifiers(),
+            }
+        }
+        Pointer::Leave => Event::PointerGone,
+    })
+}
+
+fn modifiers() -> Modifiers {
+    // SAFETY: plain calls.
+    let held = |key: u16| unsafe { GetKeyState(key as i32) } < 0;
+    let ctrl = held(VK_CONTROL.0);
+    Modifiers {
+        alt: held(VK_MENU.0),
+        ctrl,
+        shift: held(VK_SHIFT.0),
+        mac_cmd: false,
+        command: ctrl,
     }
 }
 

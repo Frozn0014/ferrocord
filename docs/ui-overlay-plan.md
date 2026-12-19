@@ -82,7 +82,21 @@ ferrocord.exe (proxy + launcher) ──named pipe── ferrocord_ui.dll (inside
    Swap chains are matched to windows by which window procedure is running
    when they present, checked against the client size.
 3. **egui.** Render egui with premultiplied output. First panel: turn plugins
-   on and off live.
+   on and off live. Drawing happens inside a device context state object of
+   our own (`SwapDeviceContextState`), so GPUI's pipeline state is restored
+   whole. Shaders are compiled at load with `D3DCompile`. Colours stay in
+   premultiplied sRGB and blend `ONE, INV_SRC_ALPHA` straight into the
+   non-sRGB back buffer. Each window keeps a CPU copy of egui's textures, so
+   the renderer made for a new swap chain (after device loss, or when GPUI
+   recreates it on resize) can upload them again. Pointer events over one of
+   egui's windows, found with egui's hit test on its last frame and leaving
+   out its full-screen background layer, go to the overlay. egui's requests
+   to run again later (animations, tooltips) become a window timer. The
+   panel writes `[plugins]` in the proxy's `config.toml`, which the proxy
+   already rereads every two seconds, so this needs no proxy link yet;
+   `FERROCORD_UI_CONFIG` points it elsewhere for the testbed. The plugin
+   list lives in `ferrocord-core`, shared with the installer. Keyboard input
+   waits until a panel has something to type into.
 4. **Proxy link.** A named pipe carrying JSON between the DLL and the proxy.
    First feature: browse deleted and edited messages for the current channel.
 5. **Themes.** A full-window post-process pass that remaps colours through a

@@ -1,11 +1,10 @@
 //! What gets drawn, and when.
 //!
-//! The panel is a solid rectangle cleared straight into the back buffer with
-//! `ClearView`, which needs no shaders and leaves the app's pipeline state
-//! alone. It's lighter while hovered and darker while dragged.
+//! Each window's egui UI is run and drawn into the back buffer just before
+//! the frame goes out (see `render`).
 //!
 //! GPUI only presents when its own UI changes, so the overlay can't wait for
-//! the app's next frame to show a hover or a drag. Before drawing on a frame
+//! the app's next frame to show a hover or a click. Before drawing on a frame
 //! we copy the app's untouched image aside; to redraw the overlay we copy it
 //! back, draw, and present again ourselves. That runs from the window's
 //! procedure on the app's UI thread, never in the middle of one of its frames
@@ -15,30 +14,23 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::ffi::c_void;
 use std::sync::Mutex;
+use std::time::Duration;
 
-use windows::Win32::Foundation::RECT;
+use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, ID3D11Device, ID3D11DeviceContext1,
     ID3D11RenderTargetView, ID3D11Texture2D,
 };
 use windows::Win32::Graphics::Dxgi::IDXGISwapChain;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::core::{Interface, Result};
 
 use crate::log::log;
-use crate::routing::Panel;
+use crate::render::Renderer;
 use crate::window;
 
-/// The panel's colours: Ferrocord orange, opaque. The swap chain is
-/// premultiplied-alpha, so a translucent colour would need its RGB scaled by
-/// its alpha.
-const COLOR: [f32; 4] = [0.91, 0.35, 0.05, 1.0];
-const COLOR_HOVERED: [f32; 4] = [1.0, 0.50, 0.20, 1.0];
-const COLOR_DRAGGING: [f32; 4] = [0.70, 0.25, 0.03, 1.0];
-
-/// What we keep per swap chain, keyed by its pointer.
-struct Target {
-    swap_chain: IDXGISwapChain,
-    context: ID3D11DeviceContext1,
+/// The swap chain's current buffers, remade after each resize.
+struct Buffers {
     /// Buffer 0, which in the flip model is always the current back buffer.
     buffer: ID3D11Texture2D,
     view: ID3D11RenderTargetView,
@@ -46,6 +38,18 @@ struct Target {
     saved: ID3D11Texture2D,
     width: u32,
     height: u32,
+}
+
+/// What we keep per swap chain, keyed by its pointer.
+struct Target {
+    swap_chain: IDXGISwapChain,
+    device: ID3D11Device,
+    context: ID3D11DeviceContext1,
+    /// `None` if it couldn't be made; the overlay then stays off on this
+    /// swap chain.
+    renderer: Option<Renderer>,
+    /// `None` between a resize and the next frame.
+    buffers: Option<Buffers>,
     /// Said in the log that no window matched this swap chain.
     unmatched_logged: bool,
 }
@@ -69,43 +73,55 @@ fn with_targets<R>(f: impl FnOnce(&mut HashMap<usize, Target>) -> R) -> Option<R
 /// Called by the `Present` hook with the swap chain about to present.
 pub fn before_present(swap_chain: *mut c_void) {
     let key = swap_chain as usize;
-    with_targets(|targets| {
-        if let Entry::Vacant(entry) = targets.entry(key) {
-            match create_target(swap_chain) {
-                Ok(target) => {
-                    log!(
-                        "new swap chain {key:#x} ({}x{})",
-                        target.width,
-                        target.height
-                    );
-                    entry.insert(target);
-                }
+    let drawn = with_targets(|targets| {
+        let target = match targets.entry(key) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => match create_target(swap_chain) {
+                Ok(target) => entry.insert(target),
                 Err(e) => {
                     log!("couldn't set up swap chain {key:#x}: {e}");
-                    return;
+                    return None;
+                }
+            },
+        };
+        if target.buffers.is_none() {
+            match create_buffers(target) {
+                Ok(buffers) => {
+                    log!(
+                        "swap chain {key:#x} buffers {}x{}",
+                        buffers.width,
+                        buffers.height
+                    );
+                    target.buffers = Some(buffers);
+                }
+                Err(e) => {
+                    log!("couldn't get swap chain {key:#x}'s buffers: {e}");
+                    return None;
                 }
             }
         }
-        let (width, height) = (targets[&key].width, targets[&key].height);
+        let buffers = target.buffers.as_ref().expect("made above");
+        let (width, height) = (buffers.width, buffers.height);
         let Some((hwnd, replaced)) = match_window(key, width, height) else {
-            let target = targets.get_mut(&key).expect("inserted above");
             if !std::mem::replace(&mut target.unmatched_logged, true) {
                 log!("swap chain {key:#x} matches no window; not drawing on it");
             }
-            return;
+            return None;
         };
+        // SAFETY: both textures belong to this swap chain's device and have
+        // the same size and format.
+        unsafe { target.context.CopyResource(&buffers.saved, &buffers.buffer) };
+        let delay = draw(target, hwnd);
         if let Some(old) = replaced {
             // The window's device was lost and it made a new swap chain.
             targets.remove(&old);
         }
-        let target = &targets[&key];
-        // SAFETY: both textures belong to this swap chain's device and have
-        // the same size and format.
-        unsafe { target.context.CopyResource(&target.saved, &target.buffer) };
-        if let Some(panel) = window::with(hwnd, |w| *w.router.panel()) {
-            draw(target, &panel);
-        }
-    });
+        Some((hwnd, delay))
+    })
+    .flatten();
+    if let Some((hwnd, Some(delay))) = drawn {
+        window::schedule_repaint(hwnd, delay);
+    }
 }
 
 /// Finds the window presenting swap chain `key`, whose buffers are `width` by
@@ -140,29 +156,35 @@ fn match_window(key: usize, width: u32, height: u32) -> Option<(isize, Option<us
     Some((found, old))
 }
 
-fn draw(target: &Target, panel: &Panel) {
+/// Runs the window's UI and draws it on the back buffer. Returns when egui
+/// wants to run again on its own.
+fn draw(target: &mut Target, hwnd: isize) -> Option<Duration> {
     if !window::visible() {
-        return;
+        return None;
     }
-    let color = if panel.dragging() {
-        &COLOR_DRAGGING
-    } else if panel.hovered {
-        &COLOR_HOVERED
-    } else {
-        &COLOR
+    let (Some(renderer), Some(buffers)) = (target.renderer.as_mut(), target.buffers.as_ref())
+    else {
+        return None;
     };
-    let rect = RECT {
-        left: panel.rect.left,
-        top: panel.rect.top,
-        right: panel.rect.right.min(target.width as i32),
-        bottom: panel.rect.bottom.min(target.height as i32),
-    };
-    if rect.left >= rect.right || rect.top >= rect.bottom {
-        return;
-    }
-    // SAFETY: the view belongs to this swap chain's current back buffer, and
-    // the context is its device's.
-    unsafe { target.context.ClearView(&target.view, color, Some(&[rect])) };
+    let size = (buffers.width, buffers.height);
+    // SAFETY: a plain call; a stale handle gives 0.
+    let dpi = unsafe { GetDpiForWindow(HWND(hwnd as _)) };
+    let pixels_per_point = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
+    window::with(hwnd, |w| {
+        let frame = w.gui.run(size, pixels_per_point);
+        if let Err(e) = renderer.render(
+            &target.context,
+            &buffers.view,
+            size,
+            &frame,
+            w.gui.textures(),
+        ) {
+            log!("drawing the overlay failed: {e}");
+        }
+        w.gui.free(&frame.free);
+        frame.repaint_after
+    })
+    .flatten()
 }
 
 /// Redraws the overlay on `hwnd` over the app's last frame and presents it.
@@ -170,31 +192,38 @@ pub fn repaint(hwnd: isize) {
     let Some(Some(key)) = window::with(hwnd, |w| w.swap_chain) else {
         return;
     };
-    let Some(panel) = window::with(hwnd, |w| *w.router.panel()) else {
-        return;
-    };
-    let swap_chain = with_targets(|targets| {
-        let target = targets.get(&key)?;
+    let drawn = with_targets(|targets| {
+        let target = targets.get_mut(&key)?;
+        let buffers = target.buffers.as_ref()?;
         // SAFETY: as in `before_present`, the other way round.
-        unsafe { target.context.CopyResource(&target.buffer, &target.saved) };
-        draw(target, &panel);
-        Some(target.swap_chain.clone())
+        unsafe { target.context.CopyResource(&buffers.buffer, &buffers.saved) };
+        let delay = draw(target, hwnd);
+        Some((target.swap_chain.clone(), delay))
     })
     .flatten();
+    let Some((swap_chain, delay)) = drawn else {
+        return;
+    };
     // Present outside the lock: it can send window messages.
-    if let Some(swap_chain) = swap_chain {
-        // SAFETY: the swap chain is alive (we hold a reference) and presented
-        // through the patched vtable, which is how it got a target.
-        let result = unsafe { crate::hooks::present_original(swap_chain.as_raw(), 0, 0) };
-        if result.is_err() {
-            log!("repaint present failed: {result:?}");
-        }
+    // SAFETY: the swap chain is alive (we hold a reference) and presented
+    // through the patched vtable, which is how it got a target.
+    let result = unsafe { crate::hooks::present_original(swap_chain.as_raw(), 0, 0) };
+    if result.is_err() {
+        log!("repaint present failed: {result:?}");
+    }
+    if let Some(delay) = delay {
+        window::schedule_repaint(hwnd, delay);
     }
 }
 
-/// Called by the `ResizeBuffers` hook: drops our hold on the old buffers.
+/// Called by the `ResizeBuffers` hook: drops our hold on the old buffers,
+/// which `ResizeBuffers` needs. The renderer stays.
 pub fn before_resize(swap_chain: *mut c_void) {
-    forget(swap_chain as usize);
+    with_targets(|targets| {
+        if let Some(target) = targets.get_mut(&(swap_chain as usize)) {
+            target.buffers = None;
+        }
+    });
 }
 
 /// Drops everything we hold for a swap chain.
@@ -208,14 +237,34 @@ fn create_target(swap_chain: *mut c_void) -> Result<Target> {
     let swap_chain = unsafe { IDXGISwapChain::from_raw_borrowed(&swap_chain) }
         .expect("Present was called with a null swap chain");
     // SAFETY: plain COM calls on the app's live objects.
-    unsafe {
+    let (device, context) = unsafe {
         let device: ID3D11Device = swap_chain.GetDevice()?;
         let context: ID3D11DeviceContext1 = device.GetImmediateContext()?.cast()?;
-        let buffer: ID3D11Texture2D = swap_chain.GetBuffer(0)?;
+        (device, context)
+    };
+    let renderer = Renderer::new(&device)
+        .inspect_err(|e| log!("couldn't set up the renderer: {e}"))
+        .ok();
+    Ok(Target {
+        swap_chain: swap_chain.clone(),
+        device,
+        context,
+        renderer,
+        buffers: None,
+        unmatched_logged: false,
+    })
+}
+
+fn create_buffers(target: &Target) -> Result<Buffers> {
+    // SAFETY: plain COM calls on the app's live objects.
+    unsafe {
+        let buffer: ID3D11Texture2D = target.swap_chain.GetBuffer(0)?;
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         buffer.GetDesc(&mut desc);
         let mut view = None;
-        device.CreateRenderTargetView(&buffer, None, Some(&mut view))?;
+        target
+            .device
+            .CreateRenderTargetView(&buffer, None, Some(&mut view))?;
         let saved_desc = D3D11_TEXTURE2D_DESC {
             Usage: D3D11_USAGE_DEFAULT,
             BindFlags: 0,
@@ -224,16 +273,15 @@ fn create_target(swap_chain: *mut c_void) -> Result<Target> {
             ..desc
         };
         let mut saved = None;
-        device.CreateTexture2D(&saved_desc, None, Some(&mut saved))?;
-        Ok(Target {
-            swap_chain: swap_chain.clone(),
-            context,
+        target
+            .device
+            .CreateTexture2D(&saved_desc, None, Some(&mut saved))?;
+        Ok(Buffers {
             buffer,
             view: view.expect("CreateRenderTargetView succeeded without a view"),
             saved: saved.expect("CreateTexture2D succeeded without a texture"),
             width: desc.Width,
             height: desc.Height,
-            unmatched_logged: false,
         })
     }
 }

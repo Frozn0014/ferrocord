@@ -1,0 +1,198 @@
+//! The proxy's plugin switches, read from and written to its `config.toml`.
+//!
+//! The proxy polls that file every two seconds and applies `[plugins]` on the
+//! spot, so writing it is enough to turn a plugin on or off while Discord
+//! runs. The proxy link in phase 4 can replace this. Plain file handling with
+//! no Windows calls, so it's tested on any platform.
+
+// Only the Windows panel uses this; the tests use it everywhere.
+#![cfg_attr(not(windows), allow(dead_code))]
+
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+/// Where the proxy keeps its config, without moving any of its files.
+/// `FERROCORD_UI_CONFIG` points somewhere else, for trying the panel in the
+/// testbed without touching the real file.
+pub fn default_path() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("FERROCORD_UI_CONFIG") {
+        return Some(path.into());
+    }
+    ferrocord_core::ca::current_ca_dir()
+        .ok()
+        .map(|dir| dir.join("config.toml"))
+}
+
+/// The switches as last read from the file.
+pub struct Switches {
+    path: PathBuf,
+    /// Plugins the file lists, with their setting. A plugin it doesn't list
+    /// is on.
+    listed: toml::Table,
+    /// The file's modification time when it was read; `None` if missing.
+    modified: Option<SystemTime>,
+    /// Why the last read or write failed, for the panel to show.
+    pub error: Option<String>,
+}
+
+impl Switches {
+    pub fn load(path: PathBuf) -> Self {
+        let mut switches = Switches {
+            path,
+            listed: toml::Table::new(),
+            modified: None,
+            error: None,
+        };
+        switches.reload();
+        switches
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Whether the proxy runs `name`: on unless the file says `false`, as the
+    /// proxy reads it.
+    pub fn enabled(&self, name: &str) -> bool {
+        self.listed.get(name).and_then(toml::Value::as_bool) != Some(false)
+    }
+
+    /// Reads the file again if it changed since the last read, so an edit
+    /// made elsewhere shows up.
+    pub fn refresh(&mut self) {
+        if modified(&self.path) != self.modified {
+            self.reload();
+        }
+    }
+
+    fn reload(&mut self) {
+        self.modified = modified(&self.path);
+        match read(&self.path) {
+            Ok(doc) => {
+                self.listed = match doc.get("plugins") {
+                    Some(toml::Value::Table(t)) => t.clone(),
+                    _ => toml::Table::new(),
+                };
+                self.error = None;
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    /// Turns `name` on or off by rewriting the file, keeping everything else
+    /// in it. A file that doesn't parse is left alone.
+    pub fn set(&mut self, name: &str, on: bool) {
+        match set_plugin(&self.path, name, on) {
+            Ok(()) => {
+                self.listed.insert(name.to_owned(), on.into());
+                self.modified = modified(&self.path);
+                self.error = None;
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+}
+
+fn modified(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+/// The whole file as a table; a missing file is an empty one.
+fn read(path: &Path) -> Result<toml::Table, String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(toml::Table::new()),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+/// Sets `[plugins] name = on` in the file at `path`, creating it if needed.
+fn set_plugin(path: &Path, name: &str, on: bool) -> Result<(), String> {
+    let mut doc = read(path)?;
+    if !matches!(doc.get("plugins"), Some(toml::Value::Table(_))) {
+        doc.insert("plugins".into(), toml::Table::new().into());
+    }
+    if let Some(toml::Value::Table(plugins)) = doc.get_mut("plugins") {
+        plugins.insert(name.to_owned(), on.into());
+    }
+    let text = toml::to_string(&doc).map_err(|e| e.to_string())?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    // Write then rename, so the proxy never reads a half-written file, which
+    // it would take as "every plugin on".
+    let tmp = path.with_extension("toml.ui-tmp");
+    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("ferrocord-ui-{tag}-{}.toml", std::process::id()))
+    }
+
+    #[test]
+    fn missing_file_means_everything_on_and_set_creates_it() {
+        let path = temp("missing");
+        std::fs::remove_file(&path).ok();
+        let mut s = Switches::load(path.clone());
+        assert!(s.enabled("NoTrack") && s.error.is_none());
+        s.set("NoTrack", false);
+        assert!(!s.enabled("NoTrack"));
+        let doc = read(&path).unwrap();
+        assert_eq!(doc["plugins"]["NoTrack"].as_bool(), Some(false));
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn set_keeps_other_settings() {
+        let path = temp("keep");
+        std::fs::write(
+            &path,
+            "[plugins]\nSilentTyping = false\n\n[KeywordLogger]\nkeywords = [\"rust\"]\n",
+        )
+        .unwrap();
+        let mut s = Switches::load(path.clone());
+        assert!(!s.enabled("SilentTyping") && s.enabled("NoTrack"));
+        s.set("SilentTyping", true);
+        let doc = read(&path).unwrap();
+        assert_eq!(doc["plugins"]["SilentTyping"].as_bool(), Some(true));
+        assert_eq!(doc["KeywordLogger"]["keywords"][0].as_str(), Some("rust"));
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn broken_file_is_reported_and_left_alone() {
+        let path = temp("broken");
+        std::fs::write(&path, "not [valid").unwrap();
+        let mut s = Switches::load(path.clone());
+        assert!(s.error.is_some());
+        s.set("NoTrack", false);
+        assert!(s.error.is_some());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "not [valid");
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn refresh_picks_up_outside_edits() {
+        let path = temp("refresh");
+        std::fs::write(&path, "[plugins]\nNoTrack = true\n").unwrap();
+        let mut s = Switches::load(path.clone());
+        assert!(s.enabled("NoTrack"));
+        std::fs::write(&path, "[plugins]\nNoTrack = false\n").unwrap();
+        // Make sure the modification time moves even on coarse clocks.
+        let later = SystemTime::now() + std::time::Duration::from_secs(5);
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        s.refresh();
+        assert!(!s.enabled("NoTrack"));
+        std::fs::remove_file(&path).ok();
+    }
+}

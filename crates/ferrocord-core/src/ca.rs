@@ -94,6 +94,22 @@ pub fn default_ca_dir() -> Result<PathBuf> {
     ))
 }
 
+/// The directory [`default_ca_dir`] would use, without moving anything: the
+/// roaming one while it still holds the CA and the local one doesn't. For
+/// readers outside the proxy, such as the overlay inside Discord, which
+/// shouldn't move the proxy's files.
+pub fn current_ca_dir() -> Result<PathBuf> {
+    let local = dirs::config_local_dir().context("no config directory for this platform")?;
+    let roaming = dirs::config_dir().context("no config directory for this platform")?;
+    let (old, new) = (roaming.join("ferrocord"), local.join("ferrocord"));
+    let has_ca = |dir: &Path| dir.join("ca-key.pem").exists();
+    Ok(if !has_ca(&new) && has_ca(&old) {
+        old
+    } else {
+        new
+    })
+}
+
 /// `new`, after moving `old` there if only `old` exists. If the move fails (a
 /// running proxy still holds its log files open), keep using `old` so the
 /// trusted CA and config stay in use; a later start retries.

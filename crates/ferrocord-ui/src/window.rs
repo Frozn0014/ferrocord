@@ -16,18 +16,20 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CallWindowProcW, DefWindowProcW, EnumThreadWindows, GW_OWNER, GWL_EXSTYLE,
     GWLP_WNDPROC, GetClassNameW, GetClientRect, GetWindow, GetWindowLongPtrW, HC_ACTION, MSG,
-    PM_REMOVE, PostMessageW, RegisterWindowMessageW, SetWindowLongPtrW, SetWindowsHookExW,
-    WH_GETMESSAGE, WM_NCDESTROY, WM_NULL, WNDPROC, WS_EX_TOOLWINDOW,
+    PM_REMOVE, PostMessageW, RegisterWindowMessageW, SetTimer, SetWindowLongPtrW,
+    SetWindowsHookExW, WH_GETMESSAGE, WM_NCDESTROY, WM_NULL, WNDPROC, WS_EX_TOOLWINDOW,
 };
 use windows::core::{BOOL, w};
 
 use crate::guard::{broken, guarded};
+use crate::gui::Gui;
 use crate::log::log;
 use crate::routing::Router;
 
@@ -46,6 +48,7 @@ pub struct Attached {
     /// The window procedure we replaced.
     original: isize,
     pub router: Router,
+    pub gui: Gui,
     /// The swap chain this window presents, once a frame has been matched.
     pub swap_chain: Option<usize>,
     /// A repaint message is posted and not handled yet.
@@ -121,13 +124,31 @@ pub fn on_repaint_message(hwnd: isize) {
     crate::overlay::repaint(hwnd);
 }
 
+/// The timer that wakes the overlay when egui asked to run again later. An
+/// odd number, so it doesn't clash with the app's own timers.
+pub const REPAINT_TIMER: usize = 0x00fe_c0de;
+
+/// Redraws the overlay on `hwnd` after `delay`, for egui's animations and
+/// delayed tooltips. Never sooner than about one frame, so an animation
+/// doesn't re-present as fast as the message loop spins.
+pub fn schedule_repaint(hwnd: isize, delay: Duration) {
+    let ms = delay.as_millis().clamp(16, u32::MAX as u128) as u32;
+    // SAFETY: a plain call on our own window; a later call replaces the
+    // timer, and its WM_TIMER comes through our window procedure.
+    unsafe { SetTimer(Some(HWND(hwnd as _)), REPAINT_TIMER, ms, None) };
+}
+
 /// Shows or hides the overlay in every window.
 pub fn toggle() {
     let now = !VISIBLE.fetch_xor(true, Ordering::Relaxed);
     log!("overlay {}", if now { "shown" } else { "hidden" });
     for hwnd in all() {
         if !now {
-            with(hwnd, |w| w.router.hide());
+            with(hwnd, |w| {
+                if w.router.hide() {
+                    w.gui.push(egui::Event::PointerGone);
+                }
+            });
         }
         request_repaint(hwnd);
     }
@@ -169,6 +190,7 @@ unsafe extern "system" fn attach_if_ours(hwnd: HWND, _: LPARAM) -> BOOL {
                 Attached {
                     original,
                     router: Router::default(),
+                    gui: Gui::new(),
                     swap_chain: None,
                     repaint_posted: false,
                     repaint_deferred: false,
