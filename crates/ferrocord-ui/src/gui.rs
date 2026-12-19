@@ -8,6 +8,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::thread::LocalKey;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use egui::epaint::{ClippedPrimitive, ImageData, TextureId};
@@ -122,7 +123,8 @@ impl Gui {
             .native_pixels_per_point = Some(pixels_per_point);
         let mut output = self.ctx.run_pass(input, |ctx| {
             dock_buttons(ctx, docks);
-            panel(ctx);
+            menu(ctx);
+            messages_panel(ctx);
         });
         self.cursor = output.platform_output.cursor_icon;
         // Taken out, not moved: the delta checks on drop that it was emptied.
@@ -188,11 +190,10 @@ impl Gui {
     }
 }
 
-/// The panel's pages.
+/// The menu's pages.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Plugins,
-    Messages,
     Theme,
 }
 
@@ -207,16 +208,16 @@ thread_local! {
     /// The colours found, most common first, with the share of the frame
     /// each covers.
     static SAMPLES: RefCell<Vec<(Rgb, f32)>> = const { RefCell::new(Vec::new()) };
-    /// Whether the panel is open. Closing it leaves the docked buttons.
-    static PANEL_OPEN: Cell<bool> = const { Cell::new(true) };
-    /// Where to put the panel on its next run: a docked button just opened
-    /// it, and it goes next to that.
-    static PANEL_AT: Cell<Option<Pos2>> = const { Cell::new(None) };
+    /// The state of the panels: see [`Panel`].
+    static MENU_OPEN: Cell<bool> = const { Cell::new(true) };
+    static MENU_AT: Cell<Option<Pos2>> = const { Cell::new(None) };
+    static MESSAGES_OPEN: Cell<bool> = const { Cell::new(false) };
+    static MESSAGES_AT: Cell<Option<Pos2>> = const { Cell::new(None) };
 }
 
-/// Opens the panel where it was.
+/// Opens the menu where it was.
 pub fn open_panel() {
-    PANEL_OPEN.set(true);
+    MENU_OPEN.set(true);
 }
 
 /// Whether the panel asked for the frame's colours since the last call. The
@@ -231,53 +232,95 @@ pub fn set_samples(samples: Vec<(Rgb, f32)>) {
 
 const RED: Color32 = Color32::from_rgb(0xf2, 0x3f, 0x43);
 
-/// The panel: turn the proxy's plugins on and off, and browse deleted and
-/// edited messages.
-fn panel(ctx: &Context) {
-    let mut open = PANEL_OPEN.get();
-    if !open {
+/// Runs `f` with the plugin switches, reread if the file changed; `None` if
+/// the config folder couldn't be found.
+fn with_switches<R>(f: impl FnOnce(Option<&mut Switches>) -> R) -> R {
+    SWITCHES.with_borrow_mut(|switches| {
+        let mut switches = switches
+            .get_or_insert_with(|| config::default_path().map(Switches::load))
+            .as_mut();
+        if let Some(switches) = &mut switches {
+            switches.refresh();
+        }
+        f(switches)
+    })
+}
+
+/// One of the overlay's panel windows, shown and hidden by its docked
+/// button.
+struct Panel {
+    title: &'static str,
+    /// The egui id of its docked button.
+    button: &'static str,
+    /// Whether it's open. Closing it leaves the docked buttons.
+    open: &'static LocalKey<Cell<bool>>,
+    /// Where to put it on its next run: its docked button just opened it,
+    /// and it goes under that.
+    at: &'static LocalKey<Cell<Option<Pos2>>>,
+}
+
+static MENU: Panel = Panel {
+    title: "Ferrocord",
+    button: "ferrocord-dock-menu",
+    open: &MENU_OPEN,
+    at: &MENU_AT,
+};
+
+static MESSAGES: Panel = Panel {
+    title: "Deleted & edited",
+    button: "ferrocord-dock-messages",
+    open: &MESSAGES_OPEN,
+    at: &MESSAGES_AT,
+};
+
+/// A panel window, shown while it's open.
+fn panel_window(ctx: &Context, panel: &Panel, add: impl FnOnce(&mut egui::Ui)) {
+    let mut shown = panel.open.get();
+    if !shown {
         return;
     }
-    let mut window = egui::Window::new("Ferrocord")
-        .open(&mut open)
+    let mut window = egui::Window::new(panel.title)
+        .open(&mut shown)
         .default_pos([16.0, 16.0])
         .default_width(PANEL_WIDTH)
         .resizable(false)
-        .collapsible(true);
-    if let Some(pos) = PANEL_AT.take() {
+        .collapsible(true)
+        // Above the docked buttons, which a panel may cover.
+        .order(egui::Order::Foreground);
+    if let Some(pos) = panel.at.take() {
         window = window.current_pos(pos);
     }
-    window.show(ctx, |ui| {
+    window.show(ctx, add);
+    panel.open.set(shown);
+}
+
+/// The menu: turn the proxy's plugins on and off, and recolour the app.
+fn menu(ctx: &Context) {
+    panel_window(ctx, &MENU, |ui| {
         let mut tab = TAB.get();
         ui.horizontal(|ui| {
             ui.selectable_value(&mut tab, Tab::Plugins, "Plugins");
-            ui.selectable_value(&mut tab, Tab::Messages, "Deleted & edited");
             ui.selectable_value(&mut tab, Tab::Theme, "Theme");
         });
         TAB.set(tab);
         ui.separator();
-        if tab == Tab::Theme {
-            theme_editor(ui);
-            return;
-        }
-        SWITCHES.with_borrow_mut(|switches| {
-            let mut switches = switches
-                .get_or_insert_with(|| config::default_path().map(Switches::load))
-                .as_mut();
-            if let Some(switches) = &mut switches {
-                switches.refresh();
-            }
-            match (tab, switches) {
-                (Tab::Plugins, Some(switches)) => plugin_list(ui, switches),
-                (Tab::Plugins, None) => {
+        match tab {
+            Tab::Plugins => with_switches(|switches| match switches {
+                Some(switches) => plugin_list(ui, switches),
+                None => {
                     ui.label("Couldn't find Ferrocord's config folder.");
                 }
-                (Tab::Messages, switches) => messages(ui, switches.as_deref()),
-                (Tab::Theme, _) => {} // Shown above.
-            }
-        });
+            }),
+            Tab::Theme => theme_editor(ui),
+        }
     });
-    PANEL_OPEN.set(open);
+}
+
+/// Deleted and edited messages, in a window of their own.
+fn messages_panel(ctx: &Context) {
+    panel_window(ctx, &MESSAGES, |ui| {
+        with_switches(|switches| messages(ui, switches.as_deref()))
+    });
 }
 
 /// The panel's width, in points.
@@ -290,21 +333,28 @@ const ICON_HOVER: Color32 = Color32::from_rgb(0xdb, 0xde, 0xe1);
 fn dock_buttons(ctx: &Context, docks: &[Docked]) {
     for docked in docks {
         match docked.dock {
+            Dock::Menu => menu_button(ctx, docked.rect),
             Dock::Messages => messages_button(ctx, docked.rect),
         }
     }
 }
 
-/// The channel header's button for this channel's deleted and edited
-/// messages, with how many there are. It opens the panel on that page, just
-/// under the button, and closes it again.
-fn messages_button(ctx: &Context, rect: Rect) {
-    let count =
-        crate::link::with(|history, _| history.select(&Filter::Current).count()).unwrap_or(0);
-    let showing = PANEL_OPEN.get() && TAB.get() == Tab::Messages;
-    egui::Area::new(egui::Id::unique("ferrocord-dock-messages"))
+/// A docked button at `rect` that shows and hides a panel window, lit while
+/// it's open. Opening puts the panel just under the button, right edges
+/// lined up; egui keeps it on screen. `draw` paints the icon in the colour
+/// given; `on_open` runs when the button opens the panel.
+fn dock_button(
+    ctx: &Context,
+    rect: Rect,
+    hover: &str,
+    panel: &Panel,
+    draw: impl FnOnce(&egui::Painter, Rect, Color32),
+    on_open: impl FnOnce(),
+) {
+    let showing = panel.open.get();
+    egui::Area::new(egui::Id::unique(panel.button))
         .fixed_pos(rect.min)
-        .order(egui::Order::Foreground)
+        .order(egui::Order::Middle)
         .constrain(false)
         .show(ctx, |ui| {
             let (response, painter) = ui.allocate_painter(rect.size(), egui::Sense::click());
@@ -313,31 +363,62 @@ fn messages_button(ctx: &Context, rect: Rect) {
             if lit {
                 painter.rect_filled(rect, 4.0, Color32::from_white_alpha(16));
             }
-            bin_icon(&painter, rect, if lit { ICON_HOVER } else { ICON });
-            if count > 0 {
-                badge(&painter, rect, count);
-            }
-            let hover = match count {
-                0 => "Nothing deleted or edited in this channel".to_owned(),
-                1 => "1 deleted or edited message in this channel".to_owned(),
-                n => format!("{n} deleted or edited messages in this channel"),
-            };
+            draw(&painter, rect, if lit { ICON_HOVER } else { ICON });
             if response.on_hover_text(hover).clicked() {
-                if showing {
-                    PANEL_OPEN.set(false);
-                } else {
-                    PANEL_OPEN.set(true);
-                    TAB.set(Tab::Messages);
-                    FILTER.set(Filter::Current);
-                    // Under the button, right edges lined up; egui keeps it
-                    // on screen.
-                    PANEL_AT.set(Some(Pos2::new(
+                panel.open.set(!showing);
+                if !showing {
+                    on_open();
+                    panel.at.set(Some(Pos2::new(
                         rect.right() - PANEL_WIDTH,
                         rect.bottom() + 8.0,
                     )));
                 }
             }
         });
+}
+
+/// The title bar's button for Ferrocord's menu.
+fn menu_button(ctx: &Context, rect: Rect) {
+    dock_button(ctx, rect, "Ferrocord", &MENU, menu_icon, || {});
+}
+
+/// The channel header's button for this channel's deleted and edited
+/// messages, with how many there are.
+fn messages_button(ctx: &Context, rect: Rect) {
+    let count =
+        crate::link::with(|history, _| history.select(&Filter::Current).count()).unwrap_or(0);
+    let hover = match count {
+        0 => "Nothing deleted or edited in this channel".to_owned(),
+        1 => "1 deleted or edited message in this channel".to_owned(),
+        n => format!("{n} deleted or edited messages in this channel"),
+    };
+    dock_button(
+        ctx,
+        rect,
+        &hover,
+        &MESSAGES,
+        |painter, rect, color| {
+            bin_icon(painter, rect, color);
+            if count > 0 {
+                badge(painter, rect, count);
+            }
+        },
+        || FILTER.set(Filter::Current),
+    );
+}
+
+/// Three stacked bars, the usual menu sign, in the middle of `button`.
+fn menu_icon(painter: &egui::Painter, button: Rect, color: Color32) {
+    let s = button.height() * 0.6;
+    let c = button.center();
+    let stroke = egui::Stroke::new((s / 9.0).max(1.0), color);
+    for dy in [-0.3, 0.0, 0.3] {
+        let y = c.y + dy * s;
+        painter.line_segment(
+            [Pos2::new(c.x - 0.4 * s, y), Pos2::new(c.x + 0.4 * s, y)],
+            stroke,
+        );
+    }
 }
 
 /// A waste bin, drawn in strokes in the middle of `button`: egui's built-in

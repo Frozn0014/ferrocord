@@ -226,11 +226,6 @@ fn draw(target: &mut Target, hwnd: isize) -> Option<Duration> {
     delay
 }
 
-/// Size of a docked button, and its gap from the app's controls, in points:
-/// Phoenix's header buttons are 32 square and 8 apart.
-const DOCK_SIZE: f32 = 32.0;
-const DOCK_GAP: f32 = 8.0;
-
 /// Where the window's docked buttons go, in egui points, from what UI
 /// Automation last found. A dock with no room is left out.
 fn docked(hwnd: isize, pixels_per_point: f32) -> Vec<Docked> {
@@ -244,11 +239,12 @@ fn docked(hwnd: isize, pixels_per_point: f32) -> Vec<Docked> {
     if !unsafe { ClientToScreen(HWND(hwnd as _), &mut origin) }.as_bool() {
         return Vec::new();
     }
-    let size = (DOCK_SIZE * pixels_per_point).round() as i32;
-    let gap = (DOCK_GAP * pixels_per_point).round() as i32;
     let mut docks: Vec<Docked> = found
         .iter()
         .filter_map(|(&dock, found)| {
+            let (size, gap) = dock.size_and_gap();
+            let size = (size * pixels_per_point).round() as i32;
+            let gap = (gap * pixels_per_point).round() as i32;
             let spot = place_left(&found.offset(-origin.x, -origin.y), size, size, gap)?;
             let min = egui::pos2(spot.left as f32, spot.top as f32) / pixels_per_point;
             let max = egui::pos2(spot.right as f32, spot.bottom as f32) / pixels_per_point;

@@ -30,14 +30,15 @@ use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomation2, IUIAutomationCacheRequest,
     IUIAutomationCondition, IUIAutomationElement, TreeScope_Children, TreeScope_Descendants,
-    UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId,
+    UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId, UIA_ButtonControlTypeId,
+    UIA_ControlTypePropertyId,
 };
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
 };
 use windows::core::{Interface, Result};
 
-use crate::dock::{Dock, Found, Rect};
+use crate::dock::{self, Dock, Found, Locate, Rect, WORKSPACE_ID};
 use crate::log::log;
 use crate::window;
 
@@ -198,7 +199,10 @@ struct Client {
     /// same call.
     cache: IUIAutomationCacheRequest,
     everything: IUIAutomationCondition,
-    /// One condition per dock, matching its anchor's `AutomationId`.
+    /// Matches the workspace pane, whose children include the title bar's
+    /// buttons.
+    workspace: IUIAutomationCondition,
+    /// One condition per dock found by `AutomationId`.
     conditions: Vec<(Dock, IUIAutomationCondition)>,
 }
 
@@ -219,13 +223,17 @@ impl Client {
             }
             let cache = uia.CreateCacheRequest()?;
             cache.AddProperty(UIA_BoundingRectanglePropertyId)?;
+            cache.AddProperty(UIA_ControlTypePropertyId)?;
             let everything = uia.CreateTrueCondition()?;
+            let by_id = |id: &str| {
+                uia.CreatePropertyCondition(UIA_AutomationIdPropertyId, &VARIANT::from(id))
+            };
+            let workspace = by_id(WORKSPACE_ID)?;
             let conditions = Dock::ALL
                 .into_iter()
-                .map(|dock| {
-                    let id = VARIANT::from(dock.automation_id());
-                    uia.CreatePropertyCondition(UIA_AutomationIdPropertyId, &id)
-                        .map(|c| (dock, c))
+                .filter_map(|dock| match dock.locate() {
+                    Locate::Id(id) => Some(by_id(id).map(|c| (dock, c))),
+                    Locate::TitleBar => None,
                 })
                 .collect::<Result<_>>()?;
             log!("UI Automation client ready");
@@ -233,6 +241,7 @@ impl Client {
                 uia,
                 cache,
                 everything,
+                workspace,
                 conditions,
             })
         }
@@ -270,7 +279,38 @@ impl Client {
                     },
                 );
             }
+            if Dock::ALL.iter().any(|d| d.locate() == Locate::TitleBar)
+                && let Some(found) = self.title_bar(&root)?
+            {
+                for dock in Dock::ALL {
+                    if dock.locate() == Locate::TitleBar {
+                        docks.insert(dock, found.clone());
+                    }
+                }
+            }
             Ok(docks)
+        }
+    }
+
+    /// The title bar's right-hand buttons, from the workspace pane's
+    /// children. `None` if there's no workspace or no such buttons.
+    fn title_bar(&self, root: &IUIAutomationElement) -> Result<Option<Found>> {
+        // SAFETY: plain COM calls; a stale element fails with an error.
+        unsafe {
+            let Ok(workspace) =
+                root.FindFirstBuildCache(TreeScope_Children, &self.workspace, &self.cache)
+            else {
+                return Ok(None);
+            };
+            let children =
+                workspace.FindAllBuildCache(TreeScope_Children, &self.everything, &self.cache)?;
+            let mut list = Vec::new();
+            for i in 0..children.Length()? {
+                let child = children.GetElement(i)?;
+                let button = child.CachedControlType()? == UIA_ButtonControlTypeId;
+                list.push((bounds(&child)?, button));
+            }
+            Ok(dock::title_bar(bounds(&workspace)?, &list))
         }
     }
 }

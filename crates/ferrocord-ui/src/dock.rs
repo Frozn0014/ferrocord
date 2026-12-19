@@ -61,23 +61,87 @@ impl Rect {
 /// The overlay's docked buttons.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Dock {
+    /// Opens Ferrocord's menu (plugins and theme). Sits in the window's
+    /// title bar, left of the Inbox and Help buttons.
+    Menu,
     /// Opens the deleted and edited messages for the open channel. Sits in
     /// the channel header, left of its row of buttons.
     Messages,
 }
 
-impl Dock {
-    pub const ALL: [Dock; 1] = [Dock::Messages];
+/// How `anchor` finds a dock's control.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Locate {
+    /// The control with this UI Automation `AutomationId`. Phoenix sets
+    /// these itself and doesn't translate them, unlike names.
+    Id(&'static str),
+    /// The row of buttons at the right end of the title bar, which have no
+    /// `AutomationId`: see [`title_bar`].
+    TitleBar,
+}
 
-    /// The UI Automation `AutomationId` of the control the button docks to.
-    /// Phoenix sets these itself and doesn't translate them, unlike names.
-    pub fn automation_id(self) -> &'static str {
+impl Dock {
+    pub const ALL: [Dock; 2] = [Dock::Menu, Dock::Messages];
+
+    pub fn locate(self) -> Locate {
         match self {
+            Dock::Menu => Locate::TitleBar,
             // "Pinned Messages", in the channel header of text channels,
             // threads and DMs.
-            Dock::Messages => "tb-pins",
+            Dock::Messages => Locate::Id("tb-pins"),
         }
     }
+
+    /// The button's side and its gap from the app's controls, in points,
+    /// matching the controls it sits beside: the title bar's are 24 square
+    /// and 12 apart, the channel header's 32 square and 8 apart.
+    pub fn size_and_gap(self) -> (f32, f32) {
+        match self {
+            Dock::Menu => (24.0, 12.0),
+            Dock::Messages => (32.0, 8.0),
+        }
+    }
+}
+
+/// The `AutomationId` of the pane holding the whole app, title bar included.
+pub const WORKSPACE_ID: &str = "workspace";
+
+/// How far below the workspace's top the title bar's buttons may reach.
+const TITLE_BAR_DEPTH: i32 = 48;
+
+/// Finds the title bar's right-hand buttons (Inbox and Help) among the
+/// workspace's children, given as their bounds and whether each is a button.
+/// The anchor is the rightmost button near the workspace's top, so
+/// [`place_left`] walks left along its row from there. The bounds are the
+/// strip of title bar it sits in, reaching as far below the buttons as they
+/// are below the top, so the button stays out of what's under the title bar.
+pub fn title_bar(workspace: Rect, children: &[(Rect, bool)]) -> Option<Found> {
+    let anchor = children
+        .iter()
+        .filter(|(r, button)| {
+            *button
+                && !r.is_tiny()
+                && r.top >= workspace.top
+                && r.bottom <= workspace.top + TITLE_BAR_DEPTH
+        })
+        .map(|(r, _)| *r)
+        .max_by_key(|r| r.right)?;
+    let bounds = Rect {
+        left: workspace.left,
+        top: workspace.top,
+        right: workspace.right,
+        bottom: anchor.bottom + (anchor.top - workspace.top),
+    };
+    let obstacles = children
+        .iter()
+        .map(|(r, _)| *r)
+        .filter(|r| r.overlaps(&bounds))
+        .collect();
+    Some(Found {
+        anchor,
+        obstacles,
+        bounds,
+    })
 }
 
 /// One dock's control as UI Automation last saw it, in screen pixels.
@@ -235,6 +299,53 @@ mod tests {
         let mut found = header();
         found.anchor = Rect::new(529, 8, 0, 0);
         assert_eq!(place_left(&found, 32, 32, 8), None);
+    }
+
+    /// Phoenix's workspace and the children UI Automation reported, in
+    /// screen pixels, with whether each is a button.
+    fn workspace() -> (Rect, Vec<(Rect, bool)>) {
+        (
+            Rect::new(196, 195, 1811, 990),
+            vec![
+                (Rect::new(1083, 202, 61, 18), false),   // window title
+                (Rect::new(204, 199, 24, 24), true),     // "Go back"
+                (Rect::new(236, 199, 24, 24), true),     // "Go forward"
+                (Rect::new(1818, 199, 24, 24), true),    // "Inbox"
+                (Rect::new(1854, 199, 24, 24), true),    // "Help"
+                (Rect::new(196, 227, 72, 838), false),   // servers sidebar
+                (Rect::new(269, 228, 302, 957), false),  // channels
+                (Rect::new(204, 1049, 359, 128), false), // user panel
+                (Rect::new(571, 228, 1436, 49), false),  // channel header
+            ],
+        )
+    }
+
+    #[test]
+    fn title_bar_anchors_on_its_rightmost_button() {
+        let (workspace, children) = workspace();
+        let found = title_bar(workspace, &children).unwrap();
+        assert_eq!(found.anchor, Rect::new(1854, 199, 24, 24));
+        assert_eq!(found.bounds, Rect::new(196, 195, 1811, 32));
+        // Only what's in the title bar.
+        assert_eq!(found.obstacles.len(), 5);
+    }
+
+    #[test]
+    fn menu_docks_left_of_inbox() {
+        let (workspace, children) = workspace();
+        let found = title_bar(workspace, &children).unwrap();
+        // Left of "Inbox", 12 pixels apart, on the same row.
+        assert_eq!(
+            place_left(&found, 24, 24, 12),
+            Some(Rect::new(1782, 199, 24, 24))
+        );
+    }
+
+    #[test]
+    fn no_title_bar_without_buttons_near_the_top() {
+        let (workspace, children) = workspace();
+        let rest: Vec<_> = children.into_iter().filter(|(r, _)| r.top > 220).collect();
+        assert_eq!(title_bar(workspace, &rest), None);
     }
 
     #[test]

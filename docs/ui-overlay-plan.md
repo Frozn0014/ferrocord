@@ -154,7 +154,12 @@ ferrocord.exe (proxy + launcher) ──named pipe── ferrocord_ui.dll (inside
    the row containing `tb-pins`, centred on that row; controls in other rows
    (such as the channel title) don't block it, and it is omitted if there is
    no room. It draws a line-based bin icon and a red count badge, and opens the
-   current-channel history tab below the button. The GPUI testbed now models
+   current-channel history tab below the button. The Ferrocord menu
+   (plugins and theme) has its own button in the title bar, 12 points left
+   of Inbox and Help. Those have no `AutomationId`, so the anchor is the
+   rightmost button among the `workspace` pane's children near its top.
+   Deleted and edited messages open in a separate window from the menu.
+   Panels sit above the docked buttons. The GPUI testbed now models
    Phoenix's header and a member-list toggle that moves its controls.
 
    The placement and anchor logic is covered by 40 passing `ferrocord-ui`
