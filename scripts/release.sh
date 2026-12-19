@@ -3,7 +3,7 @@
 # tag it and create a draft GitHub release. Run --publish from Git Bash on Windows.
 # The tag push starts the release workflow (.github/workflows/release.yml), which
 # runs this script on fresh Windows, Linux and macOS runners, attaches each
-# archive to the draft and then publishes it.
+# archive to the draft. You then publish the draft by hand on GitHub.
 #
 #   scripts/release.sh                     build and package only
 #   scripts/release.sh --publish           ...then tag and draft a prerelease
@@ -12,8 +12,8 @@
 # The version comes from crates/ferrocord/Cargo.toml. Without --publish it only
 # builds dist/ferrocord-v<version>-<os>-<arch>.zip|.tar.gz, so you can
 # test it first. --publish also requires a clean main branch that matches
-# origin/main; the release stays a draft (visible only to you) until the
-# workflow has attached the builds and published it.
+# origin/main; the release stays a draft (visible only to you) until you
+# publish it on GitHub, once the workflow has attached all three builds.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -98,4 +98,4 @@ step "tag $tag";  git tag -a "$tag" -m "$tag"
 step "push $tag"; git push origin "$tag"
 step "gh release create --draft"
 gh release create "$tag" --draft --title "$tag" --notes "$notes" --generate-notes "${prerelease[@]}"
-printf '\n\033[32mDrafted %s\033[0m; the release workflow attaches the builds and publishes it (see the Actions tab)\n' "$tag"
+printf '\n\033[32mDrafted %s\033[0m; the release workflow attaches the builds (see the Actions tab);\npublish the draft on GitHub once all three are attached\n' "$tag"
