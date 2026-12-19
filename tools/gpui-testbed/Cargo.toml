@@ -1,0 +1,18 @@
+[package]
+name = "gpui-testbed"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "A small GPUI window to develop ferrocord-ui's hooks against, without Discord."
+
+# Its own workspace: GPUI is a large build, and the main workspace and CI
+# shouldn't compile it.
+[workspace]
+
+[dependencies]
+gpui = "0.3.0"
+gpui_platform = "0.3.0"
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.101", features = ["Win32_System_LibraryLoader"] }

@@ -1,0 +1,94 @@
+# In-process UI mods: plan
+
+Ferrocord's plugins work on network traffic, so they can't add UI. This plan
+adds a second, opt-in part: a DLL loaded into Discord Phoenix that draws its own
+UI on top of the client's frames and can recolour them.
+
+## What it rests on
+
+Checked against Phoenix 2.0.101989 and the current GPUI source
+(`zed-industries/gpui`, crates `gpui_platform_windows` and `gpui_renderer_d3d11`):
+
+- Phoenix's desktop UI is GPUI. The main window's class is `Zed::Window`.
+- GPUI renders with D3D11. It creates the swap chain with
+  `CreateSwapChainForComposition` and shows it through a DirectComposition
+  visual (`CreateTargetForHwnd`, `SetContent`). The window has
+  `WS_EX_NOREDIRECTIONBITMAP`.
+- Swap chain: `DXGI_FORMAT_B8G8R8A8_UNORM`, `DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL`,
+  `DXGI_ALPHA_MODE_PREMULTIPLIED`, no MSAA. Frames go out with `Present(0, 0)`;
+  window resizes call `ResizeBuffers`. After a device-lost error GPUI rebuilds
+  its device and swap chain.
+- `GPUI_DISABLE_DIRECT_COMPOSITION` switches GPUI to a plain HWND swap chain
+  (`DXGI_ALPHA_MODE_IGNORE`).
+- Input reaches the window procedure as `WM_POINTER*` messages plus the usual
+  keyboard and IME messages.
+- GPUI exposes a UI Automation tree through AccessKit.
+- The Phoenix process doesn't require signed modules or forbid dynamic code,
+  and CFG isn't strict.
+
+The hooks sit on DXGI's COM interfaces, not on Discord's code, so Phoenix
+updates don't move them. They only break if GPUI stops using D3D11.
+
+Out of scope: if Discord adds integrity checks that reject the module, the
+overlay stops there. Ferrocord won't try to get around them.
+
+## Architecture
+
+```
+ferrocord.exe (proxy + launcher) ──named pipe── ferrocord_ui.dll (inside Discord)
+   plugin state, logs, config                     Present/ResizeBuffers hooks
+                                                  WndProc subclass (input)
+                                                  egui renderer + theme pass
+                                                  UiPlugin registry
+```
+
+- `crates/ferrocord-ui`: a `cdylib`. Windows-only code; on other targets it
+  builds to an empty library so the workspace still checks everywhere.
+- `tools/gpui-testbed`: a small GPUI app, outside the workspace, used as the
+  development target so the hooks are built and tested without Discord.
+- UI plugins get their own trait, next to the network `Plugin`:
+
+  ```rust
+  trait UiPlugin {
+      fn name(&self) -> &'static str;
+      fn ui(&mut self, ctx: &egui::Context, client: &ClientState) {}
+      fn theme(&self) -> Option<Palette> { None }
+  }
+  ```
+
+  `ClientState` joins what the proxy knows (current guild and channel, the
+  message log) with the window title and UI Automation control positions.
+
+## Phases
+
+0. **Test target.** `tools/gpui-testbed` opens a GPUI window and, when
+   `FERROCORD_UI_DLL` is set, loads that DLL at startup.
+1. **Hook and draw a box.** Make a throwaway composition swap chain to find the
+   `Present` and `ResizeBuffers` vtable slots and hook them. Each frame, clear a
+   rectangle of the back buffer before forwarding `Present`. Drop cached views
+   before forwarding `ResizeBuffers`. Every hook body runs under
+   `catch_unwind`; after a panic the hooks only forward.
+2. **Input.** Subclass the window procedure. Pointer events over an overlay
+   panel go to the overlay, everything else passes through. A hotkey shows and
+   hides the overlay.
+3. **egui.** Render egui with premultiplied output. First panel: turn plugins
+   on and off live.
+4. **Proxy link.** A named pipe carrying JSON between the DLL and the proxy.
+   First feature: browse deleted and edited messages for the current channel.
+5. **Themes.** A full-window post-process pass that remaps colours through a
+   palette or lookup table. GPUI only presents on change, so it's cheap. Tune
+   against target colours rather than shifting all hues, because DirectWrite
+   text edges carry blended colours.
+6. **Anchoring.** Use UI Automation control bounds to dock overlay buttons next
+   to Discord's own controls.
+7. **Ship.** `ferrocord launch` loads the DLL when `[ui] enabled = true`;
+   holding Shift while launching skips it. Install and uninstall cover it,
+   the README's "can't add UI" line changes, and CI builds the crate.
+
+## Risks
+
+- Code inside the process is far easier for Discord to see than a proxy. The
+  overlay stays opt-in and separate from the proxy-only install.
+- Antivirus may flag the unsigned DLL and the launcher that loads it.
+- A GPUI move to D3D12 (Phoenix already imports `d3d12.dll`) would need new
+  hooks. The testbed catches that early.
