@@ -285,6 +285,11 @@ fn docked(hwnd: isize, pixels_per_point: f32) -> Vec<Docked> {
     if !unsafe { ClientToScreen(HWND(hwnd as _), &mut origin) }.as_bool() {
         return Vec::new();
     }
+    // Nothing goes over a menu or popup: what it would sit by is hidden.
+    let covers: Vec<crate::dock::Rect> = crate::anchor::open_menus(hwnd)
+        .iter()
+        .map(|c| c.offset(-origin.x, -origin.y))
+        .collect();
     let mut docks: Vec<Docked> = found
         .iter()
         .filter_map(|(&dock, found)| {
@@ -298,6 +303,9 @@ fn docked(hwnd: isize, pixels_per_point: f32) -> Vec<Docked> {
                 Place::InsideRight => inside_right(&found, size, gap)?,
                 Place::Shifted => shifted_strip(&found, size, gap)?,
             };
+            if crate::anchor::covered(&covers, &spot) {
+                return None;
+            }
             let min = egui::pos2(spot.left as f32, spot.top as f32) / pixels_per_point;
             let max = egui::pos2(spot.right as f32, spot.bottom as f32) / pixels_per_point;
             Some(Docked {
@@ -363,17 +371,25 @@ fn marks(hwnd: isize, pixels_per_point: f32) -> Marks {
                 / pixels_per_point,
         )
     };
+    let covers = crate::anchor::open_menus(hwnd);
+    let shown = |r: &crate::dock::Rect| !crate::anchor::covered(&covers, r);
     let size = (EDITED_MARK * pixels_per_point).round() as i32;
     let gap = (EDITED_GAP * pixels_per_point).round() as i32;
     Marks {
         edited: seen
             .edited
             .iter()
+            .filter(|(_, label)| shown(label))
             .filter_map(|(id, label)| {
                 edited_mark(*label, size, gap, &seen.toolbars).map(|r| (id.clone(), points(r)))
             })
             .collect(),
-        keywords: seen.keyword_messages.iter().map(|r| points(*r)).collect(),
+        keywords: seen
+            .keyword_messages
+            .iter()
+            .filter(|r| shown(r))
+            .map(|r| points(*r))
+            .collect(),
     }
 }
 

@@ -34,6 +34,7 @@ use windows::Win32::UI::Accessibility::{
     TreeScope_Descendants, TreeScope_Subtree, UIA_AutomationIdPropertyId,
     UIA_BoundingRectanglePropertyId, UIA_ButtonControlTypeId, UIA_ControlTypePropertyId,
     UIA_GroupControlTypeId, UIA_ListControlTypeId, UIA_MenuControlTypeId, UIA_NamePropertyId,
+    UIA_TitleBarControlTypeId,
 };
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
@@ -117,15 +118,22 @@ static STATE: Mutex<State> = Mutex::new(State {
     menu_watch: None,
 });
 
-/// Where the window's open menus (a right-click's and its submenus) were
-/// at the last look, in screen pixels. The app draws menus where they
-/// fall, so the member list is moved around them, not with them.
+/// Where the window's open menus (a right-click's and its submenus) or
+/// popups (the inbox, a dialog, a settings page) were at the last look, in
+/// screen pixels. The app draws them where they fall, so the member list is
+/// moved around them, not with them, and nothing is drawn over them.
 pub fn open_menus(hwnd: isize) -> Vec<Rect> {
     STATE
         .lock()
         .ok()
         .and_then(|s| s.menus.get(&hwnd).cloned())
         .unwrap_or_default()
+}
+
+/// Whether `r` (screen pixels) is under a menu or popup open over the app,
+/// where the overlay draws nothing: what's under it can't be seen.
+pub fn covered(covers: &[Rect], r: &Rect) -> bool {
+    covers.iter().any(|c| c.overlaps(r))
 }
 
 /// What one look found in a window.
@@ -762,8 +770,9 @@ impl Client {
                     menus: self.menus(&root)?,
                 });
             }
-            // Other popups (a profile card, say) do the same: the pane holding
-            // the app leaves the tree while one is open.
+            // Anything else that opens over the app (the inbox, a dialog, a
+            // profile card) does much the same: the pane holding the app is
+            // emptied while it's open.
             let popups = self.covering_popups(&root)?;
             if !popups.is_empty() {
                 return Ok(Look {
@@ -910,7 +919,7 @@ impl Client {
     }
 
     /// What covers the app now, as [`Client::menus`] gives for menus: the open
-    /// menus, or else, while the pane holding the app is gone from the tree,
+    /// menus, or else, while the pane holding the app is empty or gone,
     /// the popup that took its place (a profile card, say). Empty when
     /// nothing does.
     fn covers(&self, root: &IUIAutomationElement) -> Result<Vec<Rect>> {
@@ -921,21 +930,29 @@ impl Client {
         self.covering_popups(root)
     }
 
-    /// The popups covering the app, if the pane holding it is gone from the
-    /// tree; empty if it's there. Quick: it looks only at the top level.
+    /// The popups covering the app, if the pane holding it is empty or gone
+    /// from the tree; empty if it holds the app. Whatever opens over the app
+    /// (the inbox, a dialog, a profile card) empties the pane and shows at
+    /// the tree's top level, beside it. Quick: it looks at two levels only.
     fn covering_popups(&self, root: &IUIAutomationElement) -> Result<Vec<Rect>> {
-        // SAFETY: a plain COM call; a stale element fails with an error.
-        let workspace =
-            unsafe { root.FindFirstBuildCache(TreeScope_Children, &self.workspace, &self.cache) };
-        if workspace.is_ok() {
+        // SAFETY: plain COM calls; a stale element fails with an error.
+        let holds_app = unsafe {
+            root.FindFirstBuildCache(TreeScope_Children, &self.workspace, &self.cache)
+                .and_then(|pane| {
+                    pane.FindFirstBuildCache(TreeScope_Children, &self.everything, &self.cache)
+                })
+                .is_ok()
+        };
+        if holds_app {
             return Ok(Vec::new());
         }
         self.popups(root)
     }
 
-    /// Where the window's popups are, while one is open: the tree then holds
-    /// only them. Ones as big as the window are skipped, unless that's all
-    /// there is, so the member list isn't left unmoved for a mere wrapper.
+    /// Where the window's popups are, while one is open: what sits at the
+    /// top level of the tree beside the emptied pane, other than the pane,
+    /// the title bar and the window's own buttons, clipped to the window. A
+    /// full-page one (channel settings, say) covers the whole window.
     fn popups(&self, root: &IUIAutomationElement) -> Result<Vec<Rect>> {
         // SAFETY: plain COM calls; a stale element fails with an error.
         unsafe {
@@ -948,28 +965,25 @@ impl Client {
             };
             let children =
                 root.FindAllBuildCache(TreeScope_Children, &self.everything, &self.cache)?;
-            let mut all = Vec::new();
+            let mut popups = Vec::new();
             let mut described = Vec::new();
             for i in 0..children.Length()? {
                 let child = children.GetElement(i)?;
                 let r = bounds(&child)?;
-                described.push(format!(
-                    "{} {:?} {r:?}",
-                    child.CachedControlType()?.0,
-                    String::from_utf16_lossy(&child.CachedAutomationId()?)
-                ));
-                if !r.is_tiny() {
-                    all.push(r);
+                let kind = child.CachedControlType()?;
+                let id = String::from_utf16_lossy(&child.CachedAutomationId()?);
+                described.push(format!("{} {id:?} {r:?}", kind.0));
+                let part_of_window = id == WORKSPACE_ID
+                    || kind == UIA_ButtonControlTypeId
+                    || kind == UIA_TitleBarControlTypeId;
+                if !part_of_window && !r.is_tiny() {
+                    popups.extend(r.intersect(&window));
                 }
             }
             log_popups(&described);
-            let full = |r: &Rect| {
-                r.intersect(&window).is_some_and(|i| {
-                    i.width() * 10 >= window.width() * 9 && i.height() * 10 >= window.height() * 9
-                })
-            };
-            let small: Vec<Rect> = all.iter().filter(|r| !full(r)).copied().collect();
-            Ok(if small.is_empty() { all } else { small })
+            // Biggest first: only so many are left out of the member list shift.
+            popups.sort_by_key(|r| std::cmp::Reverse(r.width() as i64 * r.height() as i64));
+            Ok(popups)
         }
     }
 

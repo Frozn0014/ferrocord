@@ -295,8 +295,11 @@ fn client_rects(hwnd: isize) -> Vec<(Rect, Tone)> {
     let Some(origin) = origin(hwnd).filter(|_| !tinted.is_empty()) else {
         return Vec::new();
     };
+    // What a menu or popup covers isn't the message any more.
+    let covers = crate::anchor::open_menus(hwnd);
     tinted
         .iter()
+        .filter(|(r, _)| !crate::anchor::covered(&covers, r))
         .map(|(r, tone)| (r.offset(-origin.x, -origin.y), *tone))
         .collect()
 }
