@@ -228,7 +228,8 @@ thread_local! {
     /// each covers.
     static SAMPLES: RefCell<Vec<(Rgb, f32)>> = const { RefCell::new(Vec::new()) };
     /// The state of the panels: see [`Panel`].
-    static MENU_OPEN: Cell<bool> = const { Cell::new(true) };
+    /// The menu starts closed; its title bar button opens it.
+    static MENU_OPEN: Cell<bool> = const { Cell::new(false) };
     static MENU_AT: Cell<Option<Pos2>> = const { Cell::new(None) };
     static MESSAGES_OPEN: Cell<bool> = const { Cell::new(false) };
     static MESSAGES_AT: Cell<Option<Pos2>> = const { Cell::new(None) };

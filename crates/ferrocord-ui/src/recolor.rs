@@ -339,6 +339,10 @@ impl Recolor {
             }]));
             context.OMSetRenderTargets(Some(&[Some(target.clone())]), None);
             context.Draw(3, 0);
+            // Let go of the back buffer and the frame copy, so our state
+            // object doesn't hold them across `ResizeBuffers`.
+            context.OMSetRenderTargets(None, None);
+            context.PSSetShaderResources(0, Some(&[None]));
             if let Some(previous) = previous {
                 context.SwapDeviceContextState(&previous, None);
             }

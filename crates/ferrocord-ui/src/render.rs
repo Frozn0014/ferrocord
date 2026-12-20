@@ -264,6 +264,10 @@ impl Renderer {
         unsafe {
             context.SwapDeviceContextState(&self.state, Some(&mut previous));
             self.draw(context, target, size, ppp, &vertices, &indices, &meshes);
+            // Our state object would otherwise keep the back buffer's view
+            // bound, and `ResizeBuffers` fails while anything holds it.
+            context.OMSetRenderTargets(None, None);
+            context.PSSetShaderResources(0, Some(&[None]));
             if let Some(previous) = previous {
                 context.SwapDeviceContextState(&previous, None);
             }

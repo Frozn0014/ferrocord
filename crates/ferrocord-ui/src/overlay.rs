@@ -451,6 +451,13 @@ fn prepare_layer<'a>(
     {
         // Our hold on the buffers has to go before they can be resized.
         target.buffers = None;
+        // The layer's device is ours alone, so its state can be cleared;
+        // flushing makes D3D11 actually destroy the released views.
+        // SAFETY: plain calls on our own device's context.
+        unsafe {
+            target.context.ClearState();
+            target.context.Flush();
+        }
         // SAFETY: our own live swap chain, made through the patched factory.
         let result = unsafe { crate::hooks::resize_original(swap_chain.as_raw(), width, height) };
         if result.is_err() {

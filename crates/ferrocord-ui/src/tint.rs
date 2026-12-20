@@ -252,6 +252,8 @@ impl Tint {
             context.Draw(3, 0);
             // Let go of the mirror in the pipeline we used it in.
             context.PSSetShaderResources(0, Some(&[None]));
+            // And of the back buffer, so it can be resized.
+            context.OMSetRenderTargets(None, None);
             if let Some(previous) = previous {
                 context.SwapDeviceContextState(&previous, None);
             }
