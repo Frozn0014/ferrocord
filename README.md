@@ -107,14 +107,24 @@ enabled = false
 
 With `[ui] enabled = true`, start Discord with `ferrocordw launch canary` (or `stable`/`ptb`). `ferrocordw` runs without a console window, so your terminal stays free. The overlay adds:
 
-- **Ferrocord menu** (title bar): plugin switches and themes. Ctrl+Shift+F12 also opens it.
-- **Messages panel** (channel header): deleted and edited messages for the open channel or all channels, plus a button that clears every deleted message kept on screen.
+- **Ferrocord menu** (the Ferrocord logo in the title bar): plugin switches, overlay switches and themes. Ctrl+Shift+F12 also opens it.
+- **Messages panel** (MessageLogger, channel header): deleted and edited messages for the open channel or all channels, plus a button that clears every deleted message kept on screen.
 - **Deleted messages** (ReviveDeleted): red text. A bin button next to the message toolbar and a "Clear deleted message" row in the right-click menu remove that message only.
 - **Edit history** (EditHistory): a pencil next to "(edited)" opens a scrollable window listing every known version.
 - **Keyword highlights** (KeywordLogger): gold text and a gold bar on messages that contain your keywords.
 - **SilentTyping switch**: a speech-bubble button inside the message box, crossed out while your typing is hidden. A change takes up to two seconds to apply.
+- **Member counts**: online, total and in-voice members in a row above the member list, which moves down to make room. Hover the row for the full numbers.
 
-Recolouring assumes Discord's dark theme. The overlay finds Discord's controls through accessibility data, so buttons can appear a moment after the layout changes. The proxy and overlay must come from the same build.
+Each feature with a plugin in brackets shows only while that plugin is on (and MessageLogger, which the others need). The member counts and the SilentTyping switch have their own switches in the menu's Overlay section, saved under `[ui]` as `member_counts` and `typing_button`:
+
+```toml
+[ui]
+enabled = true
+member_counts = false   # hide the member counts
+typing_button = true
+```
+
+The overlay draws its text in Discord's own font, gg sans, taken from the running app. Recolouring assumes Discord's dark theme. The overlay finds Discord's controls through accessibility data, so buttons can appear a moment after the layout changes. The proxy and overlay must come from the same build.
 
 ## Files
 

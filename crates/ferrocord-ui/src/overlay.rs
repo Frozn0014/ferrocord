@@ -36,7 +36,7 @@ use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::core::{Interface, Result};
 
 use crate::dock::{
-    Dock, Place, Shift, edited_mark, inside_right, menu_row, place_left, shifted_strip,
+    Dock, MAX_HOLES, Place, Shift, edited_mark, inside_right, menu_row, place_left, shifted_strip,
 };
 use crate::gui::{Docked, Marks};
 use crate::log::log;
@@ -212,11 +212,29 @@ fn draw(target: &mut Target, hwnd: isize) -> Option<Duration> {
     // SAFETY: a plain call; a stale handle gives 0.
     let dpi = unsafe { GetDpiForWindow(HWND(hwnd as _)) };
     let pixels_per_point = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
+    // Only what's switched on, by its plugin or its own switch.
+    let features = crate::config::features();
     let mut docks = docked(hwnd, pixels_per_point);
-    let marks = marks(hwnd, pixels_per_point);
+    docks.retain(|d| match d.dock {
+        Dock::Menu => true,
+        Dock::Messages => features.logged_messages(),
+        Dock::Clear | Dock::MenuClear => features.kept_deleted(),
+        Dock::Typing => features.typing_button,
+        Dock::MemberStats => features.member_counts,
+    });
+    let mut marks = marks(hwnd, pixels_per_point);
+    if !features.edit_pencils() {
+        marks.edited.clear();
+    }
+    if !features.keyword_logger {
+        marks.keywords.clear();
+    }
     // Under the overlay's own UI: the member list moved down, and the
     // counts only where that made room for them.
-    let shifted = member_shift(hwnd, pixels_per_point).filter(|&shift| {
+    let wanted = features
+        .member_counts
+        .then(|| member_shift(hwnd, pixels_per_point));
+    let shifted = wanted.flatten().filter(|&shift| {
         target.shift.as_mut().is_some_and(|pass| {
             pass.draw(&target.device, &target.context, &buffers.view, size, shift)
         })
@@ -225,7 +243,7 @@ fn draw(target: &mut Target, hwnd: isize) -> Option<Duration> {
     if shifted.is_none() {
         docks.retain(|d| d.dock != Dock::MemberStats);
     }
-    if let Some(tint) = target.tint.as_mut() {
+    if let Some(tint) = target.tint.as_mut().filter(|_| features.kept_deleted()) {
         tint.draw(&target.device, &target.context, &buffers.view, size, hwnd);
     }
     let delay = window::with(hwnd, |w| {
@@ -294,11 +312,11 @@ fn docked(hwnd: isize, pixels_per_point: f32) -> Vec<Docked> {
 }
 
 /// The member list moved down to make room for the member counts, in
-/// client pixels: only while the counts are known and no menu is open,
-/// which the app would draw over the list where it falls.
+/// client pixels, while the counts are known. A menu the app opened over
+/// the list is left where it fell.
 fn member_shift(hwnd: isize, pixels_per_point: f32) -> Option<Shift> {
     let known = crate::link::with(|history, connected| connected && history.stats.is_some());
-    if known != Some(true) || crate::anchor::menu_open(hwnd) {
+    if known != Some(true) {
         return None;
     }
     let found = crate::anchor::found(hwnd).remove(&Dock::MemberStats)?;
@@ -312,9 +330,14 @@ fn member_shift(hwnd: isize, pixels_per_point: f32) -> Option<Shift> {
     let by = (height * pixels_per_point).round() as i32;
     let inset = (inset * pixels_per_point).round() as i32;
     shifted_strip(&found, by, inset)?;
+    let mut holes = [crate::dock::Rect::default(); MAX_HOLES];
+    for (hole, menu) in holes.iter_mut().zip(crate::anchor::open_menus(hwnd)) {
+        *hole = menu.offset(-origin.x, -origin.y);
+    }
     Some(Shift {
         area: found.anchor,
         by,
+        holes,
     })
 }
 

@@ -13,16 +13,18 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
-    VK_CONTROL, VK_F12, VK_MENU, VK_SHIFT,
+    VK_CONTROL, VK_F12, VK_LBUTTON, VK_MBUTTON, VK_MENU, VK_RBUTTON, VK_SHIFT, VK_XBUTTON1,
+    VK_XBUTTON2,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, HTCLIENT, IDC_ARROW, IDC_HAND, IDC_IBEAM, IDC_NO, IDC_SIZEALL, IDC_SIZENESW,
     IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IDC_WAIT, KillTimer, LoadCursorW, MSG, SetCursor,
     WHEEL_DELTA, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
     WM_MBUTTONDBLCLK, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_NCHITTEST, WM_POINTERDOWN, WM_POINTERHWHEEL, WM_POINTERUP, WM_POINTERUPDATE,
-    WM_POINTERWHEEL, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SYSKEYDOWN,
-    WM_SYSKEYUP, WM_TIMER, WM_XBUTTONDBLCLK, WM_XBUTTONDOWN, WM_XBUTTONUP, XBUTTON1,
+    WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_POINTERDOWN, WM_POINTERHWHEEL, WM_POINTERUP,
+    WM_POINTERUPDATE, WM_POINTERWHEEL, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP,
+    WM_SETCURSOR, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WM_XBUTTONDBLCLK, WM_XBUTTONDOWN,
+    WM_XBUTTONUP, XBUTTON1,
 };
 use windows::core::PCWSTR;
 
@@ -32,6 +34,7 @@ use egui::{
     CursorIcon, Event, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, TouchPhase, Vec2,
 };
 
+use crate::log::log;
 use crate::routing::{Button, Capture, Pointer, Route};
 use crate::window;
 
@@ -94,6 +97,15 @@ pub fn handle(hwnd: isize, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Handled 
     if msg == window::repaint_message() {
         window::on_repaint_message(hwnd);
         return Handled::taken(0);
+    }
+    if matches!(msg, WM_LBUTTONDOWN | WM_NCLBUTTONDOWN) {
+        log_title_press(hwnd, msg, wparam, lparam);
+    }
+    // A click may open or close a menu, which the member list moves around.
+    // Not keys: checking each frame while typing would load the app, and an
+    // open menu is watched anyway.
+    if matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN) {
+        crate::anchor::watch_menus();
     }
     if msg == WM_RBUTTONDOWN {
         // Before the app opens its menu: was it on a deleted message?
@@ -243,13 +255,71 @@ fn pointer_event(hwnd: isize, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Optio
     })
 }
 
+/// Logs a left press near the window's top, where the menu button is: which
+/// message it came as, whether it's over the overlay, and who has the
+/// press, to see where a click on the button went.
+fn log_title_press(hwnd: isize, msg: u32, wparam: WPARAM, lparam: LPARAM) {
+    let point = words(lparam);
+    let (x, y) = if msg == WM_NCLBUTTONDOWN {
+        to_client(hwnd, point)
+    } else {
+        point
+    };
+    let Some(owner) = window::with(hwnd, |w| w.router.owner()) else {
+        return;
+    };
+    // SAFETY: a plain call; a stale handle gives 0.
+    let dpi = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(HWND(hwnd as _)) }.max(96);
+    if y > 48 * dpi as i32 / 96 {
+        return;
+    }
+    let kind = if msg == WM_NCLBUTTONDOWN {
+        format!("non-client press (hit test {})", wparam.0)
+    } else {
+        "press".to_owned()
+    };
+    log!(
+        "title bar {kind} at ({x}, {y}): over the overlay {}, press already held by {owner:?}",
+        over_overlay(hwnd, x, y)
+    );
+}
+
+/// Whether the mouse button is down, as of the message being handled.
+fn button_down(button: Button) -> bool {
+    let key = match button {
+        Button::Left => VK_LBUTTON,
+        Button::Right => VK_RBUTTON,
+        Button::Middle => VK_MBUTTON,
+        Button::X1 => VK_XBUTTON1,
+        Button::X2 => VK_XBUTTON2,
+    };
+    // SAFETY: a plain call.
+    let state = unsafe { GetKeyState(key.0 as i32) };
+    state < 0
+}
+
 fn route(hwnd: isize, msg: u32, wparam: WPARAM, event: Pointer) -> Handled {
     let over = event
         .position()
         .is_some_and(|(x, y)| over_overlay(hwnd, x, y));
     let Some(outcome) = window::with(hwnd, |w| {
-        let outcome = w.router.handle(over, event);
         let mut fed = false;
+        // A press whose release Windows kept from the window is over. Mouse
+        // messages only: pen and touch don't set the mouse buttons' state.
+        let pointer = matches!(
+            msg,
+            WM_POINTERDOWN | WM_POINTERUP | WM_POINTERUPDATE | WM_POINTERWHEEL | WM_POINTERHWHEEL
+        );
+        if !pointer
+            && !matches!(event, Pointer::Up(..) | Pointer::Leave)
+            && w.router.sync(button_down)
+        {
+            // SAFETY: a plain call; the press that took capture is gone.
+            let _ = unsafe { ReleaseCapture() };
+            w.gui.push(Event::PointerGone);
+            fed = true;
+        }
+        let outcome = w.router.handle(over, event);
         if outcome.route == Route::Overlay
             && let Some(input) = egui_event(&w.gui, msg, wparam, event)
         {

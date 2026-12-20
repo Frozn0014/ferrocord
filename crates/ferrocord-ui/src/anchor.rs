@@ -21,7 +21,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::System::Com::{
@@ -31,9 +31,9 @@ use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomation2, IUIAutomationCacheRequest,
     IUIAutomationCondition, IUIAutomationElement, IUIAutomationTreeWalker, TreeScope_Children,
-    TreeScope_Descendants, UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId,
-    UIA_ButtonControlTypeId, UIA_ControlTypePropertyId, UIA_GroupControlTypeId,
-    UIA_ListControlTypeId, UIA_MenuControlTypeId, UIA_NamePropertyId,
+    TreeScope_Descendants, TreeScope_Subtree, UIA_AutomationIdPropertyId,
+    UIA_BoundingRectanglePropertyId, UIA_ButtonControlTypeId, UIA_ControlTypePropertyId,
+    UIA_GroupControlTypeId, UIA_ListControlTypeId, UIA_MenuControlTypeId, UIA_NamePropertyId,
 };
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
@@ -47,6 +47,16 @@ use crate::window;
 
 /// The least time between two looks.
 const MIN_INTERVAL: Duration = Duration::from_millis(200);
+/// How often to check for menus while one is open: each frame, so the
+/// member list moves back as soon as it goes. Cheap then: the tree holds
+/// only the menu.
+const MENU_POLL: Duration = Duration::from_millis(16);
+/// How often to check for one just after a click. Slower, as without a
+/// menu the search walks the whole tree, which keeps the app's UI thread
+/// busy (some 15 ms each time).
+const MENU_WAIT: Duration = Duration::from_millis(50);
+/// How long after a click menus are checked for.
+const MENU_WATCH: Duration = Duration::from_millis(700);
 /// How often to look when the app isn't presenting.
 const HEARTBEAT: Duration = Duration::from_secs(1);
 /// How long one UI Automation call may wait for the app's UI thread.
@@ -91,8 +101,11 @@ struct State {
     /// The deleted message kept on screen that the last right-click was on,
     /// so the menu it opens gets a row that clears it.
     menu_ghost: Option<String>,
-    /// The windows with a menu open, as last seen.
-    menus: BTreeMap<isize, bool>,
+    /// Where the menus open in each window are (a right-click's, say), in
+    /// screen pixels, as last seen.
+    menus: BTreeMap<isize, Vec<Rect>>,
+    /// Until when to check for menus each frame, after a click.
+    menu_watch: Option<Instant>,
 }
 
 static STATE: Mutex<State> = Mutex::new(State {
@@ -101,15 +114,18 @@ static STATE: Mutex<State> = Mutex::new(State {
     seen: BTreeMap::new(),
     menu_ghost: None,
     menus: BTreeMap::new(),
+    menu_watch: None,
 });
 
-/// Whether the window had a menu open (a right-click's, say) at the last
-/// look. The app draws menus where they fall, so the member list isn't
-/// moved while one is open, or a menu over it would be moved too.
-pub fn menu_open(hwnd: isize) -> bool {
+/// Where the window's open menus (a right-click's and its submenus) were
+/// at the last look, in screen pixels. The app draws menus where they
+/// fall, so the member list is moved around them, not with them.
+pub fn open_menus(hwnd: isize) -> Vec<Rect> {
     STATE
         .lock()
-        .is_ok_and(|s| s.menus.get(&hwnd).copied().unwrap_or(false))
+        .ok()
+        .and_then(|s| s.menus.get(&hwnd).cloned())
+        .unwrap_or_default()
 }
 
 /// What one look found in a window.
@@ -120,6 +136,9 @@ struct Look {
     seen: Option<Seen>,
     /// The channel whose messages are on screen, if any are.
     channel: Option<String>,
+    /// Where the open menus are (a submenu is a second one), in screen
+    /// pixels; empty if none is open.
+    menus: Vec<Rect>,
 }
 
 /// Called when the app's window got a right-click at `x`, `y` (screen
@@ -215,8 +234,16 @@ pub fn forget(hwnd: isize) {
 fn run() {
     let result = std::panic::catch_unwind(|| {
         let mut client = None;
+        let mut last_look: Option<Instant> = None;
         loop {
-            wait();
+            // While menus are watched the loop runs each frame, checking only
+            // for menus between the full looks.
+            let watched = watching_menus();
+            if watched {
+                std::thread::sleep(if any_menu() { MENU_POLL } else { MENU_WAIT });
+            } else {
+                wait();
+            }
             if !window::visible() {
                 continue;
             }
@@ -230,10 +257,23 @@ fn run() {
                 }
             }
             let client = client.as_ref().expect("made above");
+            // Watching, a full look still waits for the app to present and for
+            // its interval; otherwise `wait` saw to both.
+            let due =
+                !watched || (last_look.is_none_or(|t| t.elapsed() >= MIN_INTERVAL) && take_dirty());
             for hwnd in window::handles() {
-                look(client, hwnd);
+                if due {
+                    look(client, hwnd);
+                } else {
+                    check_menus(client, hwnd);
+                }
             }
-            std::thread::sleep(MIN_INTERVAL);
+            if due {
+                last_look = Some(Instant::now());
+            }
+            if !watching_menus() {
+                pause(MIN_INTERVAL.saturating_sub(last_look.map_or(MIN_INTERVAL, |t| t.elapsed())));
+            }
         }
     });
     if result.is_err() {
@@ -243,6 +283,64 @@ fn run() {
             state.seen.clear();
         }
         window::wake_all();
+    }
+}
+
+/// Checks for menus each frame for a while: a click may have opened or
+/// closed one.
+pub fn watch_menus() {
+    if let Ok(mut state) = STATE.lock() {
+        state.menu_watch = Some(Instant::now() + MENU_WATCH);
+        WAKE.notify_one();
+    }
+}
+
+/// Whether menus are checked for each frame: one is open, or a click was
+/// just made.
+fn watching_menus() -> bool {
+    STATE.lock().is_ok_and(|s| {
+        !s.menus.is_empty() || s.menu_watch.is_some_and(|until| Instant::now() < until)
+    })
+}
+
+/// Whether a menu is open in any window, as last seen.
+fn any_menu() -> bool {
+    STATE.lock().is_ok_and(|s| !s.menus.is_empty())
+}
+
+/// Takes the request for a look, if there is one.
+fn take_dirty() -> bool {
+    STATE.lock().is_ok_and(|mut s| std::mem::take(&mut s.dirty))
+}
+
+/// Sleeps for `time`, or less if menus come to be watched meanwhile.
+fn pause(time: Duration) {
+    let end = Instant::now() + time;
+    while Instant::now() < end && !watching_menus() {
+        std::thread::sleep(MENU_POLL.min(end - Instant::now()));
+    }
+}
+
+/// Checks only for menus in the window, and keeps what's found: quick
+/// enough to run each frame, so the member list moves around a menu as it
+/// opens and back as it closes.
+fn check_menus(client: &Client, hwnd: isize) {
+    // SAFETY: a plain COM call; a stale window fails with an error.
+    let menus = unsafe { client.uia.ElementFromHandle(HWND(hwnd as _)) }
+        .and_then(|root| client.covers(&root))
+        .unwrap_or_default();
+    let changed = STATE.lock().is_ok_and(|mut state| {
+        let old = if menus.is_empty() {
+            state.menus.remove(&hwnd)
+        } else {
+            state.menus.insert(hwnd, menus.clone())
+        };
+        old.unwrap_or_default() != menus
+    });
+    if changed {
+        window::post_repaint(hwnd);
+        // What the menu hid is in the tree again, or the menu's own row.
+        refresh();
     }
 }
 
@@ -266,6 +364,7 @@ fn look(client: &Client, hwnd: isize) {
         docks,
         seen,
         channel,
+        menus,
     } = match client.find(hwnd, menu_for_ghost) {
         Ok(found) => found,
         Err(e) => {
@@ -278,6 +377,7 @@ fn look(client: &Client, hwnd: isize) {
                 docks: Docks::new(),
                 seen: Some(Seen::default()),
                 channel: None,
+                menus: Vec::new(),
             }
         }
     };
@@ -286,8 +386,26 @@ fn look(client: &Client, hwnd: isize) {
     }
     let changed = STATE.lock().is_ok_and(|mut state| {
         // `seen` is held back while a menu is open.
-        let menu = seen.is_none();
-        let mut seen_changed = state.menus.insert(hwnd, menu).unwrap_or(false) != menu;
+        let menu_open = !menus.is_empty();
+        let old_menus = if menu_open {
+            state.menus.insert(hwnd, menus.clone())
+        } else {
+            state.menus.remove(&hwnd)
+        };
+        let mut seen_changed = old_menus.unwrap_or_default() != menus;
+        // And so are the docks: the tree shows only the menu, but the
+        // controls are still on screen. Those that come and go with the
+        // pointer go.
+        let mut docks = docks;
+        if menu_open && let Some(old) = state.found.get(&hwnd) {
+            for (&dock, found) in old {
+                let fleeting =
+                    matches!(dock.locate(), Locate::MessageActions | Locate::ContextMenu);
+                if !fleeting {
+                    docks.entry(dock).or_insert_with(|| found.clone());
+                }
+            }
+        }
         if let Some(seen) = seen {
             seen_changed |= state
                 .seen
@@ -321,6 +439,30 @@ fn look(client: &Client, hwnd: isize) {
     });
     if changed {
         window::post_repaint(hwnd);
+    }
+}
+
+/// Logs what a popup looks like in the tree (control type, id, bounds of
+/// the tree's top level), once for each new kind, to see what Phoenix
+/// shows.
+fn log_popups(described: &[String]) {
+    static SEEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let shape: Vec<String> = described
+        .iter()
+        .map(|d| {
+            d.split_once(" Rect")
+                .map_or(d.as_str(), |(kind, _)| kind)
+                .to_owned()
+        })
+        .collect();
+    let key = shape.join(" | ");
+    let Ok(mut seen) = SEEN.lock() else { return };
+    if !seen.contains(&key) {
+        log!(
+            "a popup covers the app; the tree's top level: {}",
+            described.join(" | ")
+        );
+        seen.push(key);
     }
 }
 
@@ -617,6 +759,18 @@ impl Client {
                     docks,
                     seen: None,
                     channel: None,
+                    menus: self.menus(&root)?,
+                });
+            }
+            // Other popups (a profile card, say) do the same: the pane holding
+            // the app leaves the tree while one is open.
+            let popups = self.covering_popups(&root)?;
+            if !popups.is_empty() {
+                return Ok(Look {
+                    docks,
+                    seen: None,
+                    channel: None,
+                    menus: popups,
                 });
             }
             // The toolbars over messages, each with its message's bounds, and
@@ -719,6 +873,7 @@ impl Client {
                 docks,
                 seen: Some(seen),
                 channel: self.channel_on_screen(&root, &walker).ok().flatten(),
+                menus: Vec::new(),
             })
         }
     }
@@ -726,6 +881,98 @@ impl Client {
     /// Whether `menu` is the one a right-click on a message opens: its
     /// items' `AutomationId`s end in `-root-reply`, `-root-copy-text` and
     /// so on.
+    /// Where each open menu is, from the menu and everything in it: its own
+    /// bounds can stop short of its last rows. Its faint shadow is left out:
+    /// the list unmoved beside a menu shows as a seam, which is worse.
+    fn menus(&self, root: &IUIAutomationElement) -> Result<Vec<Rect>> {
+        // SAFETY: plain COM calls; a stale element fails with an error.
+        unsafe {
+            let menus = root.FindAllBuildCache(TreeScope_Descendants, &self.menu, &self.cache)?;
+            let mut found = Vec::new();
+            for i in 0..menus.Length()? {
+                let menu = menus.GetElement(i)?;
+                let parts =
+                    menu.FindAllBuildCache(TreeScope_Subtree, &self.everything, &self.cache)?;
+                let mut whole: Option<Rect> = None;
+                for j in 0..parts.Length()? {
+                    let part = bounds(&parts.GetElement(j)?)?;
+                    if part.is_tiny() {
+                        continue;
+                    }
+                    whole = Some(whole.map_or(part, |w| w.union(&part)));
+                }
+                if let Some(whole) = whole {
+                    found.push(whole);
+                }
+            }
+            Ok(found)
+        }
+    }
+
+    /// What covers the app now, as [`Client::menus`] gives for menus: the open
+    /// menus, or else, while the pane holding the app is gone from the tree,
+    /// the popup that took its place (a profile card, say). Empty when
+    /// nothing does.
+    fn covers(&self, root: &IUIAutomationElement) -> Result<Vec<Rect>> {
+        let menus = self.menus(root)?;
+        if !menus.is_empty() {
+            return Ok(menus);
+        }
+        self.covering_popups(root)
+    }
+
+    /// The popups covering the app, if the pane holding it is gone from the
+    /// tree; empty if it's there. Quick: it looks only at the top level.
+    fn covering_popups(&self, root: &IUIAutomationElement) -> Result<Vec<Rect>> {
+        // SAFETY: a plain COM call; a stale element fails with an error.
+        let workspace =
+            unsafe { root.FindFirstBuildCache(TreeScope_Children, &self.workspace, &self.cache) };
+        if workspace.is_ok() {
+            return Ok(Vec::new());
+        }
+        self.popups(root)
+    }
+
+    /// Where the window's popups are, while one is open: the tree then holds
+    /// only them. Ones as big as the window are skipped, unless that's all
+    /// there is, so the member list isn't left unmoved for a mere wrapper.
+    fn popups(&self, root: &IUIAutomationElement) -> Result<Vec<Rect>> {
+        // SAFETY: plain COM calls; a stale element fails with an error.
+        unsafe {
+            let window = root.CurrentBoundingRectangle()?;
+            let window = Rect {
+                left: window.left,
+                top: window.top,
+                right: window.right,
+                bottom: window.bottom,
+            };
+            let children =
+                root.FindAllBuildCache(TreeScope_Children, &self.everything, &self.cache)?;
+            let mut all = Vec::new();
+            let mut described = Vec::new();
+            for i in 0..children.Length()? {
+                let child = children.GetElement(i)?;
+                let r = bounds(&child)?;
+                described.push(format!(
+                    "{} {:?} {r:?}",
+                    child.CachedControlType()?.0,
+                    String::from_utf16_lossy(&child.CachedAutomationId()?)
+                ));
+                if !r.is_tiny() {
+                    all.push(r);
+                }
+            }
+            log_popups(&described);
+            let full = |r: &Rect| {
+                r.intersect(&window).is_some_and(|i| {
+                    i.width() * 10 >= window.width() * 9 && i.height() * 10 >= window.height() * 9
+                })
+            };
+            let small: Vec<Rect> = all.iter().filter(|r| !full(r)).copied().collect();
+            Ok(if small.is_empty() { all } else { small })
+        }
+    }
+
     fn is_message_menu(&self, menu: &IUIAutomationElement) -> Result<bool> {
         // SAFETY: plain COM calls; a stale element fails with an error.
         unsafe {

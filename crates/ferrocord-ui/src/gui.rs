@@ -162,6 +162,13 @@ impl Gui {
             .entry(ViewportId::ROOT)
             .or_default()
             .native_pixels_per_point = Some(pixels_per_point);
+        let features = crate::config::features();
+        if !features.logged_messages() {
+            MESSAGES_OPEN.set(false);
+        }
+        if !features.edit_pencils() {
+            EDIT_HISTORY.set(None);
+        }
         let mut output = self.ctx.run_pass(input, |ctx| {
             keyword_bars(ctx, &marks.keywords);
             edited_marks(ctx, &marks.edited);
@@ -691,16 +698,60 @@ fn messages_button(ctx: &Context, rect: Rect) {
     );
 }
 
-/// Three stacked bars, the usual menu sign, in the middle of `button`.
+/// The menu button's icon: the logo, full colour while lit.
 fn menu_icon(painter: &egui::Painter, button: Rect, color: Color32) {
-    let s = button.height() * 0.6;
-    let c = button.center();
-    let stroke = egui::Stroke::new((s / 9.0).max(1.0), color);
-    for dy in [-0.3, 0.0, 0.3] {
-        let y = c.y + dy * s;
-        painter.line_segment(
-            [Pos2::new(c.x - 0.4 * s, y), Pos2::new(c.x + 0.4 * s, y)],
-            stroke,
+    logo(painter, button, color == ICON_HOVER);
+}
+
+/// Ferrocord's logo, the steel nut of `crates/ferrocord/assets/icon.svg`,
+/// in the middle of `button`: a hexagon, lighter above its middle, with a
+/// white F. Drawn from the SVG's own coordinates (196 by 224) rather than
+/// loaded, so it's sharp at any scale. A little faded unless `lit`, like
+/// the app's own title bar buttons.
+fn logo(painter: &egui::Painter, button: Rect, lit: bool) {
+    const SIZE: Vec2 = Vec2::new(196.0, 224.0);
+    const LIGHT: Color32 = Color32::from_rgb(0xc2, 0x54, 0x1b);
+    const DARK: Color32 = Color32::from_rgb(0xa9, 0x47, 0x18);
+    let scale = button.height() * 0.72 / SIZE.y;
+    let origin = button.center() - SIZE * scale / 2.0;
+    let at = |x: f32, y: f32| origin + Vec2::new(x, y) * scale;
+    let fade = |c: Color32| if lit { c } else { c.gamma_multiply(0.85) };
+    let none = egui::Stroke::NONE;
+    let hexagon = [
+        (98.0, 0.0),
+        (196.0, 56.0),
+        (196.0, 168.0),
+        (98.0, 224.0),
+        (0.0, 168.0),
+        (0.0, 56.0),
+    ];
+    painter.add(egui::Shape::convex_polygon(
+        hexagon.iter().map(|&(x, y)| at(x, y)).collect(),
+        fade(LIGHT),
+        none,
+    ));
+    let lower = [
+        (0.0, 112.0),
+        (196.0, 112.0),
+        (196.0, 168.0),
+        (98.0, 224.0),
+        (0.0, 168.0),
+    ];
+    painter.add(egui::Shape::convex_polygon(
+        lower.iter().map(|&(x, y)| at(x, y)).collect(),
+        fade(DARK),
+        none,
+    ));
+    // The F: its stem, top bar and middle bar.
+    for (x0, y0, x1, y1) in [
+        (58.0, 60.0, 90.0, 164.0),
+        (58.0, 60.0, 140.0, 90.0),
+        (90.0, 102.0, 130.0, 130.0),
+    ] {
+        painter.rect_filled(
+            Rect::from_min_max(at(x0, y0), at(x1, y1)),
+            0.0,
+            fade(Color32::WHITE),
         );
     }
 }
@@ -882,6 +933,23 @@ fn plugin_list(ui: &mut egui::Ui, switches: &mut Switches) {
                 }
             }
         });
+    ui.add_space(4.0);
+    ui.separator();
+    ui.label("Overlay");
+    ui.add_space(2.0);
+    let features = config::features();
+    for &(key, label, description) in config::UI_SWITCHES {
+        let mut on = features.ui_switch(key);
+        if ui
+            .checkbox(&mut on, label)
+            .on_hover_text(description)
+            .changed()
+            && let Err(e) = config::set_ui_switch(key, on)
+        {
+            switches.error = Some(e);
+        }
+    }
+    ui.small("Deleted-message, edit-history and keyword marks follow their plugins.");
     ui.add_space(4.0);
     ui.separator();
     ui.small("Changes reach the running proxy within two seconds.");

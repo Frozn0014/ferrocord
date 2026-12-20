@@ -10,9 +10,11 @@
 //! it, so a click lands on the member drawn under it. The list's bottom
 //! rows are pushed out of view; scrolling brings them up.
 //!
-//! The app draws its menus where they fall, so while one is open the list
-//! isn't moved (`anchor::menu_open`); nor while the overlay is hidden, the
-//! counts aren't known, or the copy can't be read.
+//! The app draws its menus where they fall, so each menu open over the list
+//! (`anchor::open_menus`) is left out of the move, and keeps its input; the
+//! band under it, whose rows the menu hides, gets the background. The
+//! list isn't moved while the overlay is hidden, the counts aren't known,
+//! or the copy can't be read.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -23,7 +25,7 @@ use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::IDXGIKeyedMutex;
 use windows::core::{Interface, Result, s};
 
-use crate::dock::{Rect, Shift};
+use crate::dock::{MAX_HOLES, Rect, Shift};
 use crate::log::log;
 use crate::mirror::{self, Shared};
 use crate::render::{blob, compile, context_state};
@@ -39,6 +41,9 @@ cbuffer Shift : register(b0) {
     int4 area;
     int by;
     int inset;
+    int2 unused;
+    // Menus over the list, left as the app drew them; unused ones empty.
+    int4 holes[4];
 };
 Texture2D frame : register(t0);
 
@@ -52,9 +57,18 @@ float4 ps(float4 pos : SV_POSITION) : SV_TARGET {
     int2 p = int2(pos.xy);
     // The target starts clear, so a discarded pixel shows the app.
     if (p.x < area.x || p.y < area.y || p.x >= area.z || p.y >= area.w) discard;
+    int2 from = int2(p.x, p.y - by);
+    bool from_menu = false;
+    for (int i = 0; i < 4; i++) {
+        int4 h = holes[i];
+        if (p.x >= h.x && p.y >= h.y && p.x < h.z && p.y < h.w) discard;
+        from_menu = from_menu || (from.x >= h.x && from.y >= h.y && from.x < h.z && from.y < h.w);
+    }
     // The copy is premultiplied, like the target, so it's drawn as it is.
-    if (p.y < area.y + by) return frame.Load(int3(area.x + inset, area.y + inset, 0));
-    return frame.Load(int3(p.x, p.y - by, 0));
+    // The gap, and the band under a menu whose list rows the menu hid, get
+    // the list's background rather than the menu again.
+    if (p.y < area.y + by || from_menu) return frame.Load(int3(area.x + inset, area.y + inset, 0));
+    return frame.Load(int3(from, 0));
 }
 ";
 
@@ -145,7 +159,7 @@ impl ShiftPass {
             let mut constants = None;
             device.CreateBuffer(
                 &D3D11_BUFFER_DESC {
-                    ByteWidth: 32,
+                    ByteWidth: 32 + 16 * MAX_HOLES as u32,
                     Usage: D3D11_USAGE_DEFAULT,
                     BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
                     ..Default::default()
@@ -192,7 +206,7 @@ impl ShiftPass {
             return false;
         };
         let a = shift.area;
-        let constants: [i32; 8] = [
+        let mut constants = vec![
             a.left,
             a.top,
             a.right,
@@ -202,6 +216,9 @@ impl ShiftPass {
             0,
             0,
         ];
+        for h in shift.holes {
+            constants.extend([h.left, h.top, h.right, h.bottom]);
+        }
         // SAFETY: as in `tint::Tint::draw`: our state object gives a default
         // pipeline and swapping the previous one back restores it. Every
         // object belongs to our device, and the buffer was made exactly the

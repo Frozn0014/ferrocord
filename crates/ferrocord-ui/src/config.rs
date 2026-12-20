@@ -89,12 +89,140 @@ impl Switches {
         match set_plugin(&self.path, name, on) {
             Ok(()) => {
                 self.listed.insert(name.to_owned(), on.into());
+                forget_features();
                 self.modified = modified(&self.path);
                 self.error = None;
             }
             Err(e) => self.error = Some(e),
         }
     }
+}
+
+/// Which of the overlay's features show: those that belong to a plugin only
+/// while it's on, the rest by their own switch under `[ui]`. Anything the
+/// file doesn't say is on, as with plugins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Features {
+    pub message_logger: bool,
+    pub revive_deleted: bool,
+    pub edit_history: bool,
+    pub keyword_logger: bool,
+    /// `[ui] member_counts`: the counts above the member list.
+    pub member_counts: bool,
+    /// `[ui] typing_button`: the SilentTyping switch in the message box.
+    pub typing_button: bool,
+}
+
+/// The overlay's own switches: `[ui]` key, label and description, in menu
+/// order.
+pub const UI_SWITCHES: &[(&str, &str, &str)] = &[
+    (
+        "member_counts",
+        "Member counts",
+        "online, total and in-voice members above the member list",
+    ),
+    (
+        "typing_button",
+        "Typing button",
+        "the SilentTyping switch in the message box",
+    ),
+];
+
+impl Default for Features {
+    fn default() -> Self {
+        Features::from_doc(&toml::Table::new())
+    }
+}
+
+impl Features {
+    fn from_doc(doc: &toml::Table) -> Self {
+        let on = |table: &str, key: &str| {
+            doc.get(table)
+                .and_then(|t| t.get(key))
+                .and_then(toml::Value::as_bool)
+                != Some(false)
+        };
+        Features {
+            message_logger: on("plugins", "MessageLogger"),
+            revive_deleted: on("plugins", "ReviveDeleted"),
+            edit_history: on("plugins", "EditHistory"),
+            keyword_logger: on("plugins", "KeywordLogger"),
+            member_counts: on("ui", "member_counts"),
+            typing_button: on("ui", "typing_button"),
+        }
+    }
+
+    /// One of [`UI_SWITCHES`] by its key.
+    pub fn ui_switch(&self, key: &str) -> bool {
+        match key {
+            "member_counts" => self.member_counts,
+            "typing_button" => self.typing_button,
+            _ => true,
+        }
+    }
+
+    /// The deleted and edited messages panel.
+    pub fn logged_messages(&self) -> bool {
+        self.message_logger
+    }
+
+    /// The pencils by "(edited)" that open a message's earlier versions.
+    /// EditHistory keeps nothing without MessageLogger.
+    pub fn edit_pencils(&self) -> bool {
+        self.message_logger && self.edit_history
+    }
+
+    /// Deleted messages kept on screen: their red text and clear buttons.
+    /// ReviveDeleted keeps nothing without MessageLogger.
+    pub fn kept_deleted(&self) -> bool {
+        self.message_logger && self.revive_deleted
+    }
+}
+
+/// The file as last read for [`features`]: when it was checked, its
+/// modification time then, and what it said.
+static FEATURES: Mutex<Option<(std::time::Instant, Option<SystemTime>, Features)>> =
+    Mutex::new(None);
+/// How often [`features`] looks at the file again: it's asked every frame.
+const FEATURES_CHECK: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Which features show now, reread when the file changes. Everything is on
+/// if the file is missing, can't be found or doesn't parse.
+pub fn features() -> Features {
+    let Some(path) = default_path() else {
+        return Features::default();
+    };
+    let mut cached = FEATURES.lock().unwrap_or_else(|e| e.into_inner());
+    let now = std::time::Instant::now();
+    if let Some((checked, _, features)) = *cached
+        && now.duration_since(checked) < FEATURES_CHECK
+    {
+        return features;
+    }
+    let stamp = modified(&path);
+    let features = match *cached {
+        Some((_, seen, features)) if seen == stamp => features,
+        _ => read(&path)
+            .map(|doc| Features::from_doc(&doc))
+            .unwrap_or_default(),
+    };
+    *cached = Some((now, stamp, features));
+    features
+}
+
+/// Turns one of the overlay's own switches on or off: `[ui] key = on`.
+pub fn set_ui_switch(key: &str, on: bool) -> Result<(), String> {
+    let path = default_path().ok_or("couldn't find Ferrocord's config folder")?;
+    update(&path, |doc| {
+        table(doc, "ui").insert(key.to_owned(), on.into());
+    })?;
+    forget_features();
+    Ok(())
+}
+
+/// Makes the next [`features`] read the file, after a write.
+pub fn forget_features() {
+    *FEATURES.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 pub fn modified(path: &Path) -> Option<SystemTime> {
@@ -198,6 +326,34 @@ mod tests {
         assert!(s.error.is_some());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "not [valid");
         std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn features_follow_their_plugins_and_switches() {
+        assert_eq!(
+            Features::default(),
+            Features {
+                message_logger: true,
+                revive_deleted: true,
+                edit_history: true,
+                keyword_logger: true,
+                member_counts: true,
+                typing_button: true,
+            }
+        );
+        let doc: toml::Table = toml::from_str(
+            "[plugins]\nMessageLogger = false\nKeywordLogger = false\n[ui]\nmember_counts = false\n",
+        )
+        .unwrap();
+        let f = Features::from_doc(&doc);
+        assert!(!f.logged_messages() && !f.kept_deleted() && !f.keyword_logger);
+        assert!(!f.ui_switch("member_counts") && f.ui_switch("typing_button"));
+        let doc: toml::Table = toml::from_str("[plugins]\nReviveDeleted = false\n").unwrap();
+        let f = Features::from_doc(&doc);
+        assert!(f.logged_messages() && !f.kept_deleted());
+        let doc: toml::Table = toml::from_str("[plugins]\nEditHistory = false\n").unwrap();
+        let f = Features::from_doc(&doc);
+        assert!(f.logged_messages() && !f.edit_pencils() && f.kept_deleted());
     }
 
     #[test]

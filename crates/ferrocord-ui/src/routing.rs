@@ -116,9 +116,39 @@ pub struct Router {
 }
 
 impl Router {
+    /// Who the press in progress belongs to, if one is.
+    pub fn owner(&self) -> Option<Route> {
+        self.owner
+    }
+
     /// Whether the overlay owns the press in progress.
     pub fn overlay_pressed(&self) -> bool {
         self.owner == Some(Route::Overlay)
+    }
+
+    /// Drops buttons the press thinks are down but aren't (`down` says which
+    /// are), and the press with them when none is left. Windows can keep a
+    /// release from the window: dragging the title bar runs its own move
+    /// loop, which takes it. Without this the app would keep a press that
+    /// ended, and get every event, the overlay's clicks too, until the next
+    /// full click. Not for releases, which come once the button is up.
+    /// Returns whether a press the overlay owned was dropped.
+    pub fn sync(&mut self, down: impl Fn(Button) -> bool) -> bool {
+        for button in [
+            Button::Left,
+            Button::Right,
+            Button::Middle,
+            Button::X1,
+            Button::X2,
+        ] {
+            if !down(button) {
+                self.pressed &= !button.bit();
+            }
+        }
+        if self.pressed != 0 {
+            return false;
+        }
+        self.owner.take() == Some(Route::Overlay)
     }
 
     /// The overlay was hidden. Returns whether it must be told the pointer
@@ -203,6 +233,34 @@ mod tests {
 
     fn run(router: &mut Router, event: Pointer) -> Outcome {
         router.handle(over(event), event)
+    }
+
+    #[test]
+    fn a_press_whose_release_went_elsewhere_is_dropped() {
+        let mut r = Router::default();
+        // A press in the app (a title bar drag) whose release Windows kept.
+        assert_eq!(
+            r.handle(false, Pointer::Down(Button::Left, OFF.0, OFF.1))
+                .route,
+            Route::App
+        );
+        // Without a sync the overlay's click would go to the app.
+        assert!(!r.sync(|_| false));
+        assert_eq!(
+            r.handle(true, Pointer::Down(Button::Left, ON.0, ON.1))
+                .route,
+            Route::Overlay
+        );
+        assert_eq!(
+            r.handle(true, Pointer::Up(Button::Left, ON.0, ON.1)).route,
+            Route::Overlay
+        );
+        // A press still held is kept, and the overlay hears when it loses one.
+        r.handle(true, Pointer::Down(Button::Right, ON.0, ON.1));
+        assert!(!r.sync(|b| b == Button::Right));
+        assert!(r.overlay_pressed());
+        assert!(r.sync(|_| false));
+        assert!(!r.overlay_pressed());
     }
 
     #[test]

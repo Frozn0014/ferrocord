@@ -57,6 +57,16 @@ impl Rect {
         self.width() <= 1 || self.height() <= 1
     }
 
+    /// The smallest rectangle holding both.
+    pub fn union(&self, other: &Rect) -> Rect {
+        Rect {
+            left: self.left.min(other.left),
+            top: self.top.min(other.top),
+            right: self.right.max(other.right),
+            bottom: self.bottom.max(other.bottom),
+        }
+    }
+
     /// The part inside both, if any.
     pub fn intersect(&self, other: &Rect) -> Option<Rect> {
         let r = Rect {
@@ -362,6 +372,9 @@ pub fn ghost_areas(contents: &[Rect], list: Option<Rect>, toolbars: &[Rect]) -> 
     areas
 }
 
+/// The most menus left in place at once: a menu and its submenus.
+pub const MAX_HOLES: usize = 4;
+
 /// A part of the app drawn again `by` pixels lower (`shift`), opening a gap
 /// at its top for the overlay: the member list, moved down to make room
 /// for the member counts. The part's bottom `by` pixels are pushed out.
@@ -370,17 +383,21 @@ pub struct Shift {
     /// Where the app drew the part, in client pixels.
     pub area: Rect,
     pub by: i32,
+    /// Menus the app opened over the part, in client pixels: left where the
+    /// app drew them, so they show and take input as the app placed them.
+    /// Unused ones are empty.
+    pub holes: [Rect; MAX_HOLES],
 }
 
 impl Shift {
     /// Where the app drew what's shown at `x`, `y` (client pixels), for
     /// the app's pointer input: moved up inside the part, kept below its
     /// top (the gap is the overlay's, but a drag can cross it). `None`
-    /// outside the part, where nothing moved.
+    /// outside the part or in its hole, where nothing moved.
     pub fn app_point(self, x: i32, y: i32) -> Option<(i32, i32)> {
-        let a = &self.area;
-        (a.left <= x && x < a.right && a.top <= y && y < a.bottom)
-            .then(|| (x, (y - self.by).max(a.top)))
+        let inside = |r: &Rect| r.left <= x && x < r.right && r.top <= y && y < r.bottom;
+        (inside(&self.area) && !self.holes.iter().any(inside))
+            .then(|| (x, (y - self.by).max(self.area.top)))
     }
 }
 
@@ -509,6 +526,7 @@ mod tests {
         let shift = Shift {
             area: Rect::new(100, 50, 200, 400),
             by: 28,
+            holes: [Rect::default(); MAX_HOLES],
         };
         // A member drawn at y 130 is where the app drew it, at 102.
         assert_eq!(shift.app_point(150, 130), Some((150, 102)));
@@ -520,6 +538,19 @@ mod tests {
         assert_eq!(shift.app_point(99, 130), None);
         assert_eq!(shift.app_point(150, 450), None);
         assert_eq!(shift.app_point(150, 49), None);
+        // A menu over the list keeps its place, and its input.
+        let shift = Shift {
+            holes: [
+                Rect::new(120, 200, 100, 80),
+                Rect::new(10, 300, 150, 40),
+                Rect::default(),
+                Rect::default(),
+            ],
+            ..shift
+        };
+        assert_eq!(shift.app_point(150, 230), None);
+        assert_eq!(shift.app_point(150, 320), None);
+        assert_eq!(shift.app_point(150, 130), Some((150, 102)));
     }
 
     #[test]

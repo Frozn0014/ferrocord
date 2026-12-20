@@ -33,6 +33,17 @@ pub fn command(
     real_build: bool,
 ) -> Result<Command> {
     let mut cmd = match args.split_first() {
+        // A Discord shortcut (which `install` wraps) runs a launcher stub, which
+        // starts the build and exits; the overlay has to go into the build.
+        Some((prog, rest))
+            if real_build
+                && let Some(build) =
+                    launcher_build(std::path::Path::new(prog), &local_app_data()) =>
+        {
+            let mut c = Command::new(build);
+            c.args(build_args(rest));
+            c
+        }
         Some((prog, rest)) => {
             let mut c = Command::new(prog);
             c.args(rest);
@@ -202,7 +213,12 @@ fn inject(pid: u32) -> Result<()> {
             process,
             std::ptr::null(),
             0,
-            Some(std::mem::transmute(load)),
+            // LoadLibraryA takes one pointer and returns a handle, so it runs
+            // as a thread start routine with the path as its argument.
+            Some(std::mem::transmute::<
+                unsafe extern "system" fn() -> isize,
+                unsafe extern "system" fn(*mut std::ffi::c_void) -> u32,
+            >(load)),
             remote,
             0,
             std::ptr::null_mut(),
@@ -305,20 +321,18 @@ fn resume_primary_thread(pid: u32) -> Result<()> {
 ///
 /// The overlay, though, has to be loaded into the process that draws the
 /// window, and the stub exits once the build is started. So with `real_build`
-/// this starts the newest `phoenix-<version>` build directly when there is
-/// one. shortcut: that skips the stub's update check; Discord still updates
+/// this starts the Phoenix build directly when there is one: the one the
+/// stub would start (see [`phoenix_build`]). shortcut: that skips the stub's update check; Discord still updates
 /// when started any other way.
 #[cfg(windows)]
 fn detect(channel: Option<&str>, real_build: bool) -> Result<Command> {
-    let local = std::env::var_os("LOCALAPPDATA")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_default();
+    let local = local_app_data();
     for (ch, dir, exe) in CLIENTS {
         if channel.is_some_and(|want| want != ch) {
             continue;
         }
         let root = local.join(dir);
-        if real_build && let Some(build) = newest_phoenix_build(&root, exe) {
+        if real_build && let Some(build) = phoenix_build(&root, exe) {
             return Ok(Command::new(build));
         }
         let stub = root.join(exe);
@@ -331,6 +345,69 @@ fn detect(channel: Option<&str>, real_build: bool) -> Result<Command> {
         "no {which} Discord found under %LOCALAPPDATA%; pass the command: \
          ferrocord launch -- C:\\path\\to\\Discord.exe"
     )
+}
+
+/// `%LOCALAPPDATA%`, where Discord's channels are installed.
+fn local_app_data() -> std::path::PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_default()
+}
+
+/// The Phoenix build to start in place of `prog`, if `prog` is a channel's
+/// launcher stub or its `Update.exe` under `local` and the channel runs
+/// Phoenix (`launcher_settings.toml` says so): see [`phoenix_build`].
+fn launcher_build(prog: &std::path::Path, local: &std::path::Path) -> Option<std::path::PathBuf> {
+    let same = |a: &std::path::Path, b: &std::path::Path| {
+        let norm = |p: &std::path::Path| p.to_string_lossy().replace('/', "\\").to_lowercase();
+        norm(a) == norm(b)
+    };
+    CLIENTS.iter().find_map(|(_, dir, exe)| {
+        let root = local.join(dir);
+        let launcher = same(prog, &root.join(exe)) || same(prog, &root.join("Update.exe"));
+        let phoenix = std::fs::read_to_string(root.join("launcher_settings.toml"))
+            .is_ok_and(|s| s.contains("phoenix"));
+        (launcher && phoenix)
+            .then(|| phoenix_build(&root, exe))
+            .flatten()
+    })
+}
+
+/// A launcher's arguments as the build takes them: `--processStart <exe>`
+/// is for `Update.exe` and dropped, and `--process-start-args "<args>"`
+/// becomes those arguments.
+fn build_args(args: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--processStart" => {
+                args.next();
+            }
+            "--process-start-args" => {
+                out.extend(
+                    args.next()
+                        .into_iter()
+                        .flat_map(|a| a.split_whitespace().map(str::to_owned)),
+                );
+            }
+            _ => out.push(arg.clone()),
+        }
+    }
+    out
+}
+
+/// The Phoenix build the channel's launcher would start: the version its
+/// updater wrote to `install-state\phoenix.toml` (`next`), or failing that
+/// the newest build there is.
+fn phoenix_build(root: &std::path::Path, exe: &str) -> Option<std::path::PathBuf> {
+    std::fs::read_to_string(root.join("install-state").join("phoenix.toml"))
+        .ok()
+        .and_then(|text| text.parse::<toml::Table>().ok())
+        .and_then(|state| Some(state.get("next")?.as_str()?.to_owned()))
+        .map(|version| root.join(format!("phoenix-{version}")).join(exe))
+        .filter(|path| path.is_file())
+        .or_else(|| newest_phoenix_build(root, exe))
 }
 
 /// `<root>\phoenix-<version>\<exe>` for the highest version that has the exe
@@ -390,6 +467,81 @@ mod tests {
             k == "HTTPS_PROXY" && v.is_some_and(|v| v.to_string_lossy() == "http://127.0.0.1:8080")
         });
         assert!(https_set);
+    }
+
+    #[test]
+    fn launcher_stubs_give_way_to_the_build_they_start() {
+        let local = std::env::temp_dir().join(format!("ferrocord-stub-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&local);
+        let root = local.join("DiscordCanary");
+        for dir in ["phoenix-2.0.5", "phoenix-2.0.9", "install-state"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        for dir in ["phoenix-2.0.5", "phoenix-2.0.9"] {
+            std::fs::write(root.join(dir).join("DiscordCanary.exe"), b"").unwrap();
+        }
+        let stub = root.join("DiscordCanary.exe");
+        // Not Phoenix (the legacy app): the stub runs as given.
+        std::fs::write(
+            root.join("launcher_settings.toml"),
+            "distribution = \"app\"\n",
+        )
+        .unwrap();
+        assert_eq!(launcher_build(&stub, &local), None);
+        std::fs::write(
+            root.join("launcher_settings.toml"),
+            "distribution = \"phoenix\"\n",
+        )
+        .unwrap();
+        // No install state: the newest build.
+        let newest = root.join("phoenix-2.0.9").join("DiscordCanary.exe");
+        assert_eq!(launcher_build(&stub, &local), Some(newest.clone()));
+        // The updater's choice wins, by Update.exe too, whatever the case.
+        std::fs::write(
+            root.join("install-state").join("phoenix.toml"),
+            "next = \"2.0.5\"\n",
+        )
+        .unwrap();
+        let chosen = root.join("phoenix-2.0.5").join("DiscordCanary.exe");
+        assert_eq!(launcher_build(&stub, &local), Some(chosen.clone()));
+        let update =
+            std::path::PathBuf::from(root.join("Update.exe").to_string_lossy().to_uppercase());
+        assert_eq!(launcher_build(&update, &local), Some(chosen));
+        // A chosen build that isn't there yet: the newest that is.
+        std::fs::write(
+            root.join("install-state").join("phoenix.toml"),
+            "next = \"2.0.7\"\n",
+        )
+        .unwrap();
+        assert_eq!(launcher_build(&stub, &local), Some(newest));
+        // Anything else runs as given.
+        assert_eq!(
+            launcher_build(
+                &root.join("phoenix-2.0.9").join("DiscordCanary.exe"),
+                &local
+            ),
+            None
+        );
+        std::fs::remove_dir_all(&local).unwrap();
+    }
+
+    #[test]
+    fn launcher_arguments_become_the_build_arguments() {
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            build_args(&args(&["--processStart", "DiscordCanary.exe"])),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            build_args(&args(&[
+                "--processStart",
+                "Discord.exe",
+                "--process-start-args",
+                "--start-minimized -m"
+            ])),
+            args(&["--start-minimized", "-m"])
+        );
+        assert_eq!(build_args(&args(&["-m"])), args(&["-m"]));
     }
 
     #[test]

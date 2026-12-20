@@ -11,8 +11,13 @@
 //! once, on its own thread; until it's done, or if Discord stops building in
 //! gg sans, egui's own fonts are used.
 
+// Only Windows code loads the font; the tests use the parsing everywhere.
+#![cfg_attr(not(windows), allow(dead_code))]
+
+#[cfg(windows)]
 use std::sync::OnceLock;
 
+#[cfg(windows)]
 use crate::log::log;
 
 /// The family looked for, as its name table gives it.
@@ -31,14 +36,17 @@ pub struct Face {
     pub italic: bool,
 }
 
+#[cfg(windows)]
 static FOUND: OnceLock<Option<&'static [u8]>> = OnceLock::new();
 
 /// The font to use, once the search is done and if it found one.
+#[cfg(windows)]
 pub fn discord() -> Option<&'static [u8]> {
     FOUND.get().copied().flatten()
 }
 
 /// Starts looking for the font, once.
+#[cfg(windows)]
 pub fn load() {
     static STARTED: OnceLock<()> = OnceLock::new();
     if STARTED.set(()).is_err() {
@@ -73,11 +81,6 @@ fn search() -> Option<&'static [u8]> {
     let (section, face) = pick(faces.iter().map(|(s, f)| (*s, f)), FAMILY, WEIGHT)?;
     log!("drawing text in {} {}", face.family, face.subfamily);
     Some(&section[face.start..face.start + face.len])
-}
-
-#[cfg(not(windows))]
-fn search() -> Option<&'static [u8]> {
-    None
 }
 
 /// The upright face of `family` with the weight nearest `weight`.
