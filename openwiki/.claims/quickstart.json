@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:746d0a3e01aa91b8d32afd0670b2b3235d23448fa4f7fdd3d4e00c19113e1803",
+  "claims": [
+    {
+      "id": "claim_a11f4e72e89340dc984037aaf1bf601c",
+      "statement": "The Cargo workspace includes every crate under crates/*.",
+      "evidence": [
+        {
+          "resource": "repo://Cargo.toml#L1-L3",
+          "version": "repo-lines-v1:sha256:50943ceb42100f600857865525cf6be814a7587e2a453a6b64c35dfc6ff69304:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZWEzYzIzOWRkMGYyMTU0ZDc5NWMzOTlhMjdlZGI5Y2MzNGM0YmQ0M2Q5Mzk5MTY3NmEyMWRiMWQwYWMyNjk4ZCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZDdiMDA3NzdiYzQwY2JiZmE0YWNjNDA4N2FjNWRjOWZiZTYwZjM0MjEyMDI1Mjc5ZjJhZGVjODVlY2IwOTBlNSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjAsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZTNiMGM0NDI5OGZjMWMxNDlhZmJmNGM4OTk2ZmI5MjQyN2FlNDFlNDY0OWI5MzRjYTQ5NTk5MWI3ODUyYjg1NSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjAsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZTNiMGM0NDI5OGZjMWMxNDlhZmJmNGM4OTk2ZmI5MjQyN2FlNDFlNDY0OWI5MzRjYTQ5NTk5MWI3ODUyYjg1NSJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_6c47e1733cb145d39644743ffb20b7ab",
+      "statement": "Ferrocord works at the network layer as a local HTTPS proxy on 127.0.0.1:47380, decrypting only Discord's domains with a name-constrained local CA, with an optional UI overlay.",
+      "evidence": [
+        {
+          "resource": "repo://README.md#L5-L11",
+          "version": "repo-lines-v1:sha256:ad6afe21a2963f419620676fad46e48a62adaa5d3267f14a6c38871eafd10c57:eyJzZWxlY3RlZExpbmVDb3VudCI6NywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiOWM4YzZkMzA5YTlmMDJhN2M0MzQwMjAzNjcxOTIyMDk5ZTJlNTI3ZGExZjc0Y2FmZjE5N2EzYmY0ZmIxMWVkMiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMjA1NDAxYjZkYWFlNzUwMGQ1MTY1ZDk3YjYzNjM1NzE0ZWZiZjRjNjVlZmFmYmQ3YzAwMWQzODBmOTZmNWExYSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZmE2ZmI0MzQ1MGM5ZWU2MzVkY2QwNTk1YWExYTc4MGQ4NGRkZDNhZjRlMGJiNTY5YmZjOWYxN2Q5ODRjNDViOCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMWI3NGU2OWViN2NkYTE1YmY2M2JiMGEzZGMwOWUyZjg5MTMyMjFiYjJhMjllOTBmZjMzZTVkY2I2OTIyY2RjMiJ9"
+        },
+        {
+          "resource": "repo://crates/ferrocord/src/main.rs#L45-L47",
+          "version": "repo-lines-v1:sha256:361dfd29fd3231fc1685910581a5e81c75f11ea3ca2e8a8c69356bbace4fad0f:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNzhkMTY2NThkZjMxNTgwOWY5YjdjNTY0YWM3YWRiMjYxZjExODZhMzYwNGE1MDVkMzM0ODZiM2MxMWE4ZjE5NyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNDFhZGU0OGEyZmI0NWMxYTc3NDQxZTcxOTAxNDFlOTg4NWFjMTEyMTUwYmI4MDczMzY1NzcxNzVjZDE2YWRjYiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYzZhNWM4ZmRmMDgxYTE4OThkNTRmYWZjNWQ1ZDdlYzljZDU5NzZjZTkzNWU5YjkyNmQ0ZmNmNTYyNDRlZjY2MiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZTAwODcwODAwYThlOWZlNDg2MDgwNmNiZjY0MTZlYzBjZGMwYjg5YWU1YjhhNzVlMzI1YmEyMjBmM2I1MGVhNyJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_5669eb3b1d0b4fe286bbaabb04d62f1c",
+      "statement": "Contributors build with cargo build, trust the CA once with `cargo run -p ferrocord -- trust`, run the proxy with `cargo run -p ferrocord`, and must stop an installed background proxy first because only one proxy can hold the port.",
+      "evidence": [
+        {
+          "resource": "repo://CONTRIBUTING.md#L11-L23",
+          "version": "repo-lines-v1:sha256:d8dd4af7ba3b8f3b843c099c45e4e457374ae7e430342e5dbfcc455053f615f4:eyJzZWxlY3RlZExpbmVDb3VudCI6MTMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU1OTljNzc3NTA3YWQ1NDBmMWUwNTYxNGU5ODAyOTFhMDRkYzA2MWFiMjY3MTU5ZGFiYzk1ODg0YzNlZWM4ZWUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFhODAwODU5MWU5Y2Y4MGFjNmYxMThlNGVmNzMwMWJmYzg0MDI1ZGY5MDAyYjk3NTRkZTM1NDljZGE2MWU2OTgiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjBhNTE0ZjdhYTVhNDkxYjU0YmNhMGVkOWQ4N2I5OTk4ZmM3ZDNiNjA3MTkwODkwNGM2NDExZjUzN2UzNzc4MDEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUxMTYyOTVhMmZjYzcwOWYyOTYxOGM0ZjM4ZjBiY2U2OTAxZmE5M2U3YjY5MzMwYTMyZTEwMGZlODc4NDE3YWEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_96b77cdfee3547a79607b257168c9c5b",
+      "statement": "Before a PR, cargo fmt, cargo clippy --all-targets -- -D warnings and cargo test must pass.",
+      "evidence": [
+        {
+          "resource": "repo://CONTRIBUTING.md#L31-L39",
+          "version": "repo-lines-v1:sha256:e68ec4f878f010e3a5ff13aee6b1b4373aa0be43582658940b4d6974b2ec05ac:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiOWVlMzQyYTBmZjZjZWZlZDgwY2RjNGFkZjFlYzJiY2Q1ZjY4NmVmYjQyYTM1YTI3ZDRlOTBjNzgwY2UzOTc4OSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiN2VjNTY4ZWFkZGNjNDg0MDI2ZjFlMzJhZjIyYzc1ZjM4NTM2MmNmMmM1YzFkZDk2OGMwNTkyZjU3MTk1ODMzMCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZGI1Yjg3YTYxNWRiNzBjNzRjMDAwYTQ1ZTU4YTU2MmFhMmFmYjE2MjlmYWJkNTNjMjI2MTJjMjU0MzgzZThmZCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNjAyNGQwOTRkODBhNTQ1ZDU4YTljZThjZGI3ZTc1OTY2ZjQzOTM2Y2Y5ZmMzOGFkNzJiOTFmOGRhZWJkYTg4NCJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_3e9a7593d66947c399b54785cf60f0a4",
+      "statement": "The ferrocord binary dispatches no-arg, launch, background, install, uninstall, trust, untrust and help commands, and a double-click runs install.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/main.rs#L71-L150",
+          "version": "repo-lines-v1:sha256:1a0bbab7cdebc62425726fc4a1ddebea1d875619cf0ae4da9d124d709bac1129:eyJzZWxlY3RlZExpbmVDb3VudCI6ODAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImYwZGViYTUwMGUxZDllZmM3ZWNlYmFkOTVhMjg0ZWM3NzliN2MzYWViMDYyYWRjYTMyNTc2OGQ0NTM5ZTY5YTYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ4OTNmNDBlMzc4MWViODk2YzgyZDA0NmEwODA2N2ExMWUzNWNkZjJmMWRmYWYyNmZlYTkwYjhkYjY2NzY0MTMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjFlYTE5M2U3MDRkM2FkMTQ1MGU3MmYzNzI4NTBjZTU2MzU3NGYyYzMyYmE3ZmZkNDgwOWM0NjhmYmE4NTI2YTMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjM1ODk0ODYxYjk0OWNhODRhNmZmNjcwMjg3Y2U1MzBhNjFhYTMzZjNkZDFiODA2ZWY2ZTFhMDY0NGY3NTNhM2YifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_44ec3f9bea154e48ab27d5f94506408a",
+      "statement": "While Ferrocord is installed Phoenix stays offline whenever the proxy is not running.",
+      "evidence": [
+        {
+          "resource": "repo://README.md#L66-L67",
+          "version": "repo-lines-v1:sha256:58857d63635b75b54313732f8c4763617536a3688175a16585e6b79dd39d8248:eyJzZWxlY3RlZExpbmVDb3VudCI6MiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZmJiMWE3MjM3ODZiNTRjYjkxNDU4Mjc3NDg5NWQzODcxNWJkODU4NDM5NjE4M2JjOTBhNzZlN2M2NWVlNjY1MiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZTNjNWU5ZmE0ZGY2YTk4NzNlOTQ0NmQ1ZjIxMzU1MDBjNWYxMDMzY2UxNDMyMTE0NjIyNDI4MmM1YTkzZjdjZiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiODEyZTExMzhmZWZiMmJjMGQwY2Q4NjNhZGMzMDU3MGUwOGZlZDY1M2IwYzJlNTg1NjkwOGNjZDFmY2RlZGNhYyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMjI5OWIyYWNjOGMxYjUzZGU1YWYzZDMwNzI4Yzg2OWJhYTg2Yjk4ZWIzYzYzN2I0Njg5YTAzNGY1MGEwZmRmYiJ9"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.1",
+    "at": "2026-12-20T01:26:21.182Z"
+  }
+}

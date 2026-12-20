@@ -1,0 +1,126 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:44b550318788982abd926dfc75c0882322774faa2835db4ea722bbacbf51b24b",
+  "claims": [
+    {
+      "id": "claim_4bbe1fa3a9fa4a708c559920285d9cc3",
+      "statement": "A plugin is enabled unless [plugins] lists it as false, so a missing or empty config runs every plugin; the installer's preselection instead requires an explicit true.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/config.rs#L70-L81",
+          "version": "repo-lines-v1:sha256:e9f8569060e3e5615f012364d78b404f9df15e01609650c3118e42d33da84ae0:eyJzZWxlY3RlZExpbmVDb3VudCI6MTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQ4MDc5NGE2MDA2MzNhZTY5ZGFlMWYzOThjYTk3ZTc5Yzg3NDc5ZDFjNjE3MDg0ZTRkMTgyODZmMTlkODFjMTUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ4OTNmNDBlMzc4MWViODk2YzgyZDA0NmEwODA2N2ExMWUzNWNkZjJmMWRmYWYyNmZlYTkwYjhkYjY2NzY0MTMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImY5YmQ3MmJiZGZjYzkxY2IzYTcwZmI0NTc4ZTA0Y2M4YzVkMzA1MTg4YjgyYmUyZTM3MGFhZWJjMWVhNWM1YjIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzN2U3YTZiNzM4YWI4NTY4NmIwN2VlODYyNmI3YWQwNDllY2VjYmRlMDg2NzY2MDZjNjA4OGZmNWZhZjFlZGQifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_3c20877bf45940daa4fcac119094842f",
+      "statement": "The overlay's plugin switches use the same on-unless-false rule as the proxy.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/config.rs#L58-L62",
+          "version": "repo-lines-v1:sha256:02a1eefdc4820720895f32e2c61faec8200a9682999aa533778c50f30bf71f23:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYWIyNTVjM2ZkYzMxZTY4YTEyNTc0OGIzOGQ4ZjliZTE4YjU1OWU3M2M1NWRlNTdjZGUyNzgyNmQ2YzQ0OTgwNyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNDg5M2Y0MGUzNzgxZWI4OTZjODJkMDQ2YTA4MDY3YTExZTM1Y2RmMmYxZGZhZjI2ZmVhOTBiOGRiNjY3NjQxMyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNzA2M2MwMTFkM2Q5M2M2OTIzMmUwZGM3NTA2NTYwNmQ2YTEyMTVhNzJlMWE0OTc0Yzg0Mzg5YmY0OWRiMjk2YyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMTNjYzdiMjhlYWQ4NGM4YTBiNTRlMzQwOTg1MjI1MjhhMDgzYWY4ODU3OGU1ZjRkMTRhZjJkOTIwMDA0OTUyOSJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_b02c3f8045024ee6bfa2b8f9a7654208",
+      "statement": "The proxy polls config.toml every 2 seconds and swaps the shared config only when it changed; a parse error keeps the last good config.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/config.rs#L171-L191",
+          "version": "repo-lines-v1:sha256:8e8a58c83133485a0437f33f9b899f070b8113f9b8379bf2aa118ff5e4d4161e:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjkwMjliNzdmMDRiZTU5MWY2NjhlYjRiOWNiNWJlMGUwMTUyODdlNThlZGNkMGMxNjNiMjdhYzIxMTliMjY4NzAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjYwNjNjNGQxYWY4Y2Q4OWJiMGJkZDc2NTdmZmNiZjY4MDZhNjEwZDc5ZDZjOGQ0YzMwN2MyNDFkZjM5MDA1MjIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjdiYzk4ZDZiMGRjNDkyYzUwMTZkZjEwODA1YTNhNTRlYjljMTg0YTVhNjEzN2U3ZjRiZWNmYTBjMjIwNTUwZDAifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_e73145b991f645319d4db626d5fe7e20",
+      "statement": "At startup a malformed config.toml is logged and replaced by defaults (all plugins on) rather than failing.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/config.rs#L160-L169",
+          "version": "repo-lines-v1:sha256:7e24ce28b419c84d1d883362c6139e375ff5efcf7764e9de53a489d003573ad3:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjVmNDNhODMwODhmOGVmNDMxZDU5ZTRiY2I0MTZlNGMzMWEzYTExZjU0YWY4ZmUzOTA0Yjg1Nzc2NDgxNDJmM2QiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE5ZTc2MzU1Y2YxMTk5NDgwYzNmOTk4MzZiMTQ4NmM4NDFkODkxZmFhZDkwNGM2MDhlMDkzMDIyZDM3NTdhZWUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImVjNjk5MWE4NDU1NTM0Y2JjNDlhMTA4NGIzNDAwZjYyYjZmYjFjN2E1N2EyZGFjMWJkN2FlZjkzZmZmMWI0MmMifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_d1f5cb41c9ea463a9efa4e625fac97f7",
+      "statement": "The installer merges its choices into the existing TOML, keeping other keys, refuses to overwrite a malformed file, and writes via a temp file plus rename so the watcher never reads a partial file.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/config.rs#L110-L138",
+          "version": "repo-lines-v1:sha256:88d243c93ba3fd03f1e1418e25a14157e741dbb458a951c950a98a5e76117cf2:eyJzZWxlY3RlZExpbmVDb3VudCI6MjksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImMyZTYwMzJiOTViYmFmMTQ1ZTFjNmRmMDQxZDAzYWQxMjlmNmUxZTVkZDM0MjBkM2E3NTRiMDM0NGE2MGYzNzYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImI4YzQ4MjMzNmZiOTU3MzBiMjcwNmZjNjNmMWYwNjEzZmFhNTE4NTdhNTYzM2NlZGNiMWEzMWEyMzllMDNkMzQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImI3MGY5NmU5YzU2YWQxODFkNmUwM2E2ZTI0YTdlOTJkZDA0ZGQ4YWE5YmQ5ZTM2NjZiNTc3OTA2YjZkZWQwYTAifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_26d9087e4ce24621aec9cc3fbe14f64b",
+      "statement": "The overlay serialises all its config.toml read-modify-writes behind one mutex and writes through a temp file and rename, leaving an unparseable file untouched.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/config.rs#L132-L151",
+          "version": "repo-lines-v1:sha256:cdaa7ed9ef2a6b2642dbf8628802305df08ba8259702323002fa39d73a27907b:eyJzZWxlY3RlZExpbmVDb3VudCI6MjAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjliOTQzODRmMWQyYmM1YjczNTYxZjI0OTI1MzVjMTAzOGQxNGIzNzdmOTA0ZTQyNDIwOTM4NDEyNzFlNzNkMTUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjYwNjNjNGQxYWY4Y2Q4OWJiMGJkZDc2NTdmZmNiZjY4MDZhNjEwZDc5ZDZjOGQ0YzMwN2MyNDFkZjM5MDA1MjIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjdiYzk4ZDZiMGRjNDkyYzUwMTZkZjEwODA1YTNhNTRlYjljMTg0YTVhNjEzN2U3ZjRiZWNmYTBjMjIwNTUwZDAifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_17d2ee1408b94827b609714da2c7d9c3",
+      "statement": "The overlay finds config.toml through current_ca_dir (which never moves files) unless FERROCORD_UI_CONFIG overrides the path.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-core/src/ca.rs#L156-L170",
+          "version": "repo-lines-v1:sha256:ecc27a9e383e6efa127dc1da5cc3f82e392d5944e1a627b1175287e0ef836f34:eyJzZWxlY3RlZExpbmVDb3VudCI6MTUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjZiOWZmNzM4ODA3Nzc2NjM0YWQwZmYzZmNjY2IwZWM1MmZmMzhiMTcyNGYzODViMWE2ZTA4MjhjYzNkMjZhNDQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjA0Y2NkZTUyZjdhMzhjMmFmZjJkZGZlOWMyYmU3YjgyYzc1YjkyNDIzZjAxZTIxOWMzMjg4OWVhZDRkOTNjZGIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImU5OTNmYmZlMWU5ZWE2ZDE4NThjOWQyNTBmMTg2ZmZhYTBiODFjNDJlNWQ4MmI4OGQwZTA2YTA3MjIwZjZkM2MiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjRiZTgyNGRhODIzNjk1MjFjOGQxMTI3MDdiYjVjZDgyZWEwMWFkNGIyN2ViYmMxYmM1YjU5N2Y0NDEzYTllNDgifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord-ui/src/config.rs#L18-L28",
+          "version": "repo-lines-v1:sha256:af2bfbf83f70b7168ffa35f505c7f65b68baed6a2cd4db7f6a9ef4ee0bd724c4:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY4M2MxYmM0OWRlMzQ5MmVjMGUxNDdjODJmMDhmYTI1Y2JiMWJlM2NjYzVkMGNjYjNlZjgyNzhiYWViMmY0YzIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjA1ODEyMGM4MDFhOTg0YjY4NTRjYmRkNDk4ODI0NjU4YWQyZDhjMjc5YTQ5OTRkOTM1ZmFkNDFlNmU5YzQyMjYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImQyMzFmMDA2ZmM2OTk4MDcxMDVkNzhkZWU5ZGE3MmRlOTQ1NWMyYjg4NTc1NDk4MmE2NTNhYzUxMzhjYzVhYzIifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_9e5af8d544ad40e9a82df0b478329d40",
+      "statement": "Theme reach values are clamped to 0.02..=0.4 and a theme holds at most 16 colour pairs.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/theme.rs#L58-L62",
+          "version": "repo-lines-v1:sha256:844b54555bdb856d7b2101ba5480157b24b2b6d11f5f4b58240f330663e2efa3:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMjhmOWZlN2NjMzY4ODc3MDk0NWNhMjBiZTM5MTk4NzJlNDRkY2ZkNzc4MzU2YTIxOWFlMWJiYWE1NmQ1ZTczNiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZjFjYTk1ZTU0NDAyOGQ1YmY1NWM1NzMzYTZiZDZiZGE2YTA1NDYyM2E0MTAxMDdiMzg4Mzk2NTk4ODUzMDIxYyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMGRhMTlkNDViNGFjNjBjZmE0NjA4NWZmMzI2ZGNmZWRjYmZhYmQ5MzVhYWVjYzI5YjI4M2IwNmYyZGE5OTcxZiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYWQ3NDRiODUzYzA1ZmExNmMzOTIzNTBkMTI0NmVkNTY2NTRjZGVjNGUyMTljOTliYWY1MDRiZmI5ZTVmZDEwNSJ9"
+        },
+        {
+          "resource": "repo://crates/ferrocord-ui/src/theme.rs#L97-L106",
+          "version": "repo-lines-v1:sha256:6a4f4a79c3f7eefe3633d4abd2bc341cb586b7e91f5e14ec7809d30c91f024a9:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjBkM2I1Njc4YjU3YWI0NjA0N2UxNTFlNzBhMzU1MGE3MGMzOGJjNDNhMTRiNjUzYWQwYWE5NjJiM2FiYjdmYjMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImEzMjgyNGRkZmU1ZTYyYTQyNzJiYjEwYjIzZWMxOGM3Y2VhYTJmZTQxOTQ5ODgzNmU2Njk5NmU1ZjJmZGMyZTAiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjYxZDQxNTA4YzJjMzU0MjIyMWJmNDNjZGEwOTZjNjU0YjRkOTFhMDM1NDE0ZWFkNjM5NTM2NDlkNTdlMzhmMDMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImY1MjVjOWEyYmRiNjg4YjViY2Q5MDY0NWE5NmMwYjQ2NDcyMDFjNzM4ZmNiMTcwYzE0OTYyNTc1NDlmNjBkZjIifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_8c7b8d4463a44f398a691ff3869ca2e8",
+      "statement": "Plugin logs are opened append-only (0600 on Unix), rotated to <name>.1 at startup when over 10 MB, and a failed write only logs a warning.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/plugins.rs#L1138-L1161",
+          "version": "repo-lines-v1:sha256:bf0ddf5cbeddb637a77452872430736007ea46b1e8f2721f00b69a8b72b158d2:eyJzZWxlY3RlZExpbmVDb3VudCI6MjQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ1OTgwNzQ0YTMwNWJhNDFjNWFhOGE3NTA5MGMwMTdhYWYwYmI0OGU2ZDcyZDIxZmQ5NmJkYzk3MmFkM2JkMTkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImIzZDkyYzg3OTE2NmE3MWJhNGRkMjFiMjZhNDM5YWQzZmY0ZmY5ZDRhZTIxNWJjYWI0YWY0ZDExZDA1YTNhODciLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjBjNTIxNDBhZGE1NzJkYWFhODI2MGZmNzEzY2NlYmI2ZjRiZDc3NWQ4ZjQyNTQyYTg4ZjMxYjAwNDk5YTJhODQifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord/src/plugins.rs#L1185-L1213",
+          "version": "repo-lines-v1:sha256:cb909d0dde5c1517649a62b7118567747cad0afaf9a8f93f4b45da2cc398779e:eyJzZWxlY3RlZExpbmVDb3VudCI6MjksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjIxNDI5MmEwZmFkMzE0YThiMWQxMThkNTU4ZTlkNTY2OTEzZmZlOTMyYTU5ZGNjNzFjMjgyODcwMGZiNTZlOGEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjZiMTE2ODY0NDJjNDA5NDY1NmVkNThlNDZkMWY4MzRiYTYxZTVlMjNhNDYxYTc1MzU4MjIxMGU4ZDhlNThiNzkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjdiYzk4ZDZiMGRjNDkyYzUwMTZkZjEwODA1YTNhNTRlYjljMTg0YTVhNjEzN2U3ZjRiZWNmYTBjMjIwNTUwZDAifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_ee05e1e435bf49b2885c0de316e713a6",
+      "statement": "ferrocordw truncates proxy.log on each start but appends to launch.log until it reaches 1 MB.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/bin/ferrocordw.rs#L35-L57",
+          "version": "repo-lines-v1:sha256:d9d4d4dc19de2b8ea25299c30c37c44ceac26de9d70bf1302d7d38b25e0fb193:eyJzZWxlY3RlZExpbmVDb3VudCI6MjMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijc5NThjNzBhMzY0OWM1M2MzZDEzMjIxODMwMjg5NzIyYzc4YmYyZjY3NTllMDI3MTljYmY0OWExZWUwN2Q0NTEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjE0MTlhNmRjYzA0ZTIxM2EzYzdhNzdhNDU2YjAxZTc2ZDFlZjc4Y2QwMGJiZWMxZDhmODE0NThmZTkzZWRjNTYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjRhZjZlMmE3NzY1ZDU0ZDE1ZGYwMGI5ODE2MDVkZjQ1ZTljMDU1NjI3YWY3NTg3N2JhNTI3ZDE3OTgxNGUxNjciLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjdlMmFjMzFkYWYxNmE0NjZiYmY2YTNmZGQ0NzhhYWM2MDlhMjkzMzQxMjdjMTdjY2Y1ZmY4MDIyYWI5YjUyYTkifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord/src/bin/ferrocordw.rs#L76-L80",
+          "version": "repo-lines-v1:sha256:da2439c9dbf1fe132c374fb60fbc03b5aa9340a831b100be875ad7e7cffb9f23:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiN2Q4MWRhNWFiZGY3OGVjNGNhYzdjYWMxNjRlYzVlZjk0NTQwNjQyNDM2ODNiZjMyMjM3NDNiZGFkZWExMzM1ZSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZTIyZmFhNTM1YmQyZWEzZDUyZTc0MWVkNDU0NDM1YjdmZTQ5ZTgzNTg2ZTk0M2Q5OGQ4MmJiZmIyNGQxZjVjNSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZTliMDIyMDA3OTE4N2RmYjI2YTFjZTE4ZWNjMGIxMjMxMzUzMmY3YTUxNzlmNjliYWM4Y2EzNjliM2VjZWY4MyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNTgwODFiNmMzMDVkNzU3NzA2ODU4Mzk2MzEwMjM3MjA5NjFjNWRiODdiZWYwZmE0Nzg1YjBlYWVhYTA0NTAyMiJ9"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.1",
+    "at": "2026-12-20T01:26:21.182Z"
+  }
+}

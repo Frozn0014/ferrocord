@@ -1,0 +1,98 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:396347c95912a927e0a4e03779ff568e089760a50f1c8cff47be14c343ce224b",
+  "claims": [
+    {
+      "id": "claim_01f29e00aea743a6904f433dc8184c8b",
+      "statement": "The gateway proxy accepts the client WebSocket, captures its request target and opens its own WebSocket to the same host and target so both legs negotiate identically.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/gateway.rs#L1-L55",
+          "version": "repo-lines-v1:sha256:17f6166ab9f98914f82968091c4e7534f9ca36f075db998b89e20131dfe20064:eyJzZWxlY3RlZExpbmVDb3VudCI6NTUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImVlZjllODk5NWY1ZWQxZjJmNDkwYTJmMjc4MTU2Mzc5ZTNlNWVjZDQ2ZmExODQ5ZjgwNDQ1MThiMGQzMzFjNzAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjkxMWQwNWZiZjcxODljZGRhODM4MGQyYmJhNzA5NzM2ZGY5N2ZiOGY0NTc0MTdlYzdmZDk2MWRkOWFjMTFmM2MiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjYxZGRiZjEzN2Q3ZjA1N2U0OGVmMzY0OTFkZWViNzQwYmFlZGZiN2NhNWQ1ZDA4MTJjYTg5YzE2ZGFiYTA4YzYifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_8511b0365ac240cdabaa49c5f586d588",
+      "statement": "JSON dispatch is skipped when the query has encoding=etf; compress=zstd-stream selects the zstd codec and otherwise zlib is used.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/gateway.rs#L57-L72",
+          "version": "repo-lines-v1:sha256:a1230a89d7a9cc8b0ff3d96d69bd83869c0c13356a7066d711f9bf3631df8dde:eyJzZWxlY3RlZExpbmVDb3VudCI6MTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ5ZDI5NzdiYTQ1NDQ2ODI1ZTM3NTViZWQwOGFkNTc2YjE4M2E0MDIwMmFkMmZjNzNhNDU5MTA0Yjc4ZDYxMjEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQyNGZlOGI4ZWIzOGVhNzAxZWNkZjIyMDU1Y2NhODAyNjkwOTczYTkwZmRjMGQ3ZWM0NmQzYjBmYjdmYzgyNDAiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjFlYzA1YTdhZTcyZDE3Y2IzNzNkODk0MjcyYWI2Zjg1N2M5OWVlNDJlYjI1MWU1YTlkY2ZlZDM5YmY3NWM4NzgiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6Ijg2MGYzOGZjNWQ4YzZhODgxZjdkZTkzN2E4NGU4ZmU3MGRjMTZjOTk0OGVmYTE0ODY2NDFmYTU3NTEyYjc4ZjAifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_6773b77184b64fb5930e11087b68cbfb",
+      "statement": "The zlib inflater waits for a 00 00 ff ff sync flush and errors if more than 64 MiB accumulates without one; the deflater sync-flushes each message.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-core/src/gateway.rs#L14-L20",
+          "version": "repo-lines-v1:sha256:9097ff460343a5278f3052785b4156236f7b424ae881e1da6f82ca2f1391cfb8:eyJzZWxlY3RlZExpbmVDb3VudCI6NywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZWQ3ODM5NDgxNTE5ZDFhYjljNzNjMjdlNDAxMDJiN2Y5NDQ1MDQyMGY1NjA0YWNkYzI4YmM4MTM5YWM2NTlkOSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYjNiNDhlMjljZjdhZDc5MDE3MTBlNTBjODQzNzI5ZDY4MjcwYzhjMTEzYTlhNjFmZjg1YjYxZjQyODVlZmUxNiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMTg0OTJjNzhkYzU5YWRlZDVlYzQ4M2RlNTk2NDU1M2ZiMTZjNDA2ZTNiNTZkYjUzNDkyZmY2ZGM0Y2U0NmZmNCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZGVlYzE3MjdiMDdhODA4MWM2ZWMwODczYWM2ZDBlZTE5ZGFlOGQzODkyMGM5OTNlMmZkNzFlZjU0NjZhMzM4MiJ9"
+        },
+        {
+          "resource": "repo://crates/ferrocord-core/src/gateway.rs#L35-L118",
+          "version": "repo-lines-v1:sha256:6ccfa6f26357cb0abace86a7198678f2cf8def0cc26639745cb6b743c2e58c77:eyJzZWxlY3RlZExpbmVDb3VudCI6ODQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRiMTY0YzVmODk0NDBhNGU5OWRhOGVmNWM1ZTRkZDI4ODIyODM0MTNkNTBiYWRmNDU3ZDA3YzdhMWE0ZDc5ZGYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjE0MTlhNmRjYzA0ZTIxM2EzYzdhNzdhNDU2YjAxZTc2ZDFlZjc4Y2QwMGJiZWMxZDhmODE0NThmZTkzZWRjNTYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImU5YjAyMjAwNzkxODdkZmIyNmExY2UxOGVjYzBiMTIzMTM1MzJmN2E1MTc5ZjY5YmFjOGNhMzY5YjNlY2VmODMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImE5YTU5NGIzZTNkYTE0YjhkNWVmMzMzZGJlMmZjYjZmOWViYjcwYThlMTg0OTRiMDk3ZGQ0ODdhYTQzZjBlZDMifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_647734283f0b4ef7a40dc707a548a931",
+      "statement": "The zstd inflater and deflater pump data through a streaming codec with a per-message flush and treat empty output as a partial frame.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-core/src/gateway.rs#L121-L204",
+          "version": "repo-lines-v1:sha256:ff3b19eb9b16bd5a1042d8607df3f931ac04e08832d0e4a48ecbdcc6481bab94:eyJzZWxlY3RlZExpbmVDb3VudCI6ODQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijk4NzZiMGRlZGZmOTdjZTM1OGY2ZmY0MmIyYjA3ZWIwMjkzMGMzYTYxNWZhNTdkMmY3ZTk0ZGE5YTQ3OWIwNTQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImUyMmZhYTUzNWJkMmVhM2Q1MmU3NDFlZDQ1NDQzNWI3ZmU0OWU4MzU4NmU5NDNkOThkODJiYmZiMjRkMWY1YzUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImU5YjAyMjAwNzkxODdkZmIyNmExY2UxOGVjYzBiMTIzMTM1MzJmN2E1MTc5ZjY5YmFjOGNhMzY5YjNlY2VmODMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjU4MDgxYjZjMzA1ZDc1NzcwNjg1ODM5NjMxMDIzNzIwOTYxYzVkYjg3YmVmMGZhNDc4NWIwZWFlYWEwNDUwMjIifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_7c46e318b24b4c829a09a1d08f2c08f0",
+      "statement": "process_discord inflates, parses, records the latest sequence number, dispatches, and re-encodes; Pass keeps the bytes, Drop emits nothing, Replace swaps d, and ReplaceEvents emits one frame per event keeping op and s.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/gateway.rs#L176-L229",
+          "version": "repo-lines-v1:sha256:711020b49aa45fb9c03995c95a655745b9821a78d632d7be49640b3538a3312e:eyJzZWxlY3RlZExpbmVDb3VudCI6NTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjcxMmY2YWI5MWM1NGM1NTU5ZjE5NDY3ZDk2MjU1ODg4MWVjYzU5YTAxZTU4ZDZkN2U4M2I5ZmI1MmNkYjdjOTkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE5ZTc2MzU1Y2YxMTk5NDgwYzNmOTk4MzZiMTQ4NmM4NDFkODkxZmFhZDkwNGM2MDhlMDkzMDIyZDM3NTdhZWUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImI1NDAwZWEzNzBiNjlkZmU1OTFhOWFkYzMzMDVkMGQwMTkwZmE0ZGY1ODg2NWQxZjlmOGFlYjcyMmU2YjNjMjUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_aeaf90fd0b1544ec989d8e06613b4cc9",
+      "statement": "A RESUME sent before any READY has been seen is answered with op 9 instead of being forwarded, so the client logs in afresh.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/gateway.rs#L260-L270",
+          "version": "repo-lines-v1:sha256:c608665394824df0db307dfa747812ad88d6d1ef3eb8591ef843c485db621ec2:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjUxNzU1NTUxMmRkMDY5YmIzN2Y4YTA0NTcyNWE1YmQ2ZDVhYWI0Y2QzNGQ1MjJhZWRkOGUxNWIwNTIzNWViNTYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImU5NmY4Y2IwODNmYTgwMGE0ZGNkMjk2OTcyMmQ3YjkyNjg2YWRkOWViZTM2NTU0OTJmYTY3MmIxYTdjZWQyNDIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImYyMmRiNjNlMDJkZjdlNDcwODRkM2E2YTU2M2Y2YjVhNWYzZDMzZGI2Y2JmMzIxNzA2NmZjNjcwNThmNTRhMmEifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord/src/gateway.rs#L93-L103",
+          "version": "repo-lines-v1:sha256:a82572dac96835fbf9a155f94947b6497143a15fff69e94ad14b3135985b3454:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImM3MmQyZWI0NjRmYjYwYTk5N2ZiMjZjMWNkNzliMDUxZTdiZjhhZDIwZDk2ZjQxOTZlODAwYmU3NWU3YWQ1YWQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjBjNjQ3OWNjMjMwNDQwZmQ0MWU4MjI0MjE4Njc5Njk4NTU5ZDI4OTNiZDY3YjQzODBhZmFiODExYjM4YTU1YWEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImMwY2E2Y2RlMDcyOGU4NDExMTY0MmZiZWFiM2RmNTgxMDljODA0YWNhZmVkYzU5Njg0NTAwODU1MTgwOGVhOGMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjRmMzZmY2NhOTM0ZTg4YjdiZjA0M2UzZDlkZDc1ZTYxYzU4ZTRjOTIzZDdjMjg4MWYyYTE4ZDY0ZTg0MTFhYTcifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_2600651b123e48568f393307cf0455c6",
+      "statement": "Injected events are broadcast to every connection and sent as op 0 frames with the connection's latest sequence number, skipping plugins, and only for JSON connections after the first event.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/gateway.rs#L110-L133",
+          "version": "repo-lines-v1:sha256:49d08ee3d0c723942347454c003be135d9fb3284a101357701cc3d2109ca9f3c:eyJzZWxlY3RlZExpbmVDb3VudCI6MjQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImJkMzAwMmYyZjc2ZjE2YWEzZWRmNmY2ZjZkMmQ4YTEyZDNkOTllYzFhZmE0ZDlmNmVjNGFlOTVjYTQ4N2ZhZjgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYzYTM4NzIzNjU4ZmU4ZjA1MGEyM2FmOWNiOWU0NjE1ZjI2NGRhMTQwNTQ5YzIxODNjODg1MjgzZmI4NTUzYmYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjkzZmMyNzBlNTRkZTUwOGUxZjNmNDUwZTc0NzY3NTdlNGRkYmQyOWZjN2JlODg4OTcyMzU2ZDU0NTJkYTRjZDgifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_aa6cdec33f17425eaea31de16cb39ba2",
+      "statement": "delete_ghosts injects a MESSAGE_DELETE for each ghost to every connected client.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/gateway.rs#L135-L151",
+          "version": "repo-lines-v1:sha256:9702816d275d706955d0511f7a061ae38bff12b9bcc89390750b90b547f979c2:eyJzZWxlY3RlZExpbmVDb3VudCI6MTcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQwMTZlZjNmZTkyMjEyYmM1YTRmZmQzNzcyMTEzM2RjYjA1NDRiYWY3NjExMDhlNzc0NzM2NjAzZGViOGFlYTgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImE4YjgzYTYwZDJlZDQzZTcxYWNhOTk3MzlhODlhMzEzYzNhMmNiZWZiYTNlY2YyMmQ1ZWRiY2VmNTJmZTBkZDYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjIwYjZlODUxOTcxYmVmMzk4NWU4MjFjNzAwYzg2Nzg0Yzk5NGM4YzM3ODY0ZjYzNmE0OTgwOGFhYThhODc5YWEifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.1",
+    "at": "2026-12-20T01:26:21.182Z"
+  }
+}

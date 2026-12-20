@@ -1,0 +1,114 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:8c58f69b557e104b3bd1c4504eaaeebeb9f891187dedfd42e1da9f6f8aa66cab",
+  "claims": [
+    {
+      "id": "claim_7d0314ec14fd4f59920acfaf9141a6cb",
+      "statement": "MessageLogger caches up to 10,000 messages (evicting oldest by insertion) with at most 5 earlier versions each, remembered from MESSAGE_CREATE because deletes carry only an id and updates only new text.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/plugins.rs#L199-L223",
+          "version": "repo-lines-v1:sha256:082a65d02992f8805c457305b115ea012b2067417822716b476890e1b6565545:eyJzZWxlY3RlZExpbmVDb3VudCI6MjUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjFhMWI0MTM3YjdkYTE2NTk1YjY4MDVkNGJjMTljZTQ4NjJjNTllYWE1YWFiZmIzMGZjZWU1OTYxNGE3ZmY3NjUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ4OTNmNDBlMzc4MWViODk2YzgyZDA0NmEwODA2N2ExMWUzNWNkZjJmMWRmYWYyNmZlYTkwYjhkYjY2NzY0MTMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImViOWEwOGJjMjlmNmViZWJlOWE1ZjAxOTAzZDk4NDVkYmNiNTg0MmE0NTVmMDdkNWY0MDAyZGFjMzJhNWM2MDUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjFjOGY4YTc4ZTcwYWI5ZDcyNDNmMDE4ZjZhYjZiZTk3MjY1OTVhNTkwYzJhZTEzZTUxMjBiNmQ3NmM2MDc1MzAifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord/src/plugins.rs#L99-L143",
+          "version": "repo-lines-v1:sha256:e94f439694396d0a7fa969d0834ee3bf5acd6bd6af98393c021adb37d5c1439c:eyJzZWxlY3RlZExpbmVDb3VudCI6NDUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImJhNDQxMWEwNmFmN2M1ZjZjZGMxZjRhOTcwMDVhMzZmMzE3YjU5OGM4YTA3YjBmNTNiYWExZWViOGQ4N2M2NWUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImE4Y2M3ZWE0M2ZhMzcxMTE1ZGI1ZjUyZTc2ZTlmMzM0NmE2NmE1OWNjMTJhMWNhYTBjZWEzNzM1Njg3MjExZmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE5ZTc2MzU1Y2YxMTk5NDgwYzNmOTk4MzZiMTQ4NmM4NDFkODkxZmFhZDkwNGM2MDhlMDkzMDIyZDM3NTdhZWUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImFhZjdmYjcwYmQ1ZjVlZWRhNjkzMDI5NGUzN2FlNTc3ODQ3YmY5YjFlM2FmYTlmZjZhMjU1NjY1YjA3NjhkZGEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_5884652c5ba14d4a8f81666354a92eeb",
+      "statement": "With ReviveDeleted, a cached delete is replaced by a MESSAGE_UPDATE carrying the original content; own deletes are never revived, and bulk deletes yield one update per revived message plus a trimmed MESSAGE_DELETE_BULK for the rest.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/plugins.rs#L159-L197",
+          "version": "repo-lines-v1:sha256:be7b9125b677130ca0c4a2b57c0e2174abf19b63c63bb5e5920546d94875eba8:eyJzZWxlY3RlZExpbmVDb3VudCI6MzksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImVkNmQ1ZDYzZWIxOWQzNmE3NmFkOThlMzExODEwMDRhZWViMGNiNjRkM2EzZWNkMzA2OGVkZDE1NmIxMDVkZTYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ4OTNmNDBlMzc4MWViODk2YzgyZDA0NmEwODA2N2ExMWUzNWNkZjJmMWRmYWYyNmZlYTkwYjhkYjY2NzY0MTMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImViOWEwOGJjMjlmNmViZWJlOWE1ZjAxOTAzZDk4NDVkYmNiNTg0MmE0NTVmMDdkNWY0MDAyZGFjMzJhNWM2MDUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImNhNzAyNzYxYjliMmZiN2UyNTYyYzU0MmZlOTg4ZDk0NjEzZTk5NTUwOTYxYWI1NGRhODg4NTY3ZTVjODJkOTEifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord/src/plugins.rs#L301-L329",
+          "version": "repo-lines-v1:sha256:6b75124f43716d28d709b2857c09454a27e3b5fbf768e99bdf97dea2e324b2a7:eyJzZWxlY3RlZExpbmVDb3VudCI6MjksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjcwNzIyN2NjMDRjMTdiN2EwMjEzN2Q4YWM5ZTY0M2E4OWZhMGI4OGU3YjI0ODc4ZDhkOTRhMzNjMTAxN2MyN2MiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU1MjJjNDJjZDE5YzZkMDNkODA4YzQ1MjcyMDU1MjgyNWI3ZWExYzViNDkxYjIxODUxMWNhYzc0MTVjZjlkOWIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjdkZWQ1N2NkZjYyOGU3YmNmYjdkNzY2MzJhOGQ3MTQ4NzM0YzA0MWJjNjUwMjBkZDg5NmJlZjE4OGE3YTIyMTQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjY0M2YwNGQ2OWNkZjk5YjdhYWEyZjIxZGQ2NDJiYjBlYjE4MWRkOWUwMjJmYWYyMWZkMjI1MjE3YTk5OGUxYzUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_74619bbf1a3f495b9642cf21d1d930f9",
+      "statement": "Ghost text is the original content when an overlay is connected, otherwise prefixed with a deleted marker.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/plugins.rs#L336-L347",
+          "version": "repo-lines-v1:sha256:faf8db4b350c95705ea4c36ab6a25fc52a88d323503916d9fd26865ca64aa231:eyJzZWxlY3RlZExpbmVDb3VudCI6MTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImE2ODBlOThjMmQzNGU5ZjU2MjI1MjQwNjYwNDQyODgzY2Y2ZDMyMmRlMzIyZWVhYTQ1OTA1MDQ2ZGM2ODk0NmYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjY2ZmQ1YmU0ZWZhN2NkMDAxNzRlNzE5YmI2MmEzMTRjZmZhMjVlMzZmYmIxN2I5ZDFiMWYwYTJjZjQ4MmY0NzYifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_a247f06acded4293b5302c7043a5ffac",
+      "statement": "ReviveDeleted is read once at startup, so changing it needs a restart; the installer restarts the proxy for that reason.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/install.rs#L55-L61",
+          "version": "repo-lines-v1:sha256:f0edda1a5da3e1ca3ebdb0f5bebd51892e982bfa544331f33172dcb3ca02de58:eyJzZWxlY3RlZExpbmVDb3VudCI6NywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNDIyMzRhNjExY2NhZWUzMTgwMmY4M2RlN2EwZDlkY2RjNTgzYzViY2E1ZWRhOTlhNTNjMjE1NWNlNTg0NThmZSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYjljYTcyN2VjYjA0YWMyYjM1NDdhZWNlMGFmZTg3ODljNzQwYzVhNTM1OGFkYWMxNTZmYjQ3OWE0ZjhhZDJlNSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNTRhNTMzODQ3NGEwMWJmZDFmNjFlMzk0NjkyYjliY2VjMzE5Yjc0ZmUyZjVhZjA4NzUxZTc5ZmMzMGQ1NTkxMCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYjE1M2QzOWVkNDc5ZTBlZmZhZmJiNGI1ZDFjNGFlYTRjZmVhOWVjY2QzNWU2ODIxOTM3NWYyNGRiODY0MGFmOCJ9"
+        },
+        {
+          "resource": "repo://crates/ferrocord/src/main.rs#L256-L258",
+          "version": "repo-lines-v1:sha256:dfea30ac863059983dc045fedd1e5a25745fda2c249e662679460644896138e8:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNjk5NWYwZDg0ZmNmMjUzYjdlZjUyNjMwOTBjZmJmNGJlZWMzMjQ3Njc5NGFhZmJjMDQ5NDFmMjEyMzQ3ZTQwMCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYmNkMjY0YzU0NDg2ZmRhMmYwY2QwMzY0OWFkYzY3YjM5NWZjMjg2OGFjZjZlZTM3YzRhOWI0YTFkMWU3OTZhOCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiODA3NTEyZWQ0YTkyNzEwZjgzYmYxNDJiZjYzZjBiNWQ5N2JiYTI2ZmUzYjZmZTg5YTk0ZjMyNzE4MGVmZmU2NCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZDM3MjAwNDVhODgwNWFiZDNkMDhlNTIwOGMzNDExOGU2ZGYwZGZlZjE4MmFjM2VjNTZiNGQ5YmYzZDE4ZWE2ZCJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_9e1f596ee79e445d9ef3a5f34d78526f",
+      "statement": "EditHistory appends earlier versions as subtext lines only when enabled and no overlay is connected, never on the user's own messages; edits with unchanged text are not logged or reported.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/plugins.rs#L235-L299",
+          "version": "repo-lines-v1:sha256:efa038c88982a461006dc8312913cac8eb9baa79c762e685bd2a3a06302600b3:eyJzZWxlY3RlZExpbmVDb3VudCI6NjUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjZmMDA3NmVmNzBlZTk2YTc5MjM0OTgyYjE3ZmIzNWVhOTU4YTk1NTU3YTNiNGJkNWZiY2M5ZjcyOTUzOTU3MmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjBjNjQ3OWNjMjMwNDQwZmQ0MWU4MjI0MjE4Njc5Njk4NTU5ZDI4OTNiZDY3YjQzODBhZmFiODExYjM4YTU1YWEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjNjZDQyNmI2YzYzODU2MmFhMDMxZWVlZDI5NzExYTgzNWFhYzQyNzVhMThmMmMyYmNlNDEwYzQ4YWZiZWMxZjYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUxNTNjMTVhY2E3MzA2NmVjMDNkYzAzODk4MTJlMDE1NjU5ZmQxOWUwMGRjOWU4MGZlNThlOTE4NTk1NTU5ZWQifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord/src/plugins.rs#L349-L363",
+          "version": "repo-lines-v1:sha256:3f075df67183aba6144c337ccdea45a4725851f90ad444d0b8c9e4793a290bb2:eyJzZWxlY3RlZExpbmVDb3VudCI6MTUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY2ZTUzMDIwNjVhOTJjM2JkMzU4ODEyNjg0NDdjMDlhMTE0YjBmNzMwNDE0OTYxNjQ3MTMyN2JlNjkzZDY2NWMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE5ZTc2MzU1Y2YxMTk5NDgwYzNmOTk4MzZiMTQ4NmM4NDFkODkxZmFhZDkwNGM2MDhlMDkzMDIyZDM3NTdhZWUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjQ0MzMyODg4NjFkMjI1OTcyNzg1ZWNjNzYwMTg5ZWZhNjFjMDQ1MmQzNTkzODViNDJlY2NiODE2MDdjZDhkNzcifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_046fcff6f38445df813766c5691e77e4",
+      "statement": "Deleted and edited events are appended to messages.log and reported to the overlay link; the edit is reported only when the old text is known.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/plugins.rs#L163-L186",
+          "version": "repo-lines-v1:sha256:813df8b7efc6138adf90df7a67f8352196c14f32808062ec13c754e8d2d3888d:eyJzZWxlY3RlZExpbmVDb3VudCI6MjQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijc1OGUwNGU3M2ZmYzc1OTUxMDgzM2M5MDE4M2I3ZTM5MTc2ZGI2ZmM4YTJjZDBhNjQ1MTk4ZjkxY2JiMjUxN2MiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjFlNzVjNzBkOTQ2MzYyNWUxMDc5ZmQ4ZmM4ZWU2MmFkMmU5MmM0MmJlYWFiZmQ4NWI3OGQ4ZTBhNDk3OWI5NGEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImZmMmQ1ZDllZmU3NTA4ZDdhZTQ0NTlhNjUwZGE0Njk2M2E5NTY0YmIzMzgwZjZjN2EwN2M1MjVlY2JkYTJkYzYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjU5OTViNmRlZjU0YzkyNzc4M2ViNmE5MTc1ZWUyNDNlYTQ5MDY1OTM4NGYxMjQ5YTY0YmRjMWZhMjY4NTQwZWMifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord/src/plugins.rs#L267-L292",
+          "version": "repo-lines-v1:sha256:178cc6dcece233b6e3903d3f12db012a4d4f7320c0a8dc70a7a2e8371d086d18:eyJzZWxlY3RlZExpbmVDb3VudCI6MjYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImI0MjU5NzAxODJhNGQyN2Y0MTVmOTlkMDU2NjJlNjNiNTNiMTIyOTVlNGU2MDEyODRkOGFhZmY5OGM0ZjhlM2MiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjhkYjMzOWMxN2Q0Y2M1NGU3MGM0ZmNmZWNiNjExYmI5ZTdkMzYzZjI1YjE4ZTA5MjNhMWQzMDZjYzk1OTI0ZTUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjZjNjc3M2UwNGI0NzVjYmQ2ODRlOGFjMzgyNTg2MTRhNWUxZTlkYjM3NjY0MTkwNDdmYTU0YjdkZmQ1OWM0Y2EiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjdiNzJhYmI2N2M4OWIwOWFlMDFlMWU2MDYwYTU0NzQ5ZWU0MmFkNzY0Njk1NWQzYTViNzZmZDJjM2RiM2Q2ZTYifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_b026e0f9ddbb4109a92a1656db54ce0b",
+      "statement": "Clearing ghosts: the proxy removes them from state, always replies ghosts_cleared, and the gateway injects MESSAGE_DELETE events into every connected client's stream without running plugins, only for JSON connections that have a sequence number.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/gateway.rs#L110-L151",
+          "version": "repo-lines-v1:sha256:61089504337c8951aff3f8ed21d270116c170020d590dc942039d1c10a9b63e9:eyJzZWxlY3RlZExpbmVDb3VudCI6NDIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImJkMzAwMmYyZjc2ZjE2YWEzZWRmNmY2ZjZkMmQ4YTEyZDNkOTllYzFhZmE0ZDlmNmVjNGFlOTVjYTQ4N2ZhZjgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYzYTM4NzIzNjU4ZmU4ZjA1MGEyM2FmOWNiOWU0NjE1ZjI2NGRhMTQwNTQ5YzIxODNjODg1MjgzZmI4NTUzYmYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjIwYjZlODUxOTcxYmVmMzk4NWU4MjFjNzAwYzg2Nzg0Yzk5NGM4YzM3ODY0ZjYzNmE0OTgwOGFhYThhODc5YWEifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord/src/link.rs#L98-L112",
+          "version": "repo-lines-v1:sha256:bcebe226fe0aefdf9f020ac9f0dabcb6867c65c7d3f49c2b7c3a4915b850cdbd:eyJzZWxlY3RlZExpbmVDb3VudCI6MTUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImYxNTA2ZjcyZjY4ZTVjYzM5MjBmZWY1YjcyMzM1MTY5ZmYwNzRiYTk0MzRmMjYzNDdlODY1ZTg1N2U2MWFhZjEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ4OTNmNDBlMzc4MWViODk2YzgyZDA0NmEwODA2N2ExMWUzNWNkZjJmMWRmYWYyNmZlYTkwYjhkYjY2NzY0MTMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImM2M2U2MzBjOTNkZjRmMjNhMDZjMjc0ZTA1MjI5ZDJlYjQ3Yzk4ZDI5ZjljOTczNWE5NTEwOGQwMzk1ZGJiYjUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImQyMDA2NjVhNGJkNTc4MTU1MjBmNDRlNzU0NzI3NDllZTQwODg0N2ZiYTk1MGFmZTE4ODMzN2M2NzNiZmU1OTUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_686036f135d94b728c548a5e936a0b70",
+      "statement": "ReplaceEvents keeps op and s on each frame, so several frames share one sequence number.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/gateway.rs#L217-L228",
+          "version": "repo-lines-v1:sha256:a4b53611aef9553f96fd665ab43859af6af70544eeec4f7dd6b2aa11be9ad7f7:eyJzZWxlY3RlZExpbmVDb3VudCI6MTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjkwZGQ1YzkwMjBjY2I1OTRiZTJiMzg1ZWFlMDIwNGZhY2Y0NzEyMjg1MzRmZDU4YjdjNGU4MGM4MGZhNjRmZjEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ4OTNmNDBlMzc4MWViODk2YzgyZDA0NmEwODA2N2ExMWUzNWNkZjJmMWRmYWYyNmZlYTkwYjhkYjY2NzY0MTMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjExYzUyNGM2YjdmMzAyYzc4MmMwYjU2M2U0M2IyZmQzYjA4MWI0MDIzNmQzMTAwN2UyZGZjNTcxY2VhOTZlMGYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjM5Mzg3M2MzZjliYTg0ZmYxMjhiMDBiYjMxMWQzM2FiZGQ5NzMyZjJkZGEyMjc1N2UxMzZhZWUyNzkwZTZjNzcifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.1",
+    "at": "2026-12-20T01:26:21.182Z"
+  }
+}

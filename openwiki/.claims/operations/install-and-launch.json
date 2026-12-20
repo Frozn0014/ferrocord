@@ -1,0 +1,124 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:274b5cc1a8520b2fa454aabe1165b7b2ce0cbe175f7a2d62138f30f446a515c6",
+  "claims": [
+    {
+      "id": "claim_1e551822fef7448b8c75e05ed5c83088",
+      "statement": "install sets the AutoConfigURL (PAC) last, only after the background proxy answers, so a failure earlier cannot leave Phoenix offline.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/install.rs#L48-L75",
+          "version": "repo-lines-v1:sha256:1d690de03f935d616cb58c3af6faa2710f392efb9df32bf113338b0679d127a0:eyJzZWxlY3RlZExpbmVDb3VudCI6MjgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdhZmQxODc0MTVhNTJmYjk2ZmJmY2ZhNjc3MGI4NmRlNzY1ZTA4Y2I2YjA4MWJiMDBkZDQxNzFlNWMxOWMwN2IiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImUyMmZhYTUzNWJkMmVhM2Q1MmU3NDFlZDQ1NDQzNWI3ZmU0OWU4MzU4NmU5NDNkOThkODJiYmZiMjRkMWY1YzUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijk4OTJkYmIzOWVkOGNmYzUxMjNlOGZlMjdiMzA2NzY5Y2M5NGNkMDM4Mzc3ODdkOWVhYTJmNTIxNDBiNTE4NGQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImNiMDY1ZmVhNmFhYWI3ZmI4ZTBjNGFlNjU1NTU0MWUxMjA0ODQ1MTcxODUxNzYwYzEyMjAxNDJjMmE5MzYzNTkifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_30305815e55a464bb67f9a08fbc9319f",
+      "statement": "install refuses to replace an existing AutoConfigURL that is not Ferrocord's own PAC URL.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/install.rs#L100-L111",
+          "version": "repo-lines-v1:sha256:8e5215f1e0e30bea29458b082eee6edb54c404b4509935d8f1adba82a4bb9601:eyJzZWxlY3RlZExpbmVDb3VudCI6MTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjExMzIzNmVmNTVjNWRmNzNiZDYxZmE1YWMzOTM1MzY5MzFjNThmMjg5NzEyZmZkOWE0MTZjZDMyOGI0Mzk0NWMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImUyMmZhYTUzNWJkMmVhM2Q1MmU3NDFlZDQ1NDQzNWI3ZmU0OWU4MzU4NmU5NDNkOThkODJiYmZiMjRkMWY1YzUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjJjNjFmYTk1YzE0NGMyMWZjZWVkYWU4NjI1YzI5YThjMGI5Yjc5YjIxZTI1ZDQ0NjQ4NGMxMmUyZWM3ZjhhMjAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjgzZjRlYzYxZjkzNDU2Zjk1MGZkOTAyYWVmNDIzYWE5MjI1MzVjMzljMmJkMWVkYjcxOGNhMmIzMGEyZjY2YWIifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_698a4151f9b44f1eaaf412fa052d0088",
+      "statement": "Shortcuts and Run entries are wrapped as `launch -- <original command>` pointing at ferrocordw, and only for Phoenix installs of the chosen channels; the original is kept inside the wrapped command so uninstall restores it without a backup.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/install.rs#L1-L24",
+          "version": "repo-lines-v1:sha256:14b610743c37e6e0bcc1a29da7b1230e83042d56d0eaca5f4210edae46b1ac0a:eyJzZWxlY3RlZExpbmVDb3VudCI6MjQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjE3NjRhMTkyNGEzNzM2MGQxOTg5NDYwY2Y2MDRiNWViOWY1ODA1ZGI2YjQ5N2MyY2E1M2Y1MTI3YzdhYzkxZTciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQ0MTAzYjYyNWU5MDg1MGQ5YTdjNzQzZmU1ZDJmM2YwZTVkYTQ2NzM0YmJmY2YzMzFiMmQxNzZmOWYyMTg4ZmMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImE2ZWM0MzAwMWFhNWQzMjU4ZmY5NTc1OTFlOTdmMDdiMDFmOTBhNTI1YTA5Y2Y3NzAyNTFlZjkyYzc3NjI3ZDAifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord/src/install.rs#L252-L339",
+          "version": "repo-lines-v1:sha256:c310d3c55e64c9000363a9777bd55d224a71f1cc9d94da51834b3abcdfccfe16:eyJzZWxlY3RlZExpbmVDb3VudCI6ODgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjFmYWI0ZjQ4Y2U3N2JhNmVlMDljNzlkOTgwOTlkZDQ1NjFkNTQ1M2QyMzUxMGMxNWJkYmI3MGQxYzk0MGU3ODgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImUyMmZhYTUzNWJkMmVhM2Q1MmU3NDFlZDQ1NDQzNWI3ZmU0OWU4MzU4NmU5NDNkOThkODJiYmZiMjRkMWY1YzUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjlmNWQ3NTM2MGZhOTY5NGM1NDJkYmI0MDVjODVhNDk3NmVkMjg5MzgyMmRjMDhiZWE1Yjg4ZTY1YTMyOTRkNDYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjNlZjk1MTliNTE4NDQzM2ZlZjFhNTc0Njg3MzQwMTlhMTJhMTAyZjA4ZDMwMWNlMWFhZTBlNzgyMjExNDdjNDAifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_6d2202eb6f3f4ec2846afb56c92ad071",
+      "statement": "uninstall removes AutoConfigURL only if it still equals Ferrocord's PAC URL.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/install.rs#L77-L93",
+          "version": "repo-lines-v1:sha256:ec1f14932a3f0d25331b2bbef26b7acaf5e202b254911a82d7abd632ae5c27e5:eyJzZWxlY3RlZExpbmVDb3VudCI6MTcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjA4OWI3OTMxYmNhMTg1ZWJkYzg2YTE4OTcyMGI0YWEwMzYwODgwOGMyOTE5ZDBkYjQ0MDk0NzY3MTk1ODY5N2YiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImUyMmZhYTUzNWJkMmVhM2Q1MmU3NDFlZDQ1NDQzNWI3ZmU0OWU4MzU4NmU5NDNkOThkODJiYmZiMjRkMWY1YzUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImI1Y2M5ODRjNGVlMWRiZDc5NWE1NjRlYzQzMWY3MmQ0YzdlMWUwOTllZWYwODM0ZmVlMWNiNjhkYTZkMWZkMjciLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImNkMDBiNmJjZWMyN2E3MGU1ZWU4MGM4ZGMyZjJjMTYxMzA3NDFjNDA0Y2Q2MWY5NjQ0MjhkOGIzNTRhZTE4MjAifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_354211e14e97453abdcace98a4388a47",
+      "statement": "`background` re-wraps shortcuts on a blocking task while serving the proxy immediately; a failed re-wrap only logs a warning.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/install.rs#L113-L131",
+          "version": "repo-lines-v1:sha256:d95cb3e4a79676a28e0fa7d39cab61f34d024e9cd1afa6f3eeb496d9c08968a6:eyJzZWxlY3RlZExpbmVDb3VudCI6MTksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjhjZGY1MDUwZDIzMmNmNmQ0ZDRlZWIyYmRmNGNmMzJkYWQ4YTY2MGFmZTJlMmE5NzM0MmE5M2EyN2I5MjQ3ZTUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImUyMmZhYTUzNWJkMmVhM2Q1MmU3NDFlZDQ1NDQzNWI3ZmU0OWU4MzU4NmU5NDNkOThkODJiYmZiMjRkMWY1YzUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImU5YjAyMjAwNzkxODdkZmIyNmExY2UxOGVjYzBiMTIzMTM1MzJmN2E1MTc5ZjY5YmFjOGNhMzY5YjNlY2VmODMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjQyYWZhYjA3ZTg3Yjg3NzU3ZmI3ZTk1OTA4NGMzMTEyMDBkMjY4ODEyMmJlZTc3Njc4MDg1MWZlZDBhNmY0YWMifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord/src/main.rs#L120-L133",
+          "version": "repo-lines-v1:sha256:8ccc828a092a4a1bb6162159907e725fc19873ad93553b3f5ba7b92dd6bc8264:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImZjNTYzYTA1MjFkZjYxYzI3NmYyNzdlNzViMzdiMWI0MDY4MGM0MTExZGE0MTIxNDRlMzE2NWJkZDJmNWFkY2IiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImU2YjA0NDkxNDY5NzIyZTgzNjNhOTRlNDA0NDUzOGUwMTNhMmEyMTdlMzZiMWU1NjhiYTYwYWNiN2I0YzhmMmUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjY3MmI2NDU5ZTRiN2UxM2VjNTA3N2ViOGIyZmQ4MmUxMDhkNTFlNmFlZTEzODE2ZmNiZGY2MTFkMTI5MmQ0YTIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjIyMGQ0MjM4MjcwNTY5OGJjYzA2ODU2MzE5Y2Q3NjE4ZDE1ZmM1M2U1ZTViODY3YjI5ZGNjOTExOWQ1YjYxMTIifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_04a198e74fa24348bcf075ac14b43a99",
+      "statement": "ferrocordw writes launch.log (appended until 1 MB) for launch and proxy.log (truncated each start) otherwise, and spawns ferrocord with CREATE_NO_WINDOW.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/bin/ferrocordw.rs#L27-L64",
+          "version": "repo-lines-v1:sha256:ab64a00dbf1458cc4f395853c23f757c8a754b86bca6c9cb437c82be6b96315a:eyJzZWxlY3RlZExpbmVDb3VudCI6MzgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImJjMjY2ODFjZDYyOGJjMGU1NWZiMzUyMGMyZjA4NzkzYWI3NWZhZDAzOTJhN2JiOWIyYjVlOWJkNmVkZDljMTYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdlYjcwMjU3NTkzZGEwNmY2ODJhM2RkZGE1NGE5ZDI2MGQ0ZmM1MTRmNjQ1MjM3ZjVjYTc0YjA4ZjhkYTYxYTYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjQ3ZmQ0MzZlOWY4OTRiMDhmYWQ2YzMzMDI5ZWNjMzE5NTE0MzczYzU3M2VhNzQ2NWIxZWY0MjE3MjFhOGVjMDQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUyMGM2YjI5MGZmOTAyMjJhYzA0ZDYxYTdjZTU5ODE0ZjcwOTQ3ZjViZTY0NzcwZjZmZmIxNDZkZjU0MTk4MzUifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord/src/bin/ferrocordw.rs#L77-L80",
+          "version": "repo-lines-v1:sha256:e82cc4182fbb300e289c651774aea007a20421de332df32cb026c79d80a6a700:eyJzZWxlY3RlZExpbmVDb3VudCI6NCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYzc1YzQ2N2MwOGE3MjFiNDNlYTIzMDg0MDVkNmI3MmVhZjMyNDczY2JiZjY3ZjcxY2E0MjQ2YjdhNGNhMGRiNCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZTIyZmFhNTM1YmQyZWEzZDUyZTc0MWVkNDU0NDM1YjdmZTQ5ZTgzNTg2ZTk0M2Q5OGQ4MmJiZmIyNGQxZjVjNSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMjMzMDRiYTUzNjgzZDdlM2QzNGNhNDAzODIzMGY3YzJjYWJmMzkxOWMzZWNiMTAyNzczZmI0NzE0MjhlNzBjOCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNTgwODFiNmMzMDVkNzU3NzA2ODU4Mzk2MzEwMjM3MjA5NjFjNWRiODdiZWYwZmE0Nzg1YjBlYWVhYTA0NTAyMiJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_e6fd0bbea94746e5a325f45eaeec8265",
+      "statement": "If the port is already bound, launch starts the client against the existing proxy only when the holder is ferrocord.exe; otherwise it refuses.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/main.rs#L219-L241",
+          "version": "repo-lines-v1:sha256:a8b8eede4c2e692aa8e2b62dbb05f0403c0826f666a0c3c4b2521c22e69ef748:eyJzZWxlY3RlZExpbmVDb3VudCI6MjMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY1NWU1YWJmMDZjZjM0MzQ4NWNmZjFmYjZiMzg2NzY3MmIwMGI0MWEzZjhiYTlkNGY2MjZjMWQ0ZTJkNzVlNzYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFkOWUxMjU0NjQyNTU3NmQzZGVhZThjOWI5ZGJmMTI4ZDVkNmRkYWY1ZDdmZTg1NzkzNDkyN2RlZmZhM2I5ZGQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjM1ZjZmNDY2ZTU5Y2ZjMzA3MDNjNDVmNzJhZjY1ZGU1NGFjMzYzZDM1NGNjMWEzMzMwMzUwYWNkNDUyNDM0YzQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjIyZjE0YWNlYmQ1MWFkNGJiMjlmMzQ2MTc3MTU3YjBjYmVmNTM0NzdlYmNlY2JmMThhNWMxMzRjNGFhMzNhZWYifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_365b4f1010a84e9c95e9fa8aee56ecff",
+      "statement": "Holding Shift skips the overlay for a launch; with the overlay on, detection picks the newest phoenix-<version> build directly instead of the launcher stub.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/launch.rs#L301-L357",
+          "version": "repo-lines-v1:sha256:d1387aa87eb914837c0ca549acde826329d3c7f785dc1286ddb68e8dd7121c47:eyJzZWxlY3RlZExpbmVDb3VudCI6NTcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjM1YWVjOGExNWRjYzRkOWIzMzc0OWFkMDljODA1YzExNjAxODk0MzQ2OGZiZDg0M2ViNDE3NmQyNTIzZDc3MTUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjM1ZjZmNDY2ZTU5Y2ZjMzA3MDNjNDVmNzJhZjY1ZGU1NGFjMzYzZDM1NGNjMWEzMzMwMzUwYWNkNDUyNDM0YzQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjVlOTM5ZmYwMWE1NzU4NGYzZmE1YjViNWQwOTg1YTRiOTJhZTYyMWIxOTdiZDljYWFiMTM3NDA5YzViNGQ5YzYifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord/src/main.rs#L100-L118",
+          "version": "repo-lines-v1:sha256:ec66b87545c9ad505bff455c17a0af717f34b5113b94db338bbdc8b6aaf1aa74:eyJzZWxlY3RlZExpbmVDb3VudCI6MTksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjlmMzU3NDIzMjRkNTAwMDM3ZjBkNjViNDdhYTA5OTFmMmY4YTkxZDllZWMwYWYxNTA0ZTVmN2UyZjRkNWQxYTgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijc0ZGM3ZDAxNWY5NmE0ZGQyZTIwYjg5ZTEzMDU5YmZlYzQwZjIzOGQzYThlNGE4ZmFhYWM4YTE2YjEzZjZjZWYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjI1OTZhYjlmYzJlZTlkZmU5MDY4NjI1YzY2MzIyMGQ4MGMzZDc5Zjg1OTQ0Nzk4NGM3OWIwYWEyZGI1MWFiZjQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImM1MWQ0NDhjMjMwZDkwYWViOTQ2ODk4OGNmYzM2ZjdkY2Y4ZmViNjkxNDRhOTkyMWIyMGRmYzExOWQxZjlhOTEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_056ff00c43d94490ad392bf1820ac20b",
+      "statement": "Overlay injection starts the client CREATE_SUSPENDED, loads ferrocord_ui.dll via a remote LoadLibraryA thread, waits up to 10 s for a ready event, then resumes the primary thread found by probing suspend counts; failures kill the child.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/launch.rs#L137-L228",
+          "version": "repo-lines-v1:sha256:da35fbf04438d7a87a41a0788206d9fbf154984babfa63d618a2f5130790e7e4:eyJzZWxlY3RlZExpbmVDb3VudCI6OTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImNjOGU5NzQ1MDQ3YjQxYzRlOWU4ODNkZjA3NzMwNTU1YTA3MWQzMWM1YTUyNTUwZTViNGI2M2ZhZjQxZDQ5MTQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjQwNzZiYTk5MjE2ZTJkODdmN2I1YWRlYjg5NGY3ZWJmODY4NmY3YWE0MmIyNzBhZDFiZGE0MzcwZmU4NzJjMjMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjgyOTJmYWU1YWYzYmQwN2EyYmU0MGIzZjU5ZTVjNGY5MDc2YzlmYWFhYmRmZmVkYTcwZWFmYjIyNTQ0MzM5YzEifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord/src/launch.rs#L230-L299",
+          "version": "repo-lines-v1:sha256:a0d4e018717103715cc95e4b9516d8b5359ff326fae78c32ee2ec091c3d66134:eyJzZWxlY3RlZExpbmVDb3VudCI6NzAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImIwYzRiNDI2ZDU5ZGI2MTEyY2NlNmE4MGQwMTAwZmI1NzkyNGQ3YWQ0N2Q3NjUxMDJhOGNkODE0NjY5ZDIxODAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjM1ZjZmNDY2ZTU5Y2ZjMzA3MDNjNDVmNzJhZjY1ZGU1NGFjMzYzZDM1NGNjMWEzMzMwMzUwYWNkNDUyNDM0YzQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjBlMTg0MjM5NGE4OGRjOTA3MzQ2NzQwZTZjOWZjZWVmYzU4ZDM5MDM5YjdhM2E5YjNjZjVlODJmMDc5N2IzZGUifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord/src/launch.rs#L55-L134",
+          "version": "repo-lines-v1:sha256:1e9835afca62b65e0c2b6efc22ff06fa931fb46b8b3794401125047915c28796:eyJzZWxlY3RlZExpbmVDb3VudCI6ODAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjA5NWJhN2QxNjhkZjVmZTQ1MTMxMWIzZTIxMjZlY2FjNTkwNGUwM2QzNjhkMDU4MWVmN2M5MzdmMjliMzU3YTEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImNhNGRjMzJjOWRjYTdjZjk1MTE0OGVhOWI0NTExYTNlYWVjZTgzYTZkNzk5NDhlOTZlMTE1ZGE2ZWI0N2E4ZjAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImNlOGM1ZjQyOTYyMzliMDBiMzQ5OTM1MDhkMDMyMzJmZDkzYTU2MjgxNWIyN2MyYzc3YzRlMDVkMzM2MTBlYTUifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.1",
+    "at": "2026-12-20T01:26:21.182Z"
+  }
+}

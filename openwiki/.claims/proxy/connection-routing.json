@@ -1,0 +1,124 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:cc7bc3c470bcc2aeab37cc13ec0e0f63a23b648ed26f0406a6f7dbbf6fef1134",
+  "claims": [
+    {
+      "id": "claim_b391c0cc379f49fa9e9f337af40084ac",
+      "statement": "The proxy listens on 127.0.0.1:47380 and handles each connection in its own task, logging errors without stopping.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/main.rs#L331-L341",
+          "version": "repo-lines-v1:sha256:872117812926b549521d3258ca70ee781e8d24814aecceb9b9756ccca6e6d637:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjhmN2EwNjg3ODI5NjQwNTkwMzUzYjMzNTAwNTk0ZjM2MjRhMzZhMmE1ZTFhNDFkYTRhOWIzMDJiMmUzNmNiYzAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjM1ZjZmNDY2ZTU5Y2ZjMzA3MDNjNDVmNzJhZjY1ZGU1NGFjMzYzZDM1NGNjMWEzMzMwMzUwYWNkNDUyNDM0YzQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6Ijk3NjAzZDQzNmIzZDc1OTRjMDQ0NGE1Yzc3YjY1MTc4Y2Q5ZmJmZDg2ZWY5OTgwZTQyNTZmNTE1MjU5YTA5NjYifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord/src/main.rs#L45-L47",
+          "version": "repo-lines-v1:sha256:361dfd29fd3231fc1685910581a5e81c75f11ea3ca2e8a8c69356bbace4fad0f:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNzhkMTY2NThkZjMxNTgwOWY5YjdjNTY0YWM3YWRiMjYxZjExODZhMzYwNGE1MDVkMzM0ODZiM2MxMWE4ZjE5NyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNDFhZGU0OGEyZmI0NWMxYTc3NDQxZTcxOTAxNDFlOTg4NWFjMTEyMTUwYmI4MDczMzY1NzcxNzVjZDE2YWRjYiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYzZhNWM4ZmRmMDgxYTE4OThkNTRmYWZjNWQ1ZDdlYzljZDU5NzZjZTkzNWU5YjkyNmQ0ZmNmNTYyNDRlZjY2MiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZTAwODcwODAwYThlOWZlNDg2MDgwNmNiZjY0MTZlYzBjZGMwYjg5YWU1YjhhNzVlMzI1YmEyMjBmM2I1MGVhNyJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_0da3bd3c91bc41f18e5d63572008dec0",
+      "statement": "GET /proxy.pac is answered with a PAC script built from DISCORD_DOMAINS that sends Discord hosts to the proxy (falling back to DIRECT) and everything else direct; if the proxy is down Phoenix stays offline.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/main.rs#L348-L357",
+          "version": "repo-lines-v1:sha256:1681b365d70983fc5a1808fc7a9abe2a903bfdacf67d676d5b6f40caa812ef12:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImE2MWRmOTlkNGY2NThiYzY1ZjI2NzgxMzIwMzQwOWZlMzk1ZGU1OWRkODQwN2U5ZjQxY2IxODdhZDA2MDFjMmMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ4OTNmNDBlMzc4MWViODk2YzgyZDA0NmEwODA2N2ExMWUzNWNkZjJmMWRmYWYyNmZlYTkwYjhkYjY2NzY0MTMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjBhZTExYTdiYmM1ZWJmZWFiZDczNGJjY2ZkYzg5NWU3NzEwOGM0YjAxNzJkMGQ5N2Q1ZThiNzJjZGRlYjdkNmEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImVlODcxMzkyNGM1NTc5OGY3YWY1MTRhODNhYjE4NTI1NWI3YTlhOTJiYmFkOWU2NTMxNDM0Y2U1ODk1NTI4MjAifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord/src/main.rs#L709-L730",
+          "version": "repo-lines-v1:sha256:18689631a9c84ce22c46cfadddc85323c4cad71ac09e21a995c8cfdc3b6d388c:eyJzZWxlY3RlZExpbmVDb3VudCI6MjIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEzNmZkZmZmZTdkNDg4OGE1NzE0ODI0NTE1NDI1MTY3ZDcwNzViYzZlNTc2ZTJmYTllOGZlZGU5YzdhN2QxMTYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE5ZTc2MzU1Y2YxMTk5NDgwYzNmOTk4MzZiMTQ4NmM4NDFkODkxZmFhZDkwNGM2MDhlMDkzMDIyZDM3NTdhZWUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImNhNzUyNzY3ZDFjNjc1Y2JiOTA5MDU3MWYwNjMxYTQ4NjQ1OWM1MTE3YWZkYzEwYWI2NzQ3NTI0NGM1YzJiMWYifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_642665cb8aa64b62b12a0df4a5711ac2",
+      "statement": "A connection that closes without sending a byte is treated as a port probe, and CONNECT headers over 16 KiB are rejected.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/main.rs#L343-L347",
+          "version": "repo-lines-v1:sha256:1f1da54b86397dc680de42d3753d1b80a0bd28ec5dd566156ddf949f5fd4ba42:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMGZmZWJiYjQ1YTI2Y2NiMTUwYTExNWRhMTVhMmJjNjNhNjUxYWQ3ZGU5NmU5OGMxYzgxN2QxYjEzMDQ1YmUyMyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYWQ5ZTEyNTQ2NDI1NTc2ZDNkZWFlOGM5YjlkYmYxMjhkNWQ2ZGRhZjVkN2ZlODU3OTM0OTI3ZGVmZmEzYjlkZCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMTllNzYzNTVjZjExOTk0ODBjM2Y5OTgzNmIxNDg2Yzg0MWQ4OTFmYWFkOTA0YzYwOGUwOTMwMjJkMzc1N2FlZSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZDc5ZjhkN2QzNGE1OTA0ZWVkN2QyZGYzY2FhMWZkNmE4MDE5ZDYyMzAzMjMwZTkyNGE0Yzg1OWNmYzYxM2UzNCJ9"
+        },
+        {
+          "resource": "repo://crates/ferrocord/src/main.rs#L683-L707",
+          "version": "repo-lines-v1:sha256:5434c17d2d6fa2e0a3cbda01e984ea4dcc11a38bf2c6e43cda2cc331b5ad936d:eyJzZWxlY3RlZExpbmVDb3VudCI6MjUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjliYzIzNWUwZjg2NThiZjRjMzRjYTM5YWFlYWQwY2Q5NTQ0YjE3OTZmZjRjZDFlMGI1ZjMwMWQxNTVmN2Y3MTEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImU0YmY3NmFkMmMyYWM4ODkzMGMxMTIxZTY0NDFiMWZlNzRjYmRmODA3OWZhYmQ5YzBlZjYwNDI2OGQ4NDIzMGUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjNjNjdjZDU0MTg2YzAxNGRhNzJhYjI1ZDRmNjQ0YmJiNmM3ZGVhODcxMGViOGUyNWI0ZTgyNzc4ZDVjNGRjMzEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_316b13b8732e44f49a2bd24ba8b664aa",
+      "statement": "Non-Discord hosts and Discord hosts that are neither gateway nor REST are tunnelled untouched; so are gateway/REST connections from a Discord client whose channel was not chosen at install.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/main.rs#L362-L374",
+          "version": "repo-lines-v1:sha256:9fd2952ebd5eb48b228a5f73bd2633d0323655b5c6f2736b44c6a53d8955de8a:eyJzZWxlY3RlZExpbmVDb3VudCI6MTMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImEyMGNkNDE2NjgxYzBkYTk4YTQxYjI5OTY0ZDg4NjgyMmFmNTVjZGU1NTQ4YWUxYTNmMDNiM2I1Mzk4YjQ3YmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ4OTNmNDBlMzc4MWViODk2YzgyZDA0NmEwODA2N2ExMWUzNWNkZjJmMWRmYWYyNmZlYTkwYjhkYjY2NzY0MTMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjIyYzg3MTkxMmQxNGEzNmQ3YjllYTZmNWI3YzRmNGUwZWJkOWNjZWQ4OTVhZGNiODdmODYxMzJmNTlhYjcxMjYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjE3OTgxOTg4MDc4NmNlNjkwODMwYjc0OTgyZTMzNzk4OTc0YzQwMzVjMTgyODI4YjE4ZmE0NzUzN2ZhYWZhYzgifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord/src/main.rs#L377-L384",
+          "version": "repo-lines-v1:sha256:57dfe66f7aeca16db6ed767345b929908da0016d90b5eb06569e08b56335b146:eyJzZWxlY3RlZExpbmVDb3VudCI6OCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZmE2ZTczYzUyMTA0MTc1MzcwZGM1MGNkNjgzNGZiNWQyYWIwMThhZTFmODIyYzI3YzEwZWQ4ZDQ5NTYwYTllMiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNDEyY2EzNDVjY2Y3NWJmOWMwODA2YmNlNjk1YmU4ZGU4MDhiNzk5ODQyNTFhN2E1NGQyMDJjZjYxMDFkZDQ1MSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMTllNzYzNTVjZjExOTk0ODBjM2Y5OTgzNmIxNDg2Yzg0MWQ4OTFmYWFkOTA0YzYwOGUwOTMwMjJkMzc1N2FlZSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYjUzODRkMDEyM2U4MWZlYWQyZmU4Y2VlZTk4NDEyZGFiNGZkZTgxMDg1ZmQwYjdiMDU3NGFjYzg3M2E4YWExNiJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_75a6b9d2a83d44649a0ea1bc1d58c9a8",
+      "statement": "Gateway hosts are gateway*.discord.gg and REST hosts are exactly discord.com, canary.discord.com and ptb.discord.com.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/main.rs#L755-L781",
+          "version": "repo-lines-v1:sha256:283e2fcc828306d5d7db2e5b6b7e8da1d557ce48a1503063cb92e21dedf630ee:eyJzZWxlY3RlZExpbmVDb3VudCI6MjcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjJlOThiNzJkNjI4NTE3NzMzMjJlOWM1NjI0YzM0Y2M5ZjVkMmZiZDFiODE1ZGU5NzA5NDgyYjIxMjE3MTg0OWEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImI2YmYxYjg3MDFiOTZkYTkyMDRmMzJjNWIxYjM1MTM4ZmU2MWU1YjE4YTM3MDFkODA1NDc0NTQ3N2IxZjNiN2EiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjdiYzk4ZDZiMGRjNDkyYzUwMTZkZjEwODA1YTNhNTRlYjljMTg0YTVhNjEzN2U3ZjRiZWNmYTBjMjIwNTUwZDAifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_34629cde4fcb4539a2a15da11b7e18c2",
+      "statement": "owner::channel_of finds the owning process through the IPv4 TCP table and maps its exe path under %LOCALAPPDATA% to a channel.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/owner.rs#L1-L14",
+          "version": "repo-lines-v1:sha256:da5047ef32b1e90172109b17af5a24f8345e4b3207b43463a1ee05fd89e72be8:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjM1Y2Y3MDQ0NzUxY2I0MmZjZDRhZDU4ZWNiZjk5NmE2ZTQ1ZDYxY2YwY2EwNmU1NTYyNmFhM2IzODgxZWI0YWYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImUyMmZhYTUzNWJkMmVhM2Q1MmU3NDFlZDQ1NDQzNWI3ZmU0OWU4MzU4NmU5NDNkOThkODJiYmZiMjRkMWY1YzUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjhlNzc0M2JlNTc0MGVhZmM1ZTZiODU3NjIwZDFiMWEzM2Y5ZTQ4ZGVjNGVhYWZkNWE3MDU5MzJiMmVjZjNkZWUifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord/src/owner.rs#L51-L131",
+          "version": "repo-lines-v1:sha256:79d87b5d85fd1c1ef643cc1bda18fac2eca7e891d55db6296482c743d394686b:eyJzZWxlY3RlZExpbmVDb3VudCI6ODEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjJlM2Q4YTJiZGQ0YjA0MGUyY2EyZTdjMDEyODQ3ZDllYjczZWZjYjBkZDIxZDQxMjRhNWFiNTllZGQ1OWMzOGYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImUyMmZhYTUzNWJkMmVhM2Q1MmU3NDFlZDQ1NDQzNWI3ZmU0OWU4MzU4NmU5NDNkOThkODJiYmZiMjRkMWY1YzUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjRhMzhiYmUzNzA3NGVlYTFlNWE3ZGYzNDM0MjVhMDRmOGYwNTUwNzgwZTExODBmYmI5OTVmZDFmZTA2ZjA3Y2UiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImU2ZTllOTE4ZmIyYWNlYTMyMTMwZWNkZTE5NjBmY2U1YTBmM2JkMGU2MTNhYWU3NDhkMWU4OGM1NjFlNWU3ZGEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_684903e6d8a545ad9d68ce2b6975c1c1",
+      "statement": "ferrocord_listening retries every 200 ms and checks that the port holder's exe is named ferrocord.exe.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/owner.rs#L16-L49",
+          "version": "repo-lines-v1:sha256:62006aee73e774da41f34fe27860f3426743028d1a9b31633efbbc2b7195f685:eyJzZWxlY3RlZExpbmVDb3VudCI6MzQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjJkMjIyOTQxODgzODE1ZDJhZWRlMDgwNjk5NDU4YjA5NmNhNGNmZmY1NTllZGY3ZmUzYWFiNTM3Yzc3YWFlYWMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImUyMmZhYTUzNWJkMmVhM2Q1MmU3NDFlZDQ1NDQzNWI3ZmU0OWU4MzU4NmU5NDNkOThkODJiYmZiMjRkMWY1YzUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjIyMDkyZjhiYzMyZmY3ZWEyMjZlZTEzYzRiNzRlOTYyMWI4ZmUyODVmMTA5MWI5OTQzZjNjMGIwZGI5ZTQ0OTEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjAwMDNiMmNhZjYzOTkyN2RmMjkyZDY1ZjA3Y2QwOGI3ZDAzNGZkNDExMmFjZmNjNzEwNTAyODNhMGY5MTBjN2UifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_b5b0a2c53f1343569aed15aeddfc93d5",
+      "statement": "Passthrough replies 200 Connection Established, forwards leftover bytes upstream and copies both directions untouched.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/main.rs#L386-L400",
+          "version": "repo-lines-v1:sha256:90e537cf201e0a98fa33005d2bb9826e22079343ba59ee0e7dd4455cfb4c86e2:eyJzZWxlY3RlZExpbmVDb3VudCI6MTUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU3NDMzZGJlMjgwYzI5Zjg0MDZjYzc0NWJlNjNkZTdlMmFiYWM4ODMyMDlhNzExMjg0YTFkOGIwNTU5YjliOGMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijg2NmRmMTg1OTRhMWM3YmQ0YjQ0YzMyNTY3ODE0ZTY1MDU3OWQyNzhjNzM1NWVmMWVjNzIwZDVhYjc4NWI3ZWYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjA4OGY2MjNiZDBkYjFmZjI2OTBlYjE4ZTUyNWUxOTI1YjcxYjhhYzBlNzlmNzkwNGE3YzYyYzc1ODRmOTI2ZDMifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_621c8dfd7af74536b7d6653c6a61f669",
+      "statement": "Interception fails closed on bytes before the ClientHello, accepts TLS with a minted leaf, connects upstream with webpki-verified TLS, hands gateway hosts to gateway::proxy and speaks HTTP/1.1 to REST hosts, closing the client side when Discord closes.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/main.rs#L402-L477",
+          "version": "repo-lines-v1:sha256:02eb30f32f27503b54c43676c6d4fda3e2203f7351ac3114d0e6a5bd3fdbb09b:eyJzZWxlY3RlZExpbmVDb3VudCI6NzYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjFhMGRiOGZlN2VlMDM4MjU5MDgzMDZiYjc4MzY4NjcyYzYyYTA1ZGIxMDYxYzE1ODY0NDg2MjJkMmIyZmQyOWQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjM1ZjZmNDY2ZTU5Y2ZjMzA3MDNjNDVmNzJhZjY1ZGU1NGFjMzYzZDM1NGNjMWEzMzMwMzUwYWNkNDUyNDM0YzQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImE4MTkxZDQzOGYxM2U0ZDdmMmExMDA0YWFjOTNhMTYxZDJiYjlkNjgxZTUyYWRmMDIyYTcyOGYzNTkzYmRmMTQifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord/src/main.rs#L663-L681",
+          "version": "repo-lines-v1:sha256:72086544d5d76665e4ec2ff1859cb41c2738dac044b2342c705e6e50706fed22:eyJzZWxlY3RlZExpbmVDb3VudCI6MTksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijc0NzJmMWE1YTlkMzJkMGUyYjEwOGViMTMzMmJiY2VhYjZjMjYxMmI2ZDQyYWY4YjgyODU3NDQ0YTdiYTEzZGUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImJmZWI2ODllOWZjZTU2NDU5ZmFmNTRlMzg2ZjQ3Y2QyNmEyNzdiMzY1NWEyZmEwMzQyODBmYWU1ZWRjN2U2ZjciLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjJiMmI1ODU1MGJjMTJhMjQzNTZiYzAyNzAyYjRlNWMzNTAxMjk3ZmU0YmNmZTdhMGU3ZDMzNGRiNDJmN2ZlODUifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.1",
+    "at": "2026-12-20T01:26:21.182Z"
+  }
+}

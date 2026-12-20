@@ -1,0 +1,80 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:fe3de603129c1e53006719d1d8d2f1f26e6504f82337b4953bc78df2df3867ce",
+  "claims": [
+    {
+      "id": "claim_c183d67b5107404bb37d89865bfb2177",
+      "statement": "CI runs on Windows, Ubuntu and macOS for pushes to main and pull requests; every platform runs Clippy with warnings denied, the tests and a release build of ferrocord, while only Windows checks formatting and builds ferrocord-ui.",
+      "evidence": [
+        {
+          "resource": "repo://.github/workflows/ci.yml#L20-L37",
+          "version": "repo-lines-v1:sha256:f6badf1e2e66c4c06c4f4cd2bad053376b36e3ee97729991b0e9c5bf548f6e4f:eyJzZWxlY3RlZExpbmVDb3VudCI6MTgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjcwNWQ2YjQ4Y2UyNTFiMjU5Yzk2MTlmYzJlMDNlYWZmNzA4ODMyOWNjZGE1MmQ3ODdmNDFkMWNiODlkNGUzZTQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjUwM2U2MDBjMzIxNTRmZGE1YjJmNzIzYWRjZmY4MzRiZmVkZmU2NWQwZDQ1ZDVkOGU2YmViM2YzMGY2OTNmMzgiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE0NDY2OTRlZDBmOWMwM2ZkNzY3OTExYjRkZDQ5NzM2ZjdlZDAxZDc3ZmViMTlmMmNkNzAxZTg5OTFkYjI3MzMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        },
+        {
+          "resource": "repo://.github/workflows/ci.yml#L3-L6",
+          "version": "repo-lines-v1:sha256:33b78c6c7c3009cf22890d83fafa0177259894f38e288c40cfe65197c1127f89:eyJzZWxlY3RlZExpbmVDb3VudCI6NCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYzc5ZmZiMjk1YzVmM2NmNmJiYjg1NjcxZmU0MzFjYmM4MTY5MjZlYjA4NzYyN2UyNTcwZGIwZTEwZTRmNDVhNCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiODZiM2U3MjU0NjVhZGM0ZTQwNmIyMTJhMTQ3YmMwODk5N2U2Y2M3YmFhM2Y2MzQ0NTQ5ZmUyNTBmNzc3OTIzNSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjIsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZDZkYzBlNmU4MzI4MjBiNGU5YjUyNTIyZGU0YTE1NGM4MjgxMjA2NzY1MWM2NWM3ODM3MWJhODM2MDI0ZDEyZCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYzVhOTU1NzZiYWQyZTRmMzA5YjY1MGJkMjdkMDRiN2M4Y2RjN2NmZmI1MTM2Njc2ZjI5OWVjNDc3ZDYzMjQ5ZiJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_1402fa26c53c4d4e92fa6346805659a1",
+      "statement": "The GPUI testbed is its own Cargo workspace so the main workspace and CI never compile GPUI, and it loads the overlay DLL named by FERROCORD_UI_DLL before opening its window.",
+      "evidence": [
+        {
+          "resource": "repo://tools/gpui-testbed/Cargo.toml#L9-L11",
+          "version": "repo-lines-v1:sha256:c5a200911a09c56c33439296f7358613dfdc22f2bc592a1c8041cca0ffeaaf66:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYTI3YjA0MDcxNTMzNmNlMTkxMDRiM2RhNGI3MTczNDYxNDQ0MzhjYTMxMGYxNDg4MTlkNTZlNTA2YTY2MmRhNCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNDM0ZTEwMmM4NjFmOTk0ZDJhYWNlOTExNGQzOTJkYmMxNjIxOTBlMDBiZThmZTM1N2Q0NzIxNTBjYTQzOTYxNCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiOWQyOWNlNzRhNTZlMmQ1YmUyNmY2NDY4ZjNkOTI5NmNjMGJkNmRmN2UxODJiNGY4MjkzZjEyMzZiMjI1Mjg1ZSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNDY1MGFkZDI2NGUwMDllMDMxZmE1ZDNhOTBlZjg5MTE4OTU4YjI1NTE3MzdmNDRlYjFiM2U3Y2I2NjhmOWViNCJ9"
+        },
+        {
+          "resource": "repo://tools/gpui-testbed/src/main.rs#L138-L150",
+          "version": "repo-lines-v1:sha256:04f33989b42a32d30c711fab9fa8f07797e68a3610af0376cbadb3a0223e1406:eyJzZWxlY3RlZExpbmVDb3VudCI6MTMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjA0ZDJiZWI0YjAzODc4ZjQxNWQ3MDdkMWQ2MmYyNmM5NjllYWI4ZGVhNDgyOWJlOWUzNDY2Yjk3NjY1MjNmOGUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjRjMjg4Yjk2NTdiY2FhOTc3N2QwNzQ0NWU4YjZkMDE0NWQ5YmZlZDcyYmVlYTc4ZWRkZTQwMTZkMWZiZjUyYjUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE5ZTc2MzU1Y2YxMTk5NDgwYzNmOTk4MzZiMTQ4NmM4NDFkODkxZmFhZDkwNGM2MDhlMDkzMDIyZDM3NTdhZWUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImJhMDk1MTlmNTI0YzQwY2QwOWMwZTQ0ODNjY2IxOGZiODdkZjBjNDM4NDlkMjY0NjZkODE2ZWZiMjk1ZDcxZjIifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_a2e349ef382644d380b0235b1759d147",
+      "statement": "release.sh takes the version from crates/ferrocord/Cargo.toml, runs fmt (Windows), Clippy, tests and release builds, and packages dist archives; Windows archives also include ferrocord_ui.dll.",
+      "evidence": [
+        {
+          "resource": "repo://scripts/release.sh#L33-L35",
+          "version": "repo-lines-v1:sha256:49fe35474dc7c0ef288de0f8a704e0b3306224e1af4a74a96553f1d3ab77eb8d:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZTU0YjRjODZlYzdkYmY1ZDU3NWM2MGMyMDg0ZjIyNjQ1YWRlMzMwZWY3ZWMyM2VjMjVhMTJhOWUxZTliNzJkMCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMWY2ZjllZTFiZDlhZTc0NjkyN2Q0ODk1NmU0MzgzYzEzMWJkNjY3Nzg3NTE1NWFmOWNiODA1NDUzZGVhNGIzNSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYjUxNjEzYThlNzg2NTYzOTllNGY3MGViY2ViNWFjYTFmNTJiZDgxOWJmZWFhZGNkZTZlMGFlMTQxMGU5YTM5YiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiODJlNmNlOGJmZWRlOGQ5ZDQ5ZmMwMTU5NTk5N2EyNTg0OTNiZDUzMjc2NGViOGIwZWJiYjRjODU4YzdjNmEwZiJ9"
+        },
+        {
+          "resource": "repo://scripts/release.sh#L62-L84",
+          "version": "repo-lines-v1:sha256:2ee7cd2ff7edde154b00ffa5fe60fab85f46f9e7a08fb1f6c62678c2b0d1586c:eyJzZWxlY3RlZExpbmVDb3VudCI6MjMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjE2YzA4NmJiNWVlZjIyODg2Y2NlOTNiNWQxZTM5YTFmMWU0ZTg3ZGE1OTAzYTQzMTIwYzllNTAwYzAwMjVlNTEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjM3NjlkMjM3Y2Q0MjBiOWQzOGI5ODFhMGE0ZjY3NzAxOTBhNGE4M2RjYTFmZTU2YzRmNWJhMWUyY2JjMGVmNzYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUxMjA3YjA0NjZkOTVmYWZmYTZmYzc0YWE5OGMwOGI2MGU0N2I2ZWE5ZmUwNDBkN2VlNDNiYmY1YjgxNmQxZDEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImM2ZjUxYjVkNTlmODc3NzU2NTY4MjNmNDliMDMyYzYzYzExMGQ4NGU1NmM4ZGVmZWFlNWIyOThlNGJiM2I0ODEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_409258864a574104bf6a60fac3600794",
+      "statement": "release.sh --publish requires a clean main branch matching origin/main and an unused tag, then pushes the tag and creates a draft GitHub release.",
+      "evidence": [
+        {
+          "resource": "repo://scripts/release.sh#L101-L104",
+          "version": "repo-lines-v1:sha256:5c146866a927f75c8e58482efcc5998cca3116c80bce468cbd59e9394c8c72ca:eyJzZWxlY3RlZExpbmVDb3VudCI6NCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMGUyMDhlYzNlZGJmMDQxZmE4NmVlMWM5ZmUwMjFiOWU4YzIwMzZmNmVhNDIyZGQ3YWNkNTlhODA3MTE2YjVlZSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZjg2NmQ1OTFiZTZkNzBlNDJiMTY2MDMyNTIzMmM2MWRmNWYzOTAzOWI4NjBhZmY5MWZjNDAyZjU2ZGE5NDA0MSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMzdlZjIyOTM4MjE0MTA2M2RlODY5MzFlMThmYzI3ZmIyNzkzMmY2NTgwOWIyNzU3MjRmMGNjNDhmZTQ5ZWVjNSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjEsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMGU4MTkwOTUwMTViM2E4NTE0MWVjZGQwMWI1Y2MwMWI2OTk1NjMyNjVhOGFjN2M0ZTRiMzMxYzFjNzI3Y2QwNyJ9"
+        },
+        {
+          "resource": "repo://scripts/release.sh#L41-L48",
+          "version": "repo-lines-v1:sha256:6f268abfc172d0c3980652d49d74b2f364cc02dedd0fad020594ec299d91be59:eyJzZWxlY3RlZExpbmVDb3VudCI6OCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZjg0OGExYjNjM2Q1MjU2NzBkMzBiNmM5MGY2NGE5NDQwMzAyMzQ2M2Y5ZWQ2ZjBlOWRiNmEwZmRjMTkxZTBlNiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMzc2OWQyMzdjZDQyMGI5ZDM4Yjk4MWEwYTRmNjc3MDE5MGE0YTgzZGNhMWZlNTZjNGY1YmExZTJjYmMwZWY3NiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYmUzZGRlZmJkZGIxMWFhNDczNjUxZGVmY2ZjMGE3YWMwODg4NmFhNDIyYzFkMmM4OTJjZGU4YTNjNDEwYzkwYiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMmY2YjMyNzIwZDNmOThkNWU5YjMwYWRkYzRmMjY2YTI1MWMyYzE1Y2Q4ODRhM2M3MzE0MzIzOTM2NWVkZjc1MyJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_b9907fc217aa450fac8bf4c1a36b03cb",
+      "statement": "A pushed v* tag starts the release workflow, which runs release.sh on Windows, Linux and macOS and uploads each archive to the draft release; publishing stays manual.",
+      "evidence": [
+        {
+          "resource": "repo://.github/workflows/release.yml#L1-L8",
+          "version": "repo-lines-v1:sha256:17cb6034764f5ae87f4e48a7c17a1ecb98ae77e4b0f1e4e1b02bd919ca2294be:eyJzZWxlY3RlZExpbmVDb3VudCI6OCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiOTkyMTZhZjJiNjE2MThiYTRiNzIyMzBkNTMwOTBiMzFjOWMwNzY0Mjc2OTAyZDEwMGFlN2YwY2JmYmM2MTRjMSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZjczNmZiOTJkMmU1OGI1MzYzZTg1OGEyOTg3ZGZjNmVjYjBmNjA2NWU3YWEwOTg5NzViMTQ5MzIzZjAzMDE5NiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjAsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZTNiMGM0NDI5OGZjMWMxNDlhZmJmNGM4OTk2ZmI5MjQyN2FlNDFlNDY0OWI5MzRjYTQ5NTk5MWI3ODUyYjg1NSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNjU3ZTE4ZDRjMGVhN2RlYjAzZTE4NDM1OWE0ZTBhNGVhNzIxMzBmMzJmMDY5ODc1OTJmZWIwMDYwNzk2ZDVhNyJ9"
+        },
+        {
+          "resource": "repo://.github/workflows/release.yml#L22-L48",
+          "version": "repo-lines-v1:sha256:1a1744e22ada324edf469552d844d1dc32454575113eac4c193f9c72513ea63c:eyJzZWxlY3RlZExpbmVDb3VudCI6MjcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImI1MGE2MDZkZWQyMDhhNzcwMWFmZTU5ZTg2MjQzYWQ4M2EyMjg0MjlmNTMzMjk4MDNlZGU1MDBlOGY2Y2M5ODUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijg2MzcwZGZlMGUzYzA1ZTQ1NGI3YzQ1YmI0ZDM2MGJiZGQ0OGMyZDE0YjUwNTRhNWI1ODQxYzA1YTllYzhjZTciLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjYwMjZkMTNhNGM5ZjdhYTM5ZTMxYjk3NDM4NDZmNjc1M2Q5NTUyYzUxMTRkMTc0NTQ1MWE0MmExZjRlZDY3MjYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.1",
+    "at": "2026-12-20T01:26:21.182Z"
+  }
+}

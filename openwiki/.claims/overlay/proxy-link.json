@@ -1,0 +1,126 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:485bc0e4d8d346a24fec6e0da022c8fbe4731243bf00e2ea4f2da04bff0531b3",
+  "claims": [
+    {
+      "id": "claim_df747b5bcf1e4f80985e8fc9990f5e30",
+      "statement": "The link uses pipe \\\\.\\pipe\\ferrocord-ui, protocol VERSION 4 (a mismatched hello closes the link), and a 16 MiB maximum line.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-core/src/link.rs#L14-L23",
+          "version": "repo-lines-v1:sha256:edc7ab60da008ce8905b9f16d0e383655c575e72c50070739585398ed01f7e90:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjM3OTk5MWIxZWM4NGY1NWVjM2RkYzllMTgwZDZlNDMzOTFlMzdmNDA2MWE1NThlN2I5Yjc5YjBkZDliN2U1MzQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijg0ZTczNzlkYTU1NzZmNDdkMWVjZWNiYmZlNjI5NzE3MjNhNDYxMzU4Y2IzNGI2M2U0ZjliZjg1NGMyZDRiZTIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjcyNzVhZjI5NTk0ODM4MTFjZjk5NzI3Yzc4MjZiNmY4MTIwMzkzNWI0MjFkZDhmNThiYzc4YWRhZTBlYjBhM2EiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImU3ZDQ2ZjZiMDkwMjg1ODI2NWFlOWIwMzJmMmU2ZjMwOThlZTc3MjExZWM5M2E5ZDU0NjYwMTkwMDkwMzM4ZWEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_03cbc74f84014ddf9dbd72b5759067c5",
+      "statement": "ToProxy has hello and clear_ghosts; ToUi has hello, backlog, logged, channel, ghost, ghosts_cleared and keyword.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-core/src/link.rs#L25-L119",
+          "version": "repo-lines-v1:sha256:217ac0fd8ebcc998696e57ab1741ac87e6bdcc568f0f681874ee276730e896c8:eyJzZWxlY3RlZExpbmVDb3VudCI6OTUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY0MmFiZWNkNDhmODI3MGQ3OGFkZjc0NWJlN2NjMDZjMTk4Njc5NzY4ZjcyZmI5MDFiOWM4MDMyZWIxMWVhMjciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImYxYThhNTQxYmM0YjU5YzcyMGIwN2QyODQ3NjM2Y2UzMDc2YTRjNGQwMmYyMWU1YjVkODIwZDM5MzI0MWFhM2IiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjNlM2ZlNDdiNDhjMzlhM2RhZTJiN2YxNjMxMTM2ZjNlOTUzM2JjMjZjZWFmYTE4MjViZDI1NWYxOWYxOWExNmUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_1c2d79dbffcd4c0c86aca1915fc891d1",
+      "statement": "The proxy waits 10 s for the overlay's hello, checks the version, replies with hello then a backlog, then pushes updates; a lagging client is resent the full backlog.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/link.rs#L333-L447",
+          "version": "repo-lines-v1:sha256:2b982fe4771918910e1b60d1e40a814d4f665e019d01e1d25930bfe992b0299c:eyJzZWxlY3RlZExpbmVDb3VudCI6MTE1LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJlNjkzY2JiNWIxOGM2MWY5ZWYyYmNiMDFiODlhZWZlMjAwMWQ2YTk1YWZjYzU4MWEzYjM5MzBmY2U4MmJjYjlkIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0ODkzZjQwZTM3ODFlYjg5NmM4MmQwNDZhMDgwNjdhMTFlMzVjZGYyZjFkZmFmMjZmZWE5MGI4ZGI2Njc2NDEzIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiJhOTQ5ZTBhYzg3N2E2NzY2ODViOGQ3ZDQyYzgyMjUxN2EyNjAyMTU4MTc4NDhmZmFmMjJhYWMyM2Q5ZTE5ZWRhIiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiI1OTYyZjkwMjkxMzAzYjI5YThiNDM1ZjNlN2Y5OWNkMjI5MmUyOWZmOTdlZWJmMGZkYmRiNDk5ZWFlZTNlMDlkIn0"
+        }
+      ]
+    },
+    {
+      "id": "claim_70c0cebb36f546f7bdd3c7b3b0736db7",
+      "statement": "The proxy caps entries, ghosts and keyword hits at 1000 each and queues 256 updates per subscriber.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/link.rs#L19-L60",
+          "version": "repo-lines-v1:sha256:74b4dfaf9d20bc6b95b3e22092cdcffce9c2d22ec447c40124311ed67e8c1094:eyJzZWxlY3RlZExpbmVDb3VudCI6NDIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjZlNjUzM2QyMWMxNTM0MGE4NjFlZmEwYjE5N2UwYjljNWM5MDdjYWQwN2NkNmI4YmFlNGM0NGY1ODZjYzMyOGQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY1NmU5ZmIzMTI3YzkzN2YwNjdkMjBiOTNlN2Q3MzYxNTJiZWM4MTUwMGNmMmUxZDRkZTJmODMyNjc1YjAwOTAiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijk0ZGFhZjA2YjQzMTM1YmRkNDBkYjE5NWNmNDY2ZmE0MzUwYzlkYTUwNGZmN2ZhZjkzMDY3M2U3NWEzNTRmZGIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6Ijk5OWJkZWZlZWFjYTYzNDBlMDI5MGRjODZlODg5Yzg5ZDVlMTg5YWE1YmE0NGI1ODViM2I3MDczNGY0YTYyZDgifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_384b5c295efa46a7a45d45f7c6585f52",
+      "statement": "The pipe is created with a protected DACL granting only the proxy's user access, rejects remote clients, and the link is disabled if another process already owns the pipe name.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/link.rs#L336-L364",
+          "version": "repo-lines-v1:sha256:7ad422c83231f7bd09b833b6b0bb71c195a53c940ae488d18f964ca0f72c4bff:eyJzZWxlY3RlZExpbmVDb3VudCI6MjksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImU1M2Q2ZWVmZWE5MjMwOGMzNTE0Yzg5NDM2YWU5NDQ4ZDU1NjU2OGQwMmQxZjEzY2ExMjk4NzI1Njk2NjUxYzAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjJhYzJiYzc1YjdhMWI4N2QwZjFlMjJjMGMyNDVmYmM5MzZiNmVkYzAyYzI2NjQ4OWMxMzliYWMxNjJhMjIwNzciLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImM3NDRkNjMwNjk5MTA4YzM3NDNkMWNkMGVhZDUyOWI0ZTEzYTI4NWQ2YzBhMjdhYzY1ZTEyNGI4NTExNWU2MDgiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjhlNjZhNDJkYjVlYzNlMWM2MTkwOTc2MzU0NzJjNzI0ZTk5MWY0ZjU2ZTJhMGYwMmQyNzk2YzE1YmUwMzNlZTkifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord/src/link.rs#L479-L533",
+          "version": "repo-lines-v1:sha256:3d6361d5c01830f2f583b87b3cb3d465e3414f3c878d4c7d21276a28cd410c14:eyJzZWxlY3RlZExpbmVDb3VudCI6NTUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ1ODEzOGM2MTRlNjZlNDllYTY2MjQwYmFmNTBmZGY2YTExNjI0Mjg1MTIyYTEwZmI2ZTMwNDc2NWNjMzQ3ZTQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ4OTNmNDBlMzc4MWViODk2YzgyZDA0NmEwODA2N2ExMWUzNWNkZjJmMWRmYWYyNmZlYTkwYjhkYjY2NzY0MTMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjljNTBlZTYwYTg0MDExOTkxZjBmMjc1ZjVhZmE2OWFiNjUwZGQ3YzcxOTM4MzZmMWQ1NjQ4Mzk5MzI0YjE0YjgiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImM1M2Q2N2NjMzEwMGJmMjJhNTY0NWI3ZGE5NTRkNTE2OWU1YTk0YThhZDkyZTIxMzU5MmE0ZjU1ZTFlZWIyNTgifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_df2f3de44f3d4b328a22ce6837f4221e",
+      "statement": "The viewed channel is inferred from REST requests: GET messages, POST typing, POST messages and POST message ack under /channels/{snowflake}/.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/link.rs#L275-L290",
+          "version": "repo-lines-v1:sha256:4effbd482579d0aff1cd55abd768266efb42a83acc6ad5843e8a6ba9a1f172c1:eyJzZWxlY3RlZExpbmVDb3VudCI6MTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjJkYWVjZGFlZmYwMTI1YjIwMTZiZDMzMGYwMzRmYzA2MjQzMDJmMzUyYjQ1Zjc2ZDJkYzhlYjNhZTIyOGI4YWQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE5ZTc2MzU1Y2YxMTk5NDgwYzNmOTk4MzZiMTQ4NmM4NDFkODkxZmFhZDkwNGM2MDhlMDkzMDIyZDM3NTdhZWUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjAxODYwNDU4ODc1NTRiOGRmN2U5NTMxNmMyODIxMmUwNDk1YWIwOTk1MzBhZGJkZDAwYzgzNzI1YjdjZjQzOTMifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_18ee0a2bc0554fa98b74d24081e6d9fd",
+      "statement": "ClearGhosts makes the proxy take the ghosts and have the gateway delete them from the client's screen.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/link.rs#L433-L437",
+          "version": "repo-lines-v1:sha256:8963c8df4a0c70e3f2c653718f0980c810b1af1ae1ed38fa1ed96102b965223c:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYWNlNzlhMzYyM2Y2MTAyMTcyN2Q0ZDdlOTlkNzAwNThiNjcyYWU3NDI5MjZlMjBhYjcwNWQ1ZDFmY2Y3MzUzNyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiOGRiMzM5YzE3ZDRjYzU0ZTcwYzRmY2ZlY2I2MTFiYjllN2QzNjNmMjViMThlMDkyM2ExZDMwNmNjOTU5MjRlNSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNjhkNzhkZDkwOWNmZjg2OGFmMDI0NThhN2EzNWMwY2VhNTZkYmQ5NmRlM2YwZGVmYWQ3YjMwZDIyMzI2MjQxNSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMjMxM2U1ZGRiMWM2MjQ4M2FlNjQyOTQ1MWM2NTA5MGFiOTk1MWRjOTIwOTAyNDdmMmNjMGVjZDljYTBhMzc3YSJ9"
+        },
+        {
+          "resource": "repo://crates/ferrocord/src/link.rs#L98-L112",
+          "version": "repo-lines-v1:sha256:bcebe226fe0aefdf9f020ac9f0dabcb6867c65c7d3f49c2b7c3a4915b850cdbd:eyJzZWxlY3RlZExpbmVDb3VudCI6MTUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImYxNTA2ZjcyZjY4ZTVjYzM5MjBmZWY1YjcyMzM1MTY5ZmYwNzRiYTk0MzRmMjYzNDdlODY1ZTg1N2U2MWFhZjEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ4OTNmNDBlMzc4MWViODk2YzgyZDA0NmEwODA2N2ExMWUzNWNkZjJmMWRmYWYyNmZlYTkwYjhkYjY2NzY0MTMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImM2M2U2MzBjOTNkZjRmMjNhMDZjMjc0ZTA1MjI5ZDJlYjQ3Yzk4ZDI5ZjljOTczNWE5NTEwOGQwMzk1ZGJiYjUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImQyMDA2NjVhNGJkNTc4MTU1MjBmNDRlNzU0NzI3NDllZTQwODg0N2ZiYTk1MGFmZTE4ODMzN2M2NzNiZmU1OTUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_2b1d4e7bcc564cb4b2c0e424288c371e",
+      "statement": "The overlay's link thread retries every 2 s, stops itself on a panic, checks the proxy's hello version, applies each message to History and wakes all windows.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/link.rs#L19-L20",
+          "version": "repo-lines-v1:sha256:8afaa80115754828bdf431dc4b3b4cb6cf72086fd983808a3705f0a68d46593d:eyJzZWxlY3RlZExpbmVDb3VudCI6MiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMTNiZTZlZmNjNTU2NDUyNTBlYWFhY2VhN2RiZTRiY2Q4ODM4OTA3OWNmNzcyMjUzZmM0NjJlYWQ5OGIxOTUxNyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMTJmNzg4OWI0ODZiYWEwZWQxNmI3ZWJiYTE0ZjNjODg3MGNkMGY3YzI5ZTBiNDkxYjI4Mjk4ZjYyYzViYTRkYyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZDcwYjA5OTVhM2FjOTBlMTBmNmUyYmRhMWQwZDQwNzM1NjhmODc1YzFiNGU2YWQ2YjJiOTAxZDFlMmY0NmQyMCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZDNhNTNlMDYwY2M2MzcwMmI3MjU5NWMxZWNlODMxZGY0Y2Q1NzNmZjRmZDcyMzMzZjlkMGRhZDc3MmJjZmE3MyJ9"
+        },
+        {
+          "resource": "repo://crates/ferrocord-ui/src/link.rs#L89-L144",
+          "version": "repo-lines-v1:sha256:cc0fda932f934affeca00d65ef41b6a8b3d7c93978af667081fa950aac9a6a4b:eyJzZWxlY3RlZExpbmVDb3VudCI6NTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImE2MzViYTE5ZTVmMTFjY2VjYTYxZmM3NDU4MzlmZTc3NWQ1OTg3NDNjNDZiMzY5MmQ0Y2FiYmM2NTY2ZWQxOTUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE5ZTc2MzU1Y2YxMTk5NDgwYzNmOTk4MzZiMTQ4NmM4NDFkODkxZmFhZDkwNGM2MDhlMDkzMDIyZDM3NTdhZWUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImM4OGMxMGUzYzY4MGJiMTc1YWU0ODhkODdkNTlkNDJkZmM3ZDcxOWNjOGI5MDQyYzU2MmFmNDA4NGVmMWI5ODgifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_597dc9b811844646898b42091cf08393",
+      "statement": "Clearing ghosts uses a short separate connection that waits for the matching ghosts_cleared reply, because reads and writes on one pipe handle block each other.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/link.rs#L38-L79",
+          "version": "repo-lines-v1:sha256:ec6f9447ad1e1090ed2ea975bfcca3c76a5382346fa760ce6554b64418eb7110:eyJzZWxlY3RlZExpbmVDb3VudCI6NDIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijg1YWFiNDAzNTE5MGE0Y2NhNDBhN2FiOTI1NTZiNjFjNTc1NGNlZDRmMDEyYTdiOGEwMjg5YzM5MmMxMWI1MmUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjMwZWQ5YmUzYTMyOTFhNjE2NTg3YjA5NDM0MTkxZWRmNzlmYjk1NjM4NWY4ZTA4MmEyY2Q2MWQ4ZTgzZjc0NTkiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjQ2Mjc3NjkwOWU5MjU1NWY4ZjQ1ZTBhMjk2YWYxMzQxZWY4ODYzNDEzODk4Yzc4OWMzOTU3OGIzNTBjMjEwNGIifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_3858fb0a938f4799ad903eb515936cb6",
+      "statement": "Plugins consult overlay_connected to change ghost text and edit-history behaviour.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/plugins.rs#L190-L196",
+          "version": "repo-lines-v1:sha256:d96c2ab3a19b5d59254335b1368d77c1ff81f2a70ebe092f13eac3dfacee024f:eyJzZWxlY3RlZExpbmVDb3VudCI6NywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiOWY2NTA5MzQ0ZjBhNzRhNmQ0MTNiOWIyZDJmYzU5YWI3MWJkMjZlMDQzZjkzZTUwNTY3YjI4N2UxMDgzMmZmNyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZjliMTk4MmU4ZGQ3NDgxMTgxNDZiMzlhMmQwMDYyZjQwODFlMzQ3NzliODY3NWMyMzRjNGZiMTI0ZGMzOTM5MCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNTk5NWI2ZGVmNTRjOTI3NzgzZWI2YTkxNzVlZTI0M2VhNDkwNjU5Mzg0ZjEyNDlhNjRiZGMxZmEyNjg1NDBlYyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiODQ2YjZhOTI1YjYzMjBjZmQxYWUzYmYyOTE2Njc3ZTU1N2RhZmMwMWU3ZTkzZGI5ZWNkMTlhODM4NDA3YzBlYiJ9"
+        },
+        {
+          "resource": "repo://crates/ferrocord/src/plugins.rs#L238-L243",
+          "version": "repo-lines-v1:sha256:35ef0927b201fc4c90b402ae59776478f5ec185fd7e3735df29330f027364fcf:eyJzZWxlY3RlZExpbmVDb3VudCI6NiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiN2ExZTEyZmM4ZTIyZGNhMjIwMDkxMzhhNzgxZmFjYTBmZjk0MjBkYWEzYzI0NGIwNGQyN2NkOWEwMDY1MjAyOCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiODBiYzU0OTI0NWUwMmM0YjY2MGI5YzAxMDdjN2JmM2QzZjQ4MDhhM2RmOTkwN2FmMGI4NTQ2ODY0YzZiYmZmOCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNTBhYjZjMDM3ZjAxMzg4ZGRiZGQyYTBmNWMzNWUwN2VmYzIzMWU4NTg1MzFkNDJkNGQyNmM4NjlmNTdkMDkyMyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZDVmOWU4MGQ3Yjc4ZjA2MDI4NjYwZTA5YzZhYjBkZjBhYTFkYTUyN2NmZTViZDk4YzFlMmE1MDFlZmM2MjM5ZCJ9"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.1",
+    "at": "2026-12-20T01:26:21.182Z"
+  }
+}
