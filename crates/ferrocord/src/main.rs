@@ -97,24 +97,24 @@ async fn main() -> anyhow::Result<()> {
                 }
                 _ => None,
             };
-            let mut cmd = launch::command(&rest, LISTEN, channel.as_deref())?;
             let cfg = config::load(&config::default_path(&default_ca_dir()?));
+            // Holding Shift skips the overlay for this launch.
+            #[cfg(windows)]
+            let skip =
+                unsafe { windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(0x10) }
+                    < 0;
+            #[cfg(not(windows))]
+            let skip = false;
+            // The overlay must go into the build that draws the window, not
+            // the launcher stub that starts it and exits.
+            let overlay = cfg.ui_enabled() && !skip;
+            let mut cmd = launch::command(&rest, LISTEN, channel.as_deref(), overlay)?;
             cmd.env(
                 "FERROCORD_UI_ENABLED",
                 if cfg.ui_enabled() { "1" } else { "0" },
             );
             #[cfg(windows)]
-            cmd.env(
-                "FERROCORD_UI_SKIP",
-                if unsafe {
-                    windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(0x10)
-                } < 0
-                {
-                    "1"
-                } else {
-                    "0"
-                },
-            );
+            cmd.env("FERROCORD_UI_SKIP", if skip { "1" } else { "0" });
             run_proxy(Some(cmd)).await
         }
         Some("background") => {

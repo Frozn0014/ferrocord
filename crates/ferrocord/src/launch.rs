@@ -23,15 +23,22 @@ pub const CLIENTS: [(&str, &str, &str); 3] = [
 /// Build the command that starts the client, told to use the proxy at `addr`.
 /// `args` is an explicit client command (everything after `launch --`), or empty
 /// to auto-detect. `channel` ("stable"/"canary"/"ptb") picks which installed
-/// client to detect; `None` takes the first one found.
-pub fn command(args: &[String], addr: &str, channel: Option<&str>) -> Result<Command> {
+/// client to detect; `None` takes the first one found. `real_build` (set when
+/// the overlay will be loaded) detects the installed Phoenix build itself
+/// rather than the launcher stub.
+pub fn command(
+    args: &[String],
+    addr: &str,
+    channel: Option<&str>,
+    real_build: bool,
+) -> Result<Command> {
     let mut cmd = match args.split_first() {
         Some((prog, rest)) => {
             let mut c = Command::new(prog);
             c.args(rest);
             c
         }
-        None => detect(channel)?,
+        None => detect(channel, real_build)?,
     };
     let proxy = format!("http://{addr}");
     cmd.envs([
@@ -295,8 +302,14 @@ fn resume_primary_thread(pid: u32) -> Result<()> {
 /// `DiscordCanary\DiscordCanary.exe`). It reads `launcher_settings.toml`
 /// (`distribution = "phoenix"`) and starts the current build, so it's the right
 /// entry point for both Phoenix and the legacy Electron build.
+///
+/// The overlay, though, has to be loaded into the process that draws the
+/// window, and the stub exits once the build is started. So with `real_build`
+/// this starts the newest `phoenix-<version>` build directly when there is
+/// one. shortcut: that skips the stub's update check; Discord still updates
+/// when started any other way.
 #[cfg(windows)]
-fn detect(channel: Option<&str>) -> Result<Command> {
+fn detect(channel: Option<&str>, real_build: bool) -> Result<Command> {
     let local = std::env::var_os("LOCALAPPDATA")
         .map(std::path::PathBuf::from)
         .unwrap_or_default();
@@ -304,7 +317,11 @@ fn detect(channel: Option<&str>) -> Result<Command> {
         if channel.is_some_and(|want| want != ch) {
             continue;
         }
-        let stub = local.join(dir).join(exe);
+        let root = local.join(dir);
+        if real_build && let Some(build) = newest_phoenix_build(&root, exe) {
+            return Ok(Command::new(build));
+        }
+        let stub = root.join(exe);
         if stub.is_file() {
             return Ok(Command::new(stub));
         }
@@ -316,8 +333,31 @@ fn detect(channel: Option<&str>) -> Result<Command> {
     )
 }
 
+/// `<root>\phoenix-<version>\<exe>` for the highest version that has the exe
+/// (an update can leave the previous build beside the new one). Versions
+/// compare part by part as numbers, so `2.0.100000` beats `2.0.99999`.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn newest_phoenix_build(root: &std::path::Path, exe: &str) -> Option<std::path::PathBuf> {
+    std::fs::read_dir(root)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let version: Vec<u64> = name
+                .strip_prefix("phoenix-")?
+                .split('.')
+                .map(str::parse)
+                .collect::<Result<_, _>>()
+                .ok()?;
+            let path = entry.path().join(exe);
+            path.is_file().then_some((version, path))
+        })
+        .max_by(|a, b| a.0.cmp(&b.0))
+        .map(|(_, path)| path)
+}
+
 #[cfg(not(windows))]
-fn detect(_channel: Option<&str>) -> Result<Command> {
+fn detect(_channel: Option<&str>, _real_build: bool) -> Result<Command> {
     bail!(
         "auto-detect is Windows-only; pass the client command: \
          ferrocord launch -- /path/to/discord"
@@ -334,6 +374,7 @@ mod tests {
             &["my-discord".into(), "--foo".into()],
             "127.0.0.1:8080",
             None,
+            true,
         )
         .unwrap();
 
@@ -349,5 +390,40 @@ mod tests {
             k == "HTTPS_PROXY" && v.is_some_and(|v| v.to_string_lossy() == "http://127.0.0.1:8080")
         });
         assert!(https_set);
+    }
+
+    #[test]
+    fn newest_phoenix_build_compares_versions_as_numbers() {
+        let root = std::env::temp_dir().join(format!("ferrocord-detect-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for dir in [
+            "phoenix-2.0.99999",
+            "phoenix-2.0.100000",
+            "phoenix-2.0.200000",
+            "phoenix",
+            "app-1.0.1441",
+        ] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        // The newest folder has no exe (a half-finished update), so it's skipped.
+        for dir in [
+            "phoenix-2.0.99999",
+            "phoenix-2.0.100000",
+            "phoenix",
+            "app-1.0.1441",
+        ] {
+            std::fs::write(root.join(dir).join("Discord.exe"), b"").unwrap();
+        }
+        let found = newest_phoenix_build(&root, "Discord.exe");
+        assert_eq!(
+            found,
+            Some(root.join("phoenix-2.0.100000").join("Discord.exe"))
+        );
+        assert_eq!(newest_phoenix_build(&root, "Other.exe"), None);
+        assert_eq!(
+            newest_phoenix_build(&root.join("missing"), "Discord.exe"),
+            None
+        );
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

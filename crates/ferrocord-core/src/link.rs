@@ -16,7 +16,7 @@ pub const PIPE_NAME: &str = r"\\.\pipe\ferrocord-ui";
 
 /// Bumped on a change one side can't read from the other. A side that gets a
 /// hello with another version closes the link.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 4;
 
 /// Longest line either side accepts, so a broken peer can't make the other
 /// buffer without end. A backlog of a thousand long messages fits.
@@ -26,7 +26,14 @@ pub const MAX_LINE: usize = 16 * 1024 * 1024;
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ToProxy {
-    Hello { version: u32 },
+    Hello {
+        version: u32,
+    },
+    /// Take these ghosts off the screen: the proxy tells the client they
+    /// were deleted after all.
+    ClearGhosts {
+        message_ids: Vec<String>,
+    },
 }
 
 /// Proxy → overlay.
@@ -37,10 +44,15 @@ pub enum ToUi {
         version: u32,
     },
     /// Sent once, right after the hello: the deleted and edited messages the
-    /// proxy holds, oldest first, and the channel you're on.
+    /// proxy holds, oldest first, the channel you're on, the ghosts on
+    /// screen, and the messages with your keywords.
     Backlog {
         entries: Vec<Logged>,
         channel: Option<Channel>,
+        #[serde(default)]
+        ghosts: Vec<Ghost>,
+        #[serde(default)]
+        keywords: Vec<KeywordHit>,
     },
     /// A message was deleted or edited.
     Logged {
@@ -50,6 +62,34 @@ pub enum ToUi {
     Channel {
         channel: Option<Channel>,
     },
+    /// A deleted message was kept on screen (ReviveDeleted).
+    Ghost {
+        ghost: Ghost,
+    },
+    /// These ghosts were taken off the screen.
+    GhostsCleared {
+        message_ids: Vec<String>,
+    },
+    /// Someone else's message has one of your keywords (KeywordLogger).
+    Keyword {
+        hit: KeywordHit,
+    },
+}
+
+/// A deleted message that ReviveDeleted keeps on screen. The overlay draws
+/// its text in red.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Ghost {
+    pub channel_id: String,
+    pub message_id: String,
+}
+
+/// A message with one of your keywords in it. The overlay highlights it.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct KeywordHit {
+    pub channel_id: String,
+    pub message_id: String,
+    pub keyword: String,
 }
 
 /// A channel, with a name to show when the proxy knows one.
@@ -114,6 +154,15 @@ mod tests {
             ToUi::Backlog {
                 entries: vec![entry.clone()],
                 channel: None,
+                ghosts: vec![Ghost {
+                    channel_id: "1".into(),
+                    message_id: "3".into(),
+                }],
+                keywords: vec![KeywordHit {
+                    channel_id: "1".into(),
+                    message_id: "4".into(),
+                    keyword: "rust".into(),
+                }],
             },
             ToUi::Logged { entry },
             ToUi::Channel {
@@ -122,13 +171,37 @@ mod tests {
                     name: None,
                 }),
             },
+            ToUi::Ghost {
+                ghost: Ghost {
+                    channel_id: "1".into(),
+                    message_id: "3".into(),
+                },
+            },
+            ToUi::GhostsCleared {
+                message_ids: vec!["3".into()],
+            },
+            ToUi::Keyword {
+                hit: KeywordHit {
+                    channel_id: "1".into(),
+                    message_id: "4".into(),
+                    keyword: "rust".into(),
+                },
+            },
         ] {
             let line = encode(&message).unwrap();
             assert_eq!(line.matches('\n').count(), 1, "{line}");
             assert_eq!(decode::<ToUi>(&line).unwrap(), message);
         }
         let hello = encode(&ToProxy::Hello { version: VERSION }).unwrap();
-        assert_eq!(hello, "{\"type\":\"hello\",\"version\":1}\n");
+        assert_eq!(hello, "{\"type\":\"hello\",\"version\":4}\n");
+        let clear = encode(&ToProxy::ClearGhosts {
+            message_ids: vec!["3".into()],
+        })
+        .unwrap();
+        assert!(matches!(
+            decode::<ToProxy>(&clear).unwrap(),
+            ToProxy::ClearGhosts { message_ids } if message_ids == ["3"]
+        ));
     }
 
     #[test]

@@ -42,6 +42,16 @@ pub struct Frame {
     pub repaint_after: Option<Duration>,
 }
 
+/// What the overlay adds to the messages on screen, in points.
+#[derive(Default)]
+pub struct Marks {
+    /// Where the pencil goes by each edited message's "(edited)" label,
+    /// with the message's id.
+    pub edited: Vec<(String, Rect)>,
+    /// The whole of each message with one of your keywords.
+    pub keywords: Vec<Rect>,
+}
+
 /// A docked button and where it goes, in points.
 pub struct Docked {
     pub dock: Dock,
@@ -103,7 +113,13 @@ impl Gui {
 
     /// Runs egui over the queued events for a client area of `size` pixels,
     /// with the docked buttons that fit.
-    pub fn run(&mut self, size: (u32, u32), pixels_per_point: f32, docks: &[Docked]) -> Frame {
+    pub fn run(
+        &mut self,
+        size: (u32, u32),
+        pixels_per_point: f32,
+        docks: &[Docked],
+        marks: &Marks,
+    ) -> Frame {
         self.pixels_per_point = pixels_per_point;
         let mut input = RawInput {
             screen_rect: Some(Rect::from_min_size(
@@ -122,9 +138,12 @@ impl Gui {
             .or_default()
             .native_pixels_per_point = Some(pixels_per_point);
         let mut output = self.ctx.run_pass(input, |ctx| {
+            keyword_bars(ctx, &marks.keywords);
+            edited_marks(ctx, &marks.edited);
             dock_buttons(ctx, docks);
             menu(ctx);
             messages_panel(ctx);
+            edit_history(ctx);
         });
         self.cursor = output.platform_output.cursor_icon;
         // Taken out, not moved: the delta checks on drop that it was emptied.
@@ -213,6 +232,9 @@ thread_local! {
     static MENU_AT: Cell<Option<Pos2>> = const { Cell::new(None) };
     static MESSAGES_OPEN: Cell<bool> = const { Cell::new(false) };
     static MESSAGES_AT: Cell<Option<Pos2>> = const { Cell::new(None) };
+    /// The message whose edit history is open, and where to put the window
+    /// on its next run (just opened by its pencil).
+    static EDIT_HISTORY: RefCell<Option<(String, Option<Pos2>)>> = const { RefCell::new(None) };
 }
 
 /// Opens the menu where it was.
@@ -335,8 +357,114 @@ fn dock_buttons(ctx: &Context, docks: &[Docked]) {
         match docked.dock {
             Dock::Menu => menu_button(ctx, docked.rect),
             Dock::Messages => messages_button(ctx, docked.rect),
+            Dock::Clear => clear_button(ctx, docked.rect),
+            Dock::MenuClear => menu_clear_row(ctx, docked.rect),
+            Dock::Typing => typing_button(ctx, docked.rect),
         }
     }
+}
+
+/// Discord's menus: background, edge, and the red of a destructive item,
+/// which fills it when hovered.
+const MENU_BACKGROUND: Color32 = Color32::from_rgb(0x11, 0x12, 0x14);
+const MENU_EDGE: Color32 = Color32::from_rgb(0x2b, 0x2d, 0x31);
+const MENU_DANGER_HOVER: Color32 = Color32::from_rgb(0xda, 0x37, 0x3c);
+
+/// `id` if it's a deleted message still kept on screen and the proxy is
+/// there to clear it.
+fn clearable(id: Option<String>) -> Option<String> {
+    let id = id?;
+    crate::link::with(|history, connected| connected && history.ghost_ids().any(|g| g == id))
+        .unwrap_or(false)
+        .then_some(id)
+}
+
+/// "Clear deleted message", joined to the menu a right-click on a deleted
+/// message opens. Takes that message away and closes the menu.
+fn menu_clear_row(ctx: &Context, rect: Rect) {
+    let Some(id) = clearable(crate::anchor::menu_ghost()) else {
+        return;
+    };
+    egui::Area::new(egui::Id::unique("ferrocord-menu-clear-ghosts"))
+        .fixed_pos(rect.min)
+        .order(egui::Order::Foreground)
+        .constrain(false)
+        .show(ctx, |ui| {
+            let (response, painter) = ui.allocate_painter(rect.size(), egui::Sense::click());
+            let rect = response.rect;
+            painter.rect(
+                rect,
+                8.0,
+                MENU_BACKGROUND,
+                egui::Stroke::new(1.0, MENU_EDGE),
+                egui::StrokeKind::Inside,
+            );
+            // One item, inside the menu's padding, like Discord's own.
+            let item = rect.shrink(8.0);
+            let lit = response.hovered();
+            if lit {
+                painter.rect_filled(item, 4.0, MENU_DANGER_HOVER);
+            }
+            let color = if lit { Color32::WHITE } else { RED };
+            painter.text(
+                Pos2::new(item.left() + 8.0, item.center().y),
+                egui::Align2::LEFT_CENTER,
+                "Clear deleted message",
+                egui::FontId::proportional(14.0),
+                color,
+            );
+            let icon = Rect::from_center_size(
+                Pos2::new(item.right() - 8.0 - item.height() / 4.0, item.center().y),
+                Vec2::splat(item.height() * 0.8),
+            );
+            bin_icon(&painter, icon, color);
+            if response
+                .on_hover_text("Remove this deleted message from the screen")
+                .clicked()
+            {
+                crate::link::clear_ghost(id);
+                crate::window::close_app_menus();
+            }
+        });
+}
+
+/// The message toolbar's background and edge, as Phoenix draws them.
+const TOOLBAR: Color32 = Color32::from_rgb(0x31, 0x33, 0x38);
+const TOOLBAR_EDGE: Color32 = Color32::from_rgb(0x26, 0x27, 0x2b);
+
+/// Beside the toolbar over a deleted message kept on screen: takes that
+/// message away.
+fn clear_button(ctx: &Context, rect: Rect) {
+    let Some(id) = clearable(crate::anchor::toolbar_ghost()) else {
+        return;
+    };
+    egui::Area::new(egui::Id::unique("ferrocord-clear-ghosts"))
+        .fixed_pos(rect.min)
+        .order(egui::Order::Middle)
+        .constrain(false)
+        .show(ctx, |ui| {
+            let (response, painter) = ui.allocate_painter(rect.size(), egui::Sense::click());
+            let rect = response.rect;
+            painter.rect(
+                rect,
+                8.0,
+                TOOLBAR,
+                egui::Stroke::new(1.0, TOOLBAR_EDGE),
+                egui::StrokeKind::Inside,
+            );
+            let lit = response.hovered();
+            let icon = rect.shrink(3.0);
+            if lit {
+                painter.rect_filled(icon, 4.0, Color32::from_white_alpha(16));
+            }
+            bin_icon(&painter, icon, if lit { RED } else { ICON });
+            if response
+                .on_hover_text("Clear deleted message: remove it from the screen")
+                .clicked()
+            {
+                crate::link::clear_ghost(id);
+            }
+        });
 }
 
 /// A docked button at `rect` that shows and hides a panel window, lit while
@@ -481,6 +609,16 @@ fn messages(ui: &mut egui::Ui, switches: Option<&Switches>) {
                     .on_hover_text("The list fills in once the proxy is running.");
             } else if switches.is_some_and(|s| !s.enabled("MessageLogger")) {
                 ui.colored_label(RED, "MessageLogger is off, so nothing new is logged.");
+            }
+            let ghosts = history.ghost_count();
+            if connected && ghosts > 0 {
+                let label = match ghosts {
+                    1 => "Clear the deleted message kept on screen".to_owned(),
+                    n => format!("Clear all {n} deleted messages kept on screen"),
+                };
+                if ui.button(label).clicked() {
+                    crate::link::clear_ghosts(history.ghost_ids().map(str::to_owned).collect());
+                }
             }
             channel_picker(ui, history, filter);
             ui.add_space(4.0);
@@ -698,5 +836,226 @@ fn theme_editor(ui: &mut egui::Ui) {
     }
     if theme != before {
         crate::recolor::set(theme);
+    }
+}
+
+/// Discord's gold for mentions of you, used for messages with your keywords.
+const GOLD: Color32 = Color32::from_rgb(0xf0, 0xb2, 0x32);
+
+/// A gold bar down the left of each message with one of your keywords, and
+/// a faint gold wash over it, as Discord marks mentions of you. The text
+/// itself is turned gold by `tint`.
+fn keyword_bars(ctx: &Context, messages: &[Rect]) {
+    if messages.is_empty() {
+        return;
+    }
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Background,
+        egui::Id::unique("ferrocord-keywords"),
+    ));
+    for message in messages {
+        painter.rect_filled(*message, 0.0, GOLD.gamma_multiply(0.06));
+        let bar = Rect::from_min_size(message.min, Vec2::new(2.0, message.height()));
+        painter.rect_filled(bar, 0.0, GOLD);
+    }
+}
+
+/// A pencil by each edited message's "(edited)" label; clicking it opens
+/// the message's edit history (see [`edit_history`]), which EditHistory no
+/// longer writes into the message while the overlay is connected.
+fn edited_marks(ctx: &Context, marks: &[(String, Rect)]) {
+    if marks.is_empty() || !with_switches(|s| s.is_some_and(|s| s.enabled("EditHistory"))) {
+        return;
+    }
+    for (id, rect) in marks {
+        let known =
+            crate::link::with(|history, _| history.versions(id).len() >= 2).unwrap_or(false);
+        if !known {
+            continue;
+        }
+        egui::Area::new(egui::Id::unique("ferrocord-edited").with(id.as_str()))
+            .fixed_pos(rect.min)
+            .order(egui::Order::Middle)
+            .constrain(false)
+            .show(ctx, |ui| {
+                let (response, painter) = ui.allocate_painter(rect.size(), egui::Sense::click());
+                let showing = EDIT_HISTORY
+                    .with_borrow(|open| open.as_ref().is_some_and(|(open, _)| open == id));
+                let lit = response.hovered() || showing;
+                if lit {
+                    painter.rect_filled(response.rect, 3.0, Color32::from_white_alpha(16));
+                }
+                pencil_icon(&painter, response.rect, if lit { ICON_HOVER } else { ICON });
+                let below = response.rect.left_bottom() + Vec2::new(0.0, 4.0);
+                if response.on_hover_text("Edit history").clicked() {
+                    // A second click on the same pencil closes it.
+                    EDIT_HISTORY.set((!showing).then(|| (id.clone(), Some(below))));
+                }
+            });
+    }
+}
+
+/// Most of the window's height the edit history's list may take before it
+/// scrolls.
+const EDIT_HISTORY_HEIGHT: f32 = 0.6;
+
+/// The window listing one message's versions, oldest first, opened by its
+/// pencil. It stays open while the message scrolls away, and scrolls when
+/// the history is longer than fits.
+fn edit_history(ctx: &Context) {
+    let Some((id, at)) = EDIT_HISTORY.take() else {
+        return;
+    };
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    let (author, versions) = crate::link::with(|history, _| {
+        let author = history
+            .select(&Filter::All)
+            .find(|e| e.message_id == id)
+            .map(|e| e.author.clone());
+        let versions: Vec<(String, Option<u64>)> = history
+            .versions(&id)
+            .into_iter()
+            .map(|(text, at)| (text.to_owned(), at))
+            .collect();
+        (author, versions)
+    })
+    .unwrap_or_default();
+    if versions.is_empty() {
+        return;
+    }
+    let mut shown = true;
+    let mut window = egui::Window::new("Edit history")
+        .id(egui::Id::unique("ferrocord-edit-history"))
+        .open(&mut shown)
+        .default_width(PANEL_WIDTH)
+        .resizable(false)
+        .collapsible(false)
+        .order(egui::Order::Foreground);
+    if let Some(pos) = at {
+        window = window.current_pos(pos);
+    }
+    window.show(ctx, |ui| {
+        if let Some(author) = &author {
+            ui.weak(format!(
+                "{author} · {}",
+                match versions.len() - 1 {
+                    1 => "1 earlier version".to_owned(),
+                    n => format!("{n} earlier versions"),
+                }
+            ));
+        }
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, true])
+            .max_height(ui.ctx().content_rect().height() * EDIT_HISTORY_HEIGHT)
+            .show(ui, |ui| {
+                for (i, (text, replaced)) in versions.iter().enumerate() {
+                    if i > 0 {
+                        ui.separator();
+                    }
+                    match replaced {
+                        Some(at) => ui.weak(format!("replaced {}", history::ago(now, *at))),
+                        None => ui.weak("now"),
+                    };
+                    if text.trim().is_empty() {
+                        ui.weak("(empty)");
+                    } else {
+                        ui.label(text);
+                    }
+                }
+            });
+    });
+    if shown {
+        // Placed once; from then on egui keeps it where it was dragged.
+        EDIT_HISTORY.set(Some((id, None)));
+    }
+}
+
+/// A pencil, tip at the bottom left.
+fn pencil_icon(painter: &egui::Painter, button: Rect, color: Color32) {
+    let s = button.height() * 0.6;
+    let c = button.center();
+    let at = |x: f32, y: f32| Pos2::new(c.x + x * s, c.y + y * s);
+    let stroke = egui::Stroke::new((s / 9.0).max(1.0), color);
+    // The body, a slanted rectangle, then its tip and the band by the eraser.
+    painter.line(
+        vec![
+            at(-0.5, 0.5),
+            at(-0.38, 0.12),
+            at(0.24, -0.5),
+            at(0.5, -0.24),
+            at(-0.12, 0.38),
+            at(-0.5, 0.5),
+        ],
+        stroke,
+    );
+    painter.line_segment([at(-0.38, 0.12), at(-0.12, 0.38)], stroke);
+    painter.line_segment([at(0.1, -0.36), at(0.36, -0.1)], stroke);
+}
+
+/// Inside the message box: shows whether SilentTyping hides that you're
+/// typing, and switches it. The proxy reads the switch from its config
+/// within a couple of seconds.
+fn typing_button(ctx: &Context, rect: Rect) {
+    let Some(silent) = with_switches(|s| s.map(|s| s.enabled("SilentTyping"))) else {
+        return;
+    };
+    let hover = if silent {
+        "SilentTyping is on: others don't see you typing. Click to show it."
+    } else {
+        "SilentTyping is off: others see you typing. Click to hide it."
+    };
+    egui::Area::new(egui::Id::unique("ferrocord-silent-typing"))
+        .fixed_pos(rect.min)
+        .order(egui::Order::Middle)
+        .constrain(false)
+        .show(ctx, |ui| {
+            let (response, painter) = ui.allocate_painter(rect.size(), egui::Sense::click());
+            let lit = response.hovered();
+            let color = if lit { ICON_HOVER } else { ICON };
+            typing_icon(&painter, response.rect, color, silent);
+            if response.on_hover_text(hover).clicked() {
+                with_switches(|s| {
+                    if let Some(s) = s {
+                        s.set("SilentTyping", !silent);
+                    }
+                });
+            }
+        });
+}
+
+/// A speech bubble with the three dots Discord shows while someone types,
+/// struck through when typing is hidden.
+fn typing_icon(painter: &egui::Painter, button: Rect, color: Color32, hidden: bool) {
+    let s = button.height() * 0.62;
+    let c = button.center();
+    let stroke = egui::Stroke::new((s / 12.0).max(1.2), color);
+    let bubble = Rect::from_center_size(c - Vec2::new(0.0, s * 0.06), Vec2::new(s, s * 0.7));
+    painter.rect_stroke(bubble, s * 0.3, stroke, egui::StrokeKind::Middle);
+    // The tail, under the bubble's left side.
+    painter.line(
+        vec![
+            Pos2::new(bubble.left() + s * 0.22, bubble.bottom()),
+            Pos2::new(bubble.left() + s * 0.12, bubble.bottom() + s * 0.2),
+            Pos2::new(bubble.left() + s * 0.42, bubble.bottom()),
+        ],
+        stroke,
+    );
+    for dx in [-0.25, 0.0, 0.25] {
+        painter.circle_filled(bubble.center() + Vec2::new(dx * s, 0.0), s * 0.07, color);
+    }
+    if hidden {
+        // A gap the width of the stroke on each side keeps the slash clear
+        // of the bubble.
+        let (from, to) = (
+            c + Vec2::new(-0.55, -0.55) * s,
+            c + Vec2::new(0.55, 0.55) * s,
+        );
+        painter.line_segment(
+            [from, to],
+            egui::Stroke::new(stroke.width * 3.0, Color32::from_black_alpha(160)),
+        );
+        painter.line_segment([from, to], stroke);
     }
 }

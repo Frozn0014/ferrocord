@@ -63,6 +63,14 @@ pub fn handle(hwnd: isize, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Handled 
         window::on_repaint_message(hwnd);
         return Handled::taken(0);
     }
+    if msg == WM_RBUTTONDOWN {
+        // Before the app opens its menu: was it on a deleted message?
+        let mut point = POINT::default();
+        // SAFETY: a plain call with a valid out pointer.
+        if unsafe { GetCursorPos(&mut point) }.is_ok() {
+            crate::anchor::right_clicked(point.x, point.y);
+        }
+    }
     match msg {
         WM_TIMER if wparam.0 == window::REPAINT_TIMER => {
             // SAFETY: a plain call on our own window.

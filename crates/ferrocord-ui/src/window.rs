@@ -24,8 +24,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CallWindowProcW, DefWindowProcW, EnumThreadWindows, GW_OWNER, GWL_EXSTYLE,
     GWLP_WNDPROC, GetClassNameW, GetClientRect, GetWindow, GetWindowLongPtrW,
     GetWindowThreadProcessId, HC_ACTION, MSG, PM_REMOVE, PostMessageW, RegisterWindowMessageW,
-    SetTimer, SetWindowLongPtrW, SetWindowsHookExW, WH_GETMESSAGE, WM_NCDESTROY, WM_NULL, WNDPROC,
-    WS_EX_TOOLWINDOW,
+    SetTimer, SetWindowLongPtrW, SetWindowsHookExW, WH_GETMESSAGE, WM_KEYDOWN, WM_KEYUP,
+    WM_NCDESTROY, WM_NULL, WNDPROC, WS_EX_TOOLWINDOW,
 };
 use windows::core::{BOOL, w};
 
@@ -125,6 +125,25 @@ pub fn post_repaint(hwnd: isize) {
             LPARAM(0),
         )
     };
+}
+
+/// Closes the app's open menu, by pressing Escape in each window as far as
+/// the app can tell. The overlay took the click that chose our own row in
+/// it, so the app never saw one and would leave its menu open.
+pub fn close_app_menus() {
+    const VK_ESCAPE: usize = 0x1b;
+    // Repeat count 1 and Escape's scan code (1); key-up also sets bits 30
+    // (was down) and 31 (being released).
+    let down = LPARAM(1 | (1 << 16));
+    let up = LPARAM(1 | (1 << 16) | (1 << 30) | (1 << 31));
+    for hwnd in handles() {
+        // SAFETY: plain calls; a stale handle just fails. The app reads them
+        // from its queue like a real key press.
+        unsafe {
+            let _ = PostMessageW(Some(HWND(hwnd as _)), WM_KEYDOWN, WPARAM(VK_ESCAPE), down);
+            let _ = PostMessageW(Some(HWND(hwnd as _)), WM_KEYUP, WPARAM(VK_ESCAPE), up);
+        }
+    }
 }
 
 /// The message we post to a window to have the overlay redrawn on it.

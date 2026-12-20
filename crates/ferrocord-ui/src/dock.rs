@@ -56,6 +56,52 @@ impl Rect {
     pub fn is_tiny(&self) -> bool {
         self.width() <= 1 || self.height() <= 1
     }
+
+    /// The part inside both, if any.
+    pub fn intersect(&self, other: &Rect) -> Option<Rect> {
+        let r = Rect {
+            left: self.left.max(other.left),
+            top: self.top.max(other.top),
+            right: self.right.min(other.right),
+            bottom: self.bottom.min(other.bottom),
+        };
+        (r.left < r.right && r.top < r.bottom).then_some(r)
+    }
+
+    /// What's left of this one with `cut` taken out, as up to four
+    /// rectangles: the bands above and below `cut`, and the parts left and
+    /// right of it between them.
+    pub fn subtract(&self, cut: &Rect) -> Vec<Rect> {
+        let Some(cut) = self.intersect(cut) else {
+            return vec![*self];
+        };
+        let bands = [
+            Rect {
+                bottom: cut.top,
+                ..*self
+            },
+            Rect {
+                top: cut.bottom,
+                ..*self
+            },
+            Rect {
+                top: cut.top,
+                bottom: cut.bottom,
+                right: cut.left,
+                ..*self
+            },
+            Rect {
+                top: cut.top,
+                bottom: cut.bottom,
+                left: cut.right,
+                ..*self
+            },
+        ];
+        bands
+            .into_iter()
+            .filter(|r| r.left < r.right && r.top < r.bottom)
+            .collect()
+    }
 }
 
 /// The overlay's docked buttons.
@@ -67,6 +113,38 @@ pub enum Dock {
     /// Opens the deleted and edited messages for the open channel. Sits in
     /// the channel header, left of its row of buttons.
     Messages,
+    /// Takes the deleted messages kept on screen away. Sits left of the
+    /// toolbar (Reply, Forward, More) of the message under the pointer, and
+    /// only while there are any.
+    Clear,
+    /// The same, as a "Clear history" row joined to the menu you get by
+    /// right-clicking a deleted message kept on screen: below it, or above
+    /// it when there's no room below.
+    MenuClear,
+    /// Shows whether SilentTyping hides that you're typing, and switches
+    /// it. Sits inside the right end of the message box, by the app's own
+    /// buttons (gift, GIF, emoji).
+    Typing,
+}
+
+/// How a dock is put next to its anchor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// Left of the anchor's row of controls: [`place_left`].
+    Beside,
+    /// Joined to a menu: [`menu_row`].
+    MenuRow,
+    /// Inside the anchor's right end: [`inside_right`].
+    InsideRight,
+}
+
+/// What the overlay recolours a message's text to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    /// Red: a deleted message kept on screen.
+    Deleted,
+    /// Gold: a message with one of your keywords.
+    Keyword,
 }
 
 /// How `anchor` finds a dock's control.
@@ -78,10 +156,28 @@ pub enum Locate {
     /// The row of buttons at the right end of the title bar, which have no
     /// `AutomationId`: see [`title_bar`].
     TitleBar,
+    /// The toolbar that shows over the message under the pointer.
+    MessageActions,
+    /// The menu a right-click on a message opens.
+    ContextMenu,
 }
 
 impl Dock {
-    pub const ALL: [Dock; 2] = [Dock::Menu, Dock::Messages];
+    pub const ALL: [Dock; 5] = [
+        Dock::Menu,
+        Dock::Messages,
+        Dock::Clear,
+        Dock::MenuClear,
+        Dock::Typing,
+    ];
+
+    pub fn place(self) -> Place {
+        match self {
+            Dock::MenuClear => Place::MenuRow,
+            Dock::Typing => Place::InsideRight,
+            Dock::Menu | Dock::Messages | Dock::Clear => Place::Beside,
+        }
+    }
 
     pub fn locate(self) -> Locate {
         match self {
@@ -89,18 +185,78 @@ impl Dock {
             // "Pinned Messages", in the channel header of text channels,
             // threads and DMs.
             Dock::Messages => Locate::Id("tb-pins"),
+            Dock::Clear => Locate::MessageActions,
+            Dock::MenuClear => Locate::ContextMenu,
+            // The message box.
+            Dock::Typing => Locate::Id("chat-composer"),
         }
     }
 
     /// The button's side and its gap from the app's controls, in points,
     /// matching the controls it sits beside: the title bar's are 24 square
-    /// and 12 apart, the channel header's 32 square and 8 apart.
+    /// and 12 apart, the channel header's 32 square and 8 apart. The message
+    /// toolbar is 34 tall; the button is a square as tall, just left of it.
+    /// For the menu row it's the row's height: one 36-point item with the
+    /// menu's 8 points of padding around it.
+    /// In the message box it matches the 32-point buttons there.
     pub fn size_and_gap(self) -> (f32, f32) {
         match self {
             Dock::Menu => (24.0, 12.0),
             Dock::Messages => (32.0, 8.0),
+            Dock::Clear => (34.0, 4.0),
+            Dock::MenuClear => (52.0, 4.0),
+            Dock::Typing => (32.0, 4.0),
         }
     }
+}
+
+/// Where [`Dock::MenuClear`] goes: as wide as the menu (the anchor), `gap`
+/// below it, or above it if that leaves `bounds` (Discord fits its menus to
+/// the window, so there's often no room below). `None` if neither fits.
+pub fn menu_row(found: &Found, height: i32, gap: i32) -> Option<Rect> {
+    let Found { anchor, bounds, .. } = found;
+    if anchor.is_tiny() {
+        return None;
+    }
+    let below = Rect::new(anchor.left, anchor.bottom + gap, anchor.width(), height);
+    let above = Rect::new(
+        anchor.left,
+        anchor.top - gap - height,
+        anchor.width(),
+        height,
+    );
+    [below, above]
+        .into_iter()
+        .find(|r| r.top >= bounds.top && r.bottom <= bounds.bottom)
+}
+
+/// Where [`Dock::Typing`] goes: a `size` square inside the anchor's right
+/// end, `gap` from its edge and vertically centred. `None` if the anchor is
+/// too small to hold it.
+pub fn inside_right(found: &Found, size: i32, gap: i32) -> Option<Rect> {
+    let anchor = found.anchor;
+    if anchor.width() < 4 * size || anchor.height() < size {
+        return None;
+    }
+    Some(Rect::new(
+        anchor.right - gap - size,
+        anchor.top + (anchor.height() - size) / 2,
+        size,
+        size,
+    ))
+}
+
+/// Where the pencil for an edited message goes: a `size` square `gap` right
+/// of its "(edited)" `label`, vertically centred on it. `None` if that
+/// covers one of the `toolbars` over messages.
+pub fn edited_mark(label: Rect, size: i32, gap: i32, toolbars: &[Rect]) -> Option<Rect> {
+    let spot = Rect::new(
+        label.right + gap,
+        label.top + (label.height() - size) / 2,
+        size,
+        size,
+    );
+    (!toolbars.iter().any(|t| t.overlaps(&spot))).then_some(spot)
 }
 
 /// The `AutomationId` of the pane holding the whole app, title bar included.
@@ -142,6 +298,55 @@ pub fn title_bar(workspace: Rect, children: &[(Rect, bool)]) -> Option<Found> {
         obstacles,
         bounds,
     })
+}
+
+/// Where [`Dock::Clear`] docks: the toolbar of the message under the
+/// `cursor`, given each toolbar with its message's bounds. Phoenix may keep
+/// a toolbar for a message the pointer has left, so the message decides. The
+/// button may sit anywhere left of the toolbar on its row, inside the
+/// message `list` when it's known.
+pub fn message_actions(
+    toolbars: &[(Rect, Rect)],
+    list: Option<Rect>,
+    cursor: (i32, i32),
+) -> Option<Found> {
+    let (x, y) = cursor;
+    let (toolbar, message) = toolbars.iter().find(|(toolbar, message)| {
+        !toolbar.is_tiny()
+            && message.left <= x
+            && x < message.right
+            && message.top.min(toolbar.top) <= y
+            && y < message.bottom
+    })?;
+    let left = list.map_or(message.left, |l| l.left);
+    Some(Found {
+        anchor: *toolbar,
+        obstacles: Vec::new(),
+        bounds: Rect {
+            left,
+            top: toolbar.top,
+            right: toolbar.right,
+            bottom: toolbar.bottom,
+        },
+    })
+}
+
+/// The parts of the deleted messages' text areas (`contents`) to draw in
+/// red: inside the message `list` when it's known, which keeps out what's
+/// scrolled under the channel header, and never under a message's toolbar.
+pub fn ghost_areas(contents: &[Rect], list: Option<Rect>, toolbars: &[Rect]) -> Vec<Rect> {
+    let mut areas: Vec<Rect> = contents
+        .iter()
+        .filter(|r| !r.is_tiny())
+        .filter_map(|r| match list {
+            Some(list) => r.intersect(&list),
+            None => Some(*r),
+        })
+        .collect();
+    for toolbar in toolbars.iter().filter(|t| !t.is_tiny()) {
+        areas = areas.iter().flat_map(|a| a.subtract(toolbar)).collect();
+    }
+    areas
 }
 
 /// One dock's control as UI Automation last saw it, in screen pixels.
@@ -208,6 +413,34 @@ pub fn place_left(found: &Found, width: i32, height: i32, gap: i32) -> Option<Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typing_goes_inside_the_message_box_by_its_buttons() {
+        // The message box from a dump: 1151x56, the gift button right after.
+        let found = Found {
+            anchor: Rect::new(743, 1046, 1151, 56),
+            obstacles: Vec::new(),
+            bounds: Rect::new(671, 1021, 1436, 90),
+        };
+        assert_eq!(
+            inside_right(&found, 32, 4),
+            Some(Rect::new(1858, 1058, 32, 32))
+        );
+        let squeezed = Found {
+            anchor: Rect::new(0, 0, 100, 56),
+            ..found
+        };
+        assert_eq!(inside_right(&squeezed, 32, 4), None);
+    }
+
+    #[test]
+    fn edited_marks_sit_after_the_label_unless_a_toolbar_is_there() {
+        let label = Rect::new(743, 194, 34, 22);
+        let spot = Rect::new(781, 195, 20, 20);
+        assert_eq!(edited_mark(label, 20, 4, &[]), Some(spot));
+        let toolbar = Rect::new(790, 180, 257, 34);
+        assert_eq!(edited_mark(label, 20, 4, &[toolbar]), None);
+    }
 
     /// Phoenix's channel header as UI Automation reported it, moved so the
     /// header's corner is at 0,0.
@@ -354,5 +587,85 @@ mod tests {
         assert_eq!(found.anchor, Rect::new(519, 13, 32, 32));
         assert_eq!(found.bounds, Rect::new(-10, 5, 905, 49));
         assert_eq!(found.obstacles[1], Rect::new(34, 17, 70, 24));
+    }
+
+    /// Two toolbars Phoenix had in its tree at once, from UI Automation:
+    /// (toolbar, its message).
+    fn toolbars() -> Vec<(Rect, Rect)> {
+        vec![
+            (Rect::new(1834, 843, 257, 34), Rect::new(671, 868, 1420, 70)),
+            (Rect::new(1834, 939, 257, 34), Rect::new(671, 955, 1420, 66)),
+        ]
+    }
+
+    #[test]
+    fn clear_docks_by_the_toolbar_of_the_message_under_the_pointer() {
+        let list = Some(Rect::new(671, 203, 1420, 858));
+        let found = message_actions(&toolbars(), list, (900, 990)).unwrap();
+        assert_eq!(found.anchor, Rect::new(1834, 939, 257, 34));
+        assert_eq!(found.bounds, Rect::new(671, 939, 1420, 34));
+        // Just left of the toolbar, as tall, 4 pixels apart.
+        let spot = place_left(&found, 34, 34, 4).unwrap();
+        assert_eq!(spot, Rect::new(1796, 939, 34, 34));
+        // Over the toolbar itself, above its message's top, still counts.
+        assert!(message_actions(&toolbars(), list, (1900, 945)).is_some());
+        // Over no message with a toolbar: no button.
+        assert_eq!(message_actions(&toolbars(), list, (900, 600)), None);
+    }
+
+    #[test]
+    fn ghost_areas_stay_in_the_list_and_out_from_under_toolbars() {
+        let list = Rect::new(671, 203, 1420, 858);
+        let contents = [
+            Rect::new(743, 979, 1324, 40), // below its toolbar: kept whole
+            Rect::new(743, 190, 1324, 40), // part scrolled up under the header
+            Rect::new(743, 950, 1324, 1),  // screen-reader only
+        ];
+        let toolbars: Vec<Rect> = toolbars().into_iter().map(|(t, _)| t).collect();
+        let areas = ghost_areas(&contents, Some(list), &toolbars);
+        assert_eq!(
+            areas,
+            [Rect::new(743, 979, 1324, 40), Rect::new(743, 203, 1324, 27)]
+        );
+        // A one-line message whose row a toolbar overlaps keeps the part
+        // left of it.
+        let row = [Rect::new(743, 950, 1324, 22)];
+        let areas = ghost_areas(&row, Some(list), &toolbars);
+        assert_eq!(areas, [Rect::new(743, 950, 1834 - 743, 22)]);
+    }
+
+    #[test]
+    fn subtract_leaves_the_bands_around_the_cut() {
+        let r = Rect::new(0, 0, 10, 10);
+        assert_eq!(r.subtract(&Rect::new(20, 20, 5, 5)), [r]);
+        assert!(r.subtract(&Rect::new(-1, -1, 12, 12)).is_empty());
+        let parts = r.subtract(&Rect::new(4, 4, 2, 2));
+        let area: i32 = parts.iter().map(|p| p.width() * p.height()).sum();
+        assert_eq!(area, 100 - 4);
+        assert!(parts.iter().all(|p| !p.overlaps(&Rect::new(4, 4, 2, 2))));
+    }
+
+    #[test]
+    fn the_menu_row_goes_below_the_menu_or_above_it() {
+        // The right-click menu as UI Automation reported it, in a window
+        // whose client area ends 8 pixels below it.
+        let menu = Rect::new(915, 434, 222, 669);
+        let window = Rect::new(296, 121, 1811, 990);
+        let found = Found {
+            anchor: menu,
+            obstacles: Vec::new(),
+            bounds: window,
+        };
+        assert_eq!(menu_row(&found, 52, 4), Some(Rect::new(915, 378, 222, 52)));
+        let high = Found {
+            anchor: Rect::new(915, 200, 222, 300),
+            ..found.clone()
+        };
+        assert_eq!(menu_row(&high, 52, 4), Some(Rect::new(915, 504, 222, 52)));
+        let full = Found {
+            anchor: Rect::new(915, 125, 222, 980),
+            ..found
+        };
+        assert_eq!(menu_row(&full, 52, 4), None);
     }
 }

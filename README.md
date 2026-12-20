@@ -15,16 +15,16 @@ Discord Phoenix is a compiled native app with no JavaScript, DOM or React, so Ve
 | Plugin | What it does |
 |---|---|
 | **NoTrack** | Blocks Discord's analytics and telemetry (`/science`, `/metrics`) |
-| **SilentTyping** | Others don't see when you're typing |
+| **SilentTyping** | Others don't see when you're typing. With the UI overlay, a button in the message box shows whether it's on and switches it |
 | **NoReplyMention** | Replies don't ping the person you reply to |
 | **ClearURLs** | Strips tracking parameters (`utm_*`, `fbclid`, `si`, …) from links you send |
 | **TextReplace** | Replaces text in messages you send, by rules you set in the config |
 | **MessageLogger** | Logs deleted and edited messages to a private file |
-| **ReviveDeleted** | Deleted messages stay visible, marked `🗑️🔴 [DELETED]` (needs MessageLogger) |
-| **EditHistory** | Edited messages show their earlier versions as small text underneath (needs MessageLogger) |
+| **ReviveDeleted** | Deleted messages stay visible with their text in red (needs MessageLogger; without the UI overlay they are marked `🗑️🔴 [DELETED]` instead). With the overlay you can clear one from its toolbar or right-click menu, or all of them from the Messages panel |
+| **EditHistory** | Edited messages show their earlier versions: with the UI overlay, in a window opened by a pencil next to "(edited)"; without it, as small text underneath (needs MessageLogger) |
 | **NoBlockedMessages** | New messages from people you blocked are hidden completely |
 | **HideOthersTyping** | You don't see when others are typing |
-| **KeywordLogger** | Logs messages that contain your keywords and shows a Windows notification |
+| **KeywordLogger** | Logs messages that contain your keywords and shows a Windows notification. With the UI overlay, those messages get gold text and a gold bar, like a mention |
 | **RelationshipNotifier** | Tells you when a friend removes you or you lose a server |
 | **FriendOnlineNotifier** | Shows a Windows notification when a friend comes online |
 | **IgnoreActivities** | Hides what other people are playing or listening to |
@@ -102,6 +102,19 @@ channels = ["canary"]
 # Load the in-process overlay when launching Discord. Holding Shift skips it.
 enabled = false
 ```
+
+### UI overlay
+
+With `[ui] enabled = true`, start Discord with `ferrocordw launch canary` (or `stable`/`ptb`). `ferrocordw` runs without a console window, so your terminal stays free. The overlay adds:
+
+- **Ferrocord menu** (title bar): plugin switches and themes. Ctrl+Shift+F12 also opens it.
+- **Messages panel** (channel header): deleted and edited messages for the open channel or all channels, plus a button that clears every deleted message kept on screen.
+- **Deleted messages** (ReviveDeleted): red text. A bin button next to the message toolbar and a "Clear deleted message" row in the right-click menu remove that message only.
+- **Edit history** (EditHistory): a pencil next to "(edited)" opens a scrollable window listing every known version.
+- **Keyword highlights** (KeywordLogger): gold text and a gold bar on messages that contain your keywords.
+- **SilentTyping switch**: a speech-bubble button inside the message box, crossed out while your typing is hidden. A change takes up to two seconds to apply.
+
+Recolouring assumes Discord's dark theme. The overlay finds Discord's controls through accessibility data, so buttons can appear a moment after the layout changes. The proxy and overlay must come from the same build.
 
 ## Files
 

@@ -17,28 +17,31 @@
 //! lock is held during a UI Automation call, so the UI thread, which
 //! answers those calls, never waits on this one.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
-use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
 };
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomation2, IUIAutomationCacheRequest,
-    IUIAutomationCondition, IUIAutomationElement, TreeScope_Children, TreeScope_Descendants,
-    UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId, UIA_ButtonControlTypeId,
-    UIA_ControlTypePropertyId,
+    IUIAutomationCondition, IUIAutomationElement, IUIAutomationTreeWalker, TreeScope_Children,
+    TreeScope_Descendants, UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId,
+    UIA_ButtonControlTypeId, UIA_ControlTypePropertyId, UIA_GroupControlTypeId,
+    UIA_ListControlTypeId, UIA_MenuControlTypeId, UIA_NamePropertyId,
 };
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
 };
+use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 use windows::core::{Interface, Result};
 
-use crate::dock::{self, Dock, Found, Locate, Rect, WORKSPACE_ID};
+use crate::dock::{self, Dock, Found, Locate, Rect, Tone, WORKSPACE_ID};
 use crate::log::log;
 use crate::window;
 
@@ -48,19 +51,86 @@ const MIN_INTERVAL: Duration = Duration::from_millis(200);
 const HEARTBEAT: Duration = Duration::from_secs(1);
 /// How long one UI Automation call may wait for the app's UI thread.
 const TIMEOUT_MS: u32 = 1000;
+/// Look for at most this many of each kind of message the overlay marks
+/// (deleted, with keywords, edited), the newest. More than fit on a screen.
+const MARKS_LOOKED_FOR: usize = 200;
+/// The name Phoenix gives the toolbar over a message (Reply, Forward,
+/// More). shortcut: it's the English name, and names are translated; find
+/// the toolbar by its place in the message instead if that matters.
+const MESSAGE_ACTIONS: &str = "Message Actions";
 
 type Docks = HashMap<Dock, Found>;
+
+/// What the overlay marks on the messages in one window, in screen pixels.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Seen {
+    /// Parts of messages' text to recolour, each with its colour.
+    pub tinted: Vec<(Rect, Tone)>,
+    /// The whole of each deleted message kept on screen, with its id.
+    pub ghost_messages: Vec<(String, Rect)>,
+    /// The deleted message whose toolbar the Clear button sits by.
+    pub toolbar_ghost: Option<String>,
+    /// The whole of each message with one of your keywords, in view.
+    pub keyword_messages: Vec<Rect>,
+    /// The "(edited)" label of each edited message whose earlier versions
+    /// are known, with the message's id.
+    pub edited: Vec<(String, Rect)>,
+    /// The toolbars over messages, which nothing the overlay adds covers.
+    pub toolbars: Vec<Rect>,
+}
 
 struct State {
     /// Something may have moved since the last look.
     dirty: bool,
     found: BTreeMap<isize, Docks>,
+    seen: BTreeMap<isize, Seen>,
+    /// The deleted message kept on screen that the last right-click was on,
+    /// so the menu it opens gets a row that clears it.
+    menu_ghost: Option<String>,
 }
 
 static STATE: Mutex<State> = Mutex::new(State {
     dirty: false,
     found: BTreeMap::new(),
+    seen: BTreeMap::new(),
+    menu_ghost: None,
 });
+
+/// What one look found in a window.
+struct Look {
+    docks: Docks,
+    /// `None` while a menu is open, when the tree shows only the menu and
+    /// what was last seen still holds.
+    seen: Option<Seen>,
+}
+
+/// Called when the app's window got a right-click at `x`, `y` (screen
+/// pixels), before the app opens its menu for it.
+pub fn right_clicked(x: i32, y: i32) {
+    if let Ok(mut state) = STATE.lock() {
+        state.menu_ghost = state
+            .seen
+            .values()
+            .flat_map(|s| &s.ghost_messages)
+            .find(|(_, r)| r.left <= x && x < r.right && r.top <= y && y < r.bottom)
+            .map(|(id, _)| id.clone());
+    }
+    refresh();
+}
+
+/// The deleted message the open menu's "Clear" row is for: the one last
+/// right-clicked.
+pub fn menu_ghost() -> Option<String> {
+    STATE.lock().ok().and_then(|s| s.menu_ghost.clone())
+}
+
+/// The deleted message the toolbar's Clear button is for, in any window.
+pub fn toolbar_ghost() -> Option<String> {
+    STATE
+        .lock()
+        .ok()
+        .and_then(|s| s.seen.values().find_map(|seen| seen.toolbar_ghost.clone()))
+}
 static WAKE: Condvar = Condvar::new();
 
 /// Starts the thread, once. It does nothing until the overlay is shown.
@@ -89,10 +159,37 @@ pub fn found(hwnd: isize) -> Docks {
         .unwrap_or_default()
 }
 
+/// What the overlay marks on the window's messages, as last seen.
+pub fn seen(hwnd: isize) -> Seen {
+    STATE
+        .lock()
+        .ok()
+        .and_then(|state| state.seen.get(&hwnd).cloned())
+        .unwrap_or_default()
+}
+
+/// The parts of the window's messages to recolour, in screen pixels, as
+/// last seen.
+pub fn tinted(hwnd: isize) -> Vec<(Rect, Tone)> {
+    STATE
+        .lock()
+        .ok()
+        .and_then(|state| state.seen.get(&hwnd).map(|s| s.tinted.clone()))
+        .unwrap_or_default()
+}
+
+/// Whether any window has messages on screen to recolour.
+pub fn any_tinted() -> bool {
+    STATE
+        .lock()
+        .is_ok_and(|state| state.seen.values().any(|s| !s.tinted.is_empty()))
+}
+
 /// Forgets a window that's going away.
 pub fn forget(hwnd: isize) {
     if let Ok(mut state) = STATE.lock() {
         state.found.remove(&hwnd);
+        state.seen.remove(&hwnd);
     }
 }
 
@@ -124,6 +221,7 @@ fn run() {
         log!("the anchor thread panicked; docked buttons are off");
         if let Ok(mut state) = STATE.lock() {
             state.found.clear();
+            state.seen.clear();
         }
         window::wake_all();
     }
@@ -141,26 +239,45 @@ fn wait() {
     state.dirty = false;
 }
 
-/// Looks for the window's docks and keeps what's found. If it changed, the
-/// window redraws the overlay.
+/// Looks for the window's docks and marked messages and keeps what's found.
+/// If it changed, the window redraws the overlay.
 fn look(client: &Client, hwnd: isize) {
-    let docks = match client.find(hwnd) {
-        Ok(docks) => docks,
+    let menu_for_ghost = STATE.lock().is_ok_and(|s| s.menu_ghost.is_some());
+    let Look { docks, seen } = match client.find(hwnd, menu_for_ghost) {
+        Ok(found) => found,
         Err(e) => {
             // The window may be closing, or its tree not built yet.
             log_once(
                 hwnd,
                 &format!("couldn't read window {hwnd:#x}'s controls: {e}"),
             );
-            Docks::new()
+            Look {
+                docks: Docks::new(),
+                seen: Some(Seen::default()),
+            }
         }
     };
     let changed = STATE.lock().is_ok_and(|mut state| {
+        let mut seen_changed = false;
+        if let Some(seen) = seen {
+            seen_changed = state
+                .seen
+                .get(&hwnd)
+                .map_or(seen != Seen::default(), |s| *s != seen);
+            if seen_changed {
+                state.seen.insert(hwnd, seen);
+            }
+        }
         let old = state.found.get(&hwnd);
         if old == Some(&docks) || (old.is_none() && docks.is_empty()) {
-            return false;
+            return seen_changed;
         }
-        for dock in Dock::ALL {
+        // The message toolbar and menu come and go with the pointer; not
+        // logged.
+        for dock in Dock::ALL
+            .into_iter()
+            .filter(|&d| d.locate() != Locate::MessageActions && d.locate() != Locate::ContextMenu)
+        {
             let was = old.is_some_and(|o| o.contains_key(&dock));
             let is = docks.contains_key(&dock);
             if was != is {
@@ -204,6 +321,97 @@ struct Client {
     workspace: IUIAutomationCondition,
     /// One condition per dock found by `AutomationId`.
     conditions: Vec<(Dock, IUIAutomationCondition)>,
+    /// Matches the toolbar over a message.
+    actions: IUIAutomationCondition,
+    /// Matches an open menu, such as the one a right-click opens.
+    menu: IUIAutomationCondition,
+    /// Matches the elements of the messages the overlay marks (see
+    /// [`Client::marked`]), made again only when which ones changes.
+    marks: RefCell<Option<(Vec<String>, IUIAutomationCondition)>>,
+}
+
+/// The `AutomationId` Phoenix gives a message's text.
+fn content_id(message_id: &str) -> String {
+    format!("message-content-{message_id}")
+}
+
+/// The `AutomationId` Phoenix gives a message's "(edited)" label.
+fn edited_id(message_id: &str) -> String {
+    format!("edited-{message_id}")
+}
+
+/// The message id in the `AutomationId` Phoenix gives a whole message,
+/// `chat-messages-<channel>-<message>`.
+fn message_id(automation_id: &str) -> Option<&str> {
+    automation_id
+        .strip_prefix("chat-messages-")?
+        .rsplit_once('-')
+        .map(|(_, message)| message)
+}
+
+/// The messages to look for, each list newest first.
+#[derive(Default)]
+struct Wanted {
+    /// Deleted messages kept on screen.
+    ghosts: Vec<String>,
+    /// Messages with your keywords.
+    keywords: Vec<String>,
+    /// Edited messages whose earlier versions are known.
+    edited: Vec<String>,
+}
+
+/// What a found element is.
+#[derive(Debug, PartialEq, Eq)]
+enum Mark {
+    /// A message's text, to recolour.
+    Content(Tone, String),
+    /// The "(edited)" label of the message with this id.
+    Edited(String),
+}
+
+impl Wanted {
+    /// What the element with this `AutomationId` is, if it's one we want.
+    fn mark(&self, automation_id: &str) -> Option<Mark> {
+        if let Some(id) = automation_id.strip_prefix("message-content-") {
+            let has = |list: &[String]| list.iter().any(|w| w == id);
+            if has(&self.ghosts) {
+                Some(Mark::Content(Tone::Deleted, id.to_owned()))
+            } else if has(&self.keywords) {
+                Some(Mark::Content(Tone::Keyword, id.to_owned()))
+            } else {
+                None
+            }
+        } else {
+            let id = automation_id.strip_prefix("edited-")?;
+            self.edited
+                .iter()
+                .any(|w| w == id)
+                .then(|| Mark::Edited(id.to_owned()))
+        }
+    }
+}
+
+/// The messages to look for, from what the proxy sent.
+fn wanted() -> Wanted {
+    crate::link::with(|history, _| Wanted {
+        ghosts: history
+            .ghost_ids()
+            .take(MARKS_LOOKED_FOR)
+            .map(str::to_owned)
+            .collect(),
+        keywords: history
+            .keyword_ids()
+            .take(MARKS_LOOKED_FOR)
+            .map(str::to_owned)
+            .collect(),
+        edited: history
+            .edited_ids()
+            .into_iter()
+            .take(MARKS_LOOKED_FOR)
+            .map(str::to_owned)
+            .collect(),
+    })
+    .unwrap_or_default()
 }
 
 impl Client {
@@ -224,6 +432,8 @@ impl Client {
             let cache = uia.CreateCacheRequest()?;
             cache.AddProperty(UIA_BoundingRectanglePropertyId)?;
             cache.AddProperty(UIA_ControlTypePropertyId)?;
+            // Says which message a `chat-messages-…` group is.
+            cache.AddProperty(UIA_AutomationIdPropertyId)?;
             let everything = uia.CreateTrueCondition()?;
             let by_id = |id: &str| {
                 uia.CreatePropertyCondition(UIA_AutomationIdPropertyId, &VARIANT::from(id))
@@ -233,9 +443,20 @@ impl Client {
                 .into_iter()
                 .filter_map(|dock| match dock.locate() {
                     Locate::Id(id) => Some(by_id(id).map(|c| (dock, c))),
-                    Locate::TitleBar => None,
+                    Locate::TitleBar | Locate::MessageActions | Locate::ContextMenu => None,
                 })
                 .collect::<Result<_>>()?;
+            let menu = uia.CreatePropertyCondition(
+                UIA_ControlTypePropertyId,
+                &VARIANT::from(UIA_MenuControlTypeId.0),
+            )?;
+            let actions = uia.CreateAndCondition(
+                &uia.CreatePropertyCondition(UIA_NamePropertyId, &VARIANT::from(MESSAGE_ACTIONS))?,
+                &uia.CreatePropertyCondition(
+                    UIA_ControlTypePropertyId,
+                    &VARIANT::from(UIA_GroupControlTypeId.0),
+                )?,
+            )?;
             log!("UI Automation client ready");
             Ok(Client {
                 uia,
@@ -243,13 +464,19 @@ impl Client {
                 everything,
                 workspace,
                 conditions,
+                actions,
+                menu,
+                marks: RefCell::new(None),
             })
         }
     }
 
     /// Finds each dock's anchor in the window, with its siblings and its
-    /// parent's bounds. A dock whose anchor isn't there is left out.
-    fn find(&self, hwnd: isize) -> Result<Docks> {
+    /// parent's bounds, and the parts of the deleted messages on screen to
+    /// draw in red. A dock whose anchor isn't there is left out.
+    /// `menu_for_ghost`: the last right-click was on a deleted message, so an
+    /// open message menu gets the "Clear history" row.
+    fn find(&self, hwnd: isize, menu_for_ghost: bool) -> Result<Look> {
         // SAFETY: plain COM calls; a stale window or element fails with an
         // error.
         unsafe {
@@ -288,7 +515,230 @@ impl Client {
                     }
                 }
             }
-            Ok(docks)
+            // While a menu is open the tree holds only it: the messages are
+            // gone from it, but not from the screen.
+            if let Ok(menu) =
+                root.FindFirstBuildCache(TreeScope_Descendants, &self.menu, &self.cache)
+            {
+                if menu_for_ghost && self.is_message_menu(&menu)? {
+                    let window = match root.FindFirstBuildCache(
+                        TreeScope_Children,
+                        &self.workspace,
+                        &self.cache,
+                    ) {
+                        Ok(workspace) => bounds(&workspace)?,
+                        Err(_) => {
+                            let r = root.CurrentBoundingRectangle()?;
+                            Rect {
+                                left: r.left,
+                                top: r.top,
+                                right: r.right,
+                                bottom: r.bottom,
+                            }
+                        }
+                    };
+                    docks.insert(
+                        Dock::MenuClear,
+                        Found {
+                            anchor: bounds(&menu)?,
+                            obstacles: Vec::new(),
+                            bounds: window,
+                        },
+                    );
+                }
+                return Ok(Look { docks, seen: None });
+            }
+            // The toolbars over messages, each with its message's bounds, and
+            // those over deleted messages kept on screen apart: the Clear
+            // button only docks by those.
+            let wanted = wanted();
+            let mut toolbars = Vec::new();
+            let mut ghost_toolbars = Vec::new();
+            let mut ghost_toolbar_ids = Vec::new();
+            let mut list = None;
+            if let Ok(found) =
+                root.FindAllBuildCache(TreeScope_Descendants, &self.actions, &self.cache)
+            {
+                for i in 0..found.Length()? {
+                    let toolbar = found.GetElement(i)?;
+                    let message = walker.GetParentElementBuildCache(&toolbar, &self.cache)?;
+                    if list.is_none() {
+                        list = self.message_list(&walker, &message)?;
+                    }
+                    let pair = (bounds(&toolbar)?, bounds(&message)?);
+                    let id = message
+                        .CachedAutomationId()
+                        .map(|s| String::from_utf16_lossy(&s));
+                    if let Some(ghost) = id.ok().and_then(|id| {
+                        message_id(&id)
+                            .filter(|m| wanted.ghosts.iter().any(|g| g == m))
+                            .map(str::to_owned)
+                    }) {
+                        ghost_toolbars.push(pair);
+                        ghost_toolbar_ids.push(ghost);
+                    }
+                    toolbars.push(pair);
+                }
+            }
+            let marked = self.marked(&root, &wanted)?;
+            if list.is_none()
+                && let Some((first, _)) = marked.first()
+            {
+                let message = walker.GetParentElementBuildCache(first, &self.cache)?;
+                list = self.message_list(&walker, &message)?;
+            }
+            let mut ghost_contents = Vec::new();
+            let mut keyword_contents = Vec::new();
+            let mut seen = Seen::default();
+            for (element, mark) in &marked {
+                let rect = bounds(element)?;
+                match mark {
+                    Mark::Edited(id) => {
+                        // Only labels wholly in view: not under the header.
+                        if !rect.is_tiny() && list.is_none_or(|l| l.intersect(&rect) == Some(rect))
+                        {
+                            seen.edited.push((id.clone(), rect));
+                        }
+                    }
+                    Mark::Content(tone, id) => {
+                        // The whole message, its author line included.
+                        let message = walker.GetParentElementBuildCache(element, &self.cache)?;
+                        let whole = bounds(&message)?;
+                        match tone {
+                            Tone::Deleted => {
+                                ghost_contents.push(rect);
+                                // For telling whether a right-click was on it.
+                                seen.ghost_messages.push((id.clone(), whole));
+                            }
+                            Tone::Keyword => {
+                                keyword_contents.push(rect);
+                                if let Some(shown) =
+                                    list.map_or(Some(whole), |l| whole.intersect(&l))
+                                {
+                                    seen.keyword_messages.push(shown);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let toolbar_rects: Vec<Rect> = toolbars.iter().map(|(t, _)| *t).collect();
+            // Deleted first: a deleted message with a keyword stays red.
+            for (contents, tone) in [
+                (&ghost_contents, Tone::Deleted),
+                (&keyword_contents, Tone::Keyword),
+            ] {
+                for area in dock::ghost_areas(contents, list, &toolbar_rects) {
+                    seen.tinted.push((area, tone));
+                }
+            }
+            seen.toolbars = toolbar_rects;
+            let mut cursor = POINT::default();
+            if GetCursorPos(&mut cursor).is_ok()
+                && let Some(found) =
+                    dock::message_actions(&ghost_toolbars, list, (cursor.x, cursor.y))
+            {
+                seen.toolbar_ghost = ghost_toolbars
+                    .iter()
+                    .position(|(toolbar, _)| *toolbar == found.anchor)
+                    .map(|i| ghost_toolbar_ids[i].clone());
+                docks.insert(Dock::Clear, found);
+            }
+            Ok(Look {
+                docks,
+                seen: Some(seen),
+            })
+        }
+    }
+
+    /// Whether `menu` is the one a right-click on a message opens: its
+    /// items' `AutomationId`s end in `-root-reply`, `-root-copy-text` and
+    /// so on.
+    fn is_message_menu(&self, menu: &IUIAutomationElement) -> Result<bool> {
+        // SAFETY: plain COM calls; a stale element fails with an error.
+        unsafe {
+            let items =
+                menu.FindAllBuildCache(TreeScope_Children, &self.everything, &self.cache)?;
+            for i in 0..items.Length()? {
+                let id = String::from_utf16_lossy(&items.GetElement(i)?.CachedAutomationId()?);
+                if id.ends_with("-root-copy-text") || id.ends_with("-root-reply") {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+    }
+
+    /// The list of messages a message (`chat-messages-…` group) is in: its
+    /// parent is the list item, and that one's parent the list.
+    fn message_list(
+        &self,
+        walker: &IUIAutomationTreeWalker,
+        message: &IUIAutomationElement,
+    ) -> Result<Option<Rect>> {
+        // SAFETY: plain COM calls; a stale element fails with an error.
+        unsafe {
+            let item = walker.GetParentElementBuildCache(message, &self.cache)?;
+            let list = walker.GetParentElementBuildCache(&item, &self.cache)?;
+            (list.CachedControlType()? == UIA_ListControlTypeId)
+                .then(|| bounds(&list))
+                .transpose()
+        }
+    }
+
+    /// The elements of the messages the overlay marks that are in the
+    /// window's tree now: the text (`message-content-…`) of deleted messages
+    /// kept on screen and of those with your keywords, and the "(edited)"
+    /// label (`edited-…`) of edited ones, each with what it is.
+    fn marked(
+        &self,
+        root: &IUIAutomationElement,
+        wanted: &Wanted,
+    ) -> Result<Vec<(IUIAutomationElement, Mark)>> {
+        let mut ids: Vec<String> = Vec::new();
+        ids.extend(wanted.ghosts.iter().map(|id| content_id(id)));
+        ids.extend(wanted.keywords.iter().map(|id| content_id(id)));
+        ids.extend(wanted.edited.iter().map(|id| edited_id(id)));
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut cached = self.marks.borrow_mut();
+        if cached.as_ref().is_none_or(|(known, _)| *known != ids) {
+            *cached = Some((ids.clone(), self.any_id(&ids)?));
+        }
+        let (_, condition) = cached.as_ref().expect("made above");
+        // SAFETY: plain COM calls; a stale element fails with an error.
+        unsafe {
+            // Not found comes back as an error too.
+            let Ok(found) = root.FindAllBuildCache(TreeScope_Descendants, condition, &self.cache)
+            else {
+                return Ok(Vec::new());
+            };
+            let mut out = Vec::new();
+            for i in 0..found.Length()? {
+                let element = found.GetElement(i)?;
+                let id = String::from_utf16_lossy(&element.CachedAutomationId()?);
+                if let Some(mark) = wanted.mark(&id) {
+                    out.push((element, mark));
+                }
+            }
+            Ok(out)
+        }
+    }
+
+    /// A condition matching an element with any of the `AutomationId`s.
+    fn any_id(&self, ids: &[String]) -> Result<IUIAutomationCondition> {
+        // SAFETY: plain COM calls building conditions.
+        unsafe {
+            let by_id = |id: &str| {
+                self.uia
+                    .CreatePropertyCondition(UIA_AutomationIdPropertyId, &VARIANT::from(id))
+            };
+            let mut condition = by_id(&ids[0])?;
+            for id in &ids[1..] {
+                condition = self.uia.CreateOrCondition(&condition, &by_id(id)?)?;
+            }
+            Ok(condition)
         }
     }
 
@@ -332,4 +782,40 @@ unsafe fn bounds(element: &IUIAutomationElement) -> Result<Rect> {
         right,
         bottom,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn message_ids_come_from_the_whole_message() {
+        assert_eq!(
+            message_id("chat-messages-1550649785743315065-1583934312183504939"),
+            Some("1583934312183504939")
+        );
+        assert_eq!(message_id("message-content-1583934312183504939"), None);
+        assert_eq!(message_id("chat-messages-"), None);
+    }
+
+    #[test]
+    fn found_elements_are_told_apart_by_id() {
+        let wanted = Wanted {
+            ghosts: vec!["1".into()],
+            keywords: vec!["1".into(), "2".into()],
+            edited: vec!["3".into()],
+        };
+        // Deleted wins over a keyword in the same message.
+        assert_eq!(
+            wanted.mark("message-content-1"),
+            Some(Mark::Content(Tone::Deleted, "1".into()))
+        );
+        assert_eq!(
+            wanted.mark("message-content-2"),
+            Some(Mark::Content(Tone::Keyword, "2".into()))
+        );
+        assert_eq!(wanted.mark("edited-3"), Some(Mark::Edited("3".into())));
+        assert_eq!(wanted.mark("edited-1"), None);
+        assert_eq!(wanted.mark("message-content-3"), None);
+    }
 }

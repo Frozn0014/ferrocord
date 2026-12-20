@@ -7,7 +7,7 @@
 
 use std::collections::VecDeque;
 
-use ferrocord_core::link::{Channel, Logged, ToUi};
+use ferrocord_core::link::{Change, Channel, Ghost, KeywordHit, Logged, ToUi};
 
 /// Keep at most this many, like the proxy.
 const CAP: usize = 1000;
@@ -18,6 +18,10 @@ pub struct History {
     entries: VecDeque<Logged>,
     /// The channel you're on, as the proxy last saw it.
     pub channel: Option<Channel>,
+    /// Deleted messages kept on screen, oldest first.
+    ghosts: VecDeque<Ghost>,
+    /// Messages with your keywords, oldest first.
+    keywords: VecDeque<KeywordHit>,
 }
 
 /// Which messages the panel lists.
@@ -35,15 +39,24 @@ impl History {
         History {
             entries: VecDeque::new(),
             channel: None,
+            ghosts: VecDeque::new(),
+            keywords: VecDeque::new(),
         }
     }
 
     pub fn apply(&mut self, message: ToUi) {
         match message {
             ToUi::Hello { .. } => {}
-            ToUi::Backlog { entries, channel } => {
+            ToUi::Backlog {
+                entries,
+                channel,
+                ghosts,
+                keywords,
+            } => {
                 self.entries = entries.into();
                 self.channel = channel;
+                self.ghosts = ghosts.into();
+                self.keywords = keywords.into();
                 self.trim();
             }
             ToUi::Logged { entry } => {
@@ -51,6 +64,17 @@ impl History {
                 self.trim();
             }
             ToUi::Channel { channel } => self.channel = channel,
+            ToUi::Ghost { ghost } => {
+                self.ghosts.push_back(ghost);
+                self.trim();
+            }
+            ToUi::GhostsCleared { message_ids } => {
+                self.ghosts.retain(|g| !message_ids.contains(&g.message_id));
+            }
+            ToUi::Keyword { hit } => {
+                self.keywords.push_back(hit);
+                self.trim();
+            }
         }
     }
 
@@ -58,6 +82,66 @@ impl History {
         while self.entries.len() > CAP {
             self.entries.pop_front();
         }
+        while self.ghosts.len() > CAP {
+            self.ghosts.pop_front();
+        }
+        while self.keywords.len() > CAP {
+            self.keywords.pop_front();
+        }
+    }
+
+    /// The ids of the deleted messages kept on screen, newest first.
+    pub fn ghost_ids(&self) -> impl Iterator<Item = &str> {
+        self.ghosts.iter().rev().map(|g| g.message_id.as_str())
+    }
+
+    /// How many deleted messages are kept on screen.
+    pub fn ghost_count(&self) -> usize {
+        self.ghosts.len()
+    }
+
+    /// The ids of the messages with your keywords, newest first.
+    pub fn keyword_ids(&self) -> impl Iterator<Item = &str> {
+        self.keywords.iter().rev().map(|k| k.message_id.as_str())
+    }
+
+    /// The ids of the messages with edits whose earlier text is known,
+    /// newest edit first, each once.
+    pub fn edited_ids(&self) -> Vec<&str> {
+        let mut ids: Vec<&str> = Vec::new();
+        for entry in self.entries.iter().rev() {
+            if matches!(entry.change, Change::Edited { .. })
+                && !ids.contains(&entry.message_id.as_str())
+            {
+                ids.push(&entry.message_id);
+            }
+        }
+        ids
+    }
+
+    /// A message's versions, oldest first, ending with what it says now,
+    /// each with when it was replaced (Unix milliseconds; `None` for the
+    /// current one). Empty if no edit of it is known.
+    pub fn versions(&self, message_id: &str) -> Vec<(&str, Option<u64>)> {
+        let mut out: Vec<(&str, Option<u64>)> = Vec::new();
+        for entry in self.entries.iter().filter(|e| e.message_id == message_id) {
+            if let Change::Edited { old, new } = &entry.change {
+                // Each edit's old text is the last one's new text; after a
+                // gap (an edit the proxy missed) both show.
+                let joined = match out.last_mut() {
+                    Some((last, at)) => {
+                        *at = Some(entry.ts);
+                        *last == old.as_str()
+                    }
+                    None => false,
+                };
+                if !joined {
+                    out.push((old, Some(entry.ts)));
+                }
+                out.push((new, None));
+            }
+        }
+        out
     }
 
     /// The entries `filter` picks, newest first.
@@ -109,7 +193,6 @@ pub fn ago(now: u64, ts: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ferrocord_core::link::Change;
 
     fn entry(channel: &str, id: &str) -> Logged {
         Logged {
@@ -134,6 +217,8 @@ mod tests {
         h.apply(ToUi::Backlog {
             entries: vec![entry("1", "a"), entry("2", "b")],
             channel: None,
+            ghosts: Vec::new(),
+            keywords: Vec::new(),
         });
         h.apply(ToUi::Logged {
             entry: entry("1", "c"),
@@ -169,8 +254,82 @@ mod tests {
         h.apply(ToUi::Backlog {
             entries: vec![entry("2", "x")],
             channel: None,
+            ghosts: vec![ferrocord_core::link::Ghost {
+                channel_id: "2".into(),
+                message_id: "x".into(),
+            }],
+            keywords: Vec::new(),
         });
         assert_eq!(ids(h.select(&Filter::All)), ["x"]);
+        // Ghosts come and go with their own messages.
+        assert_eq!(h.ghost_ids().collect::<Vec<_>>(), ["x"]);
+        h.apply(ToUi::Ghost {
+            ghost: ferrocord_core::link::Ghost {
+                channel_id: "2".into(),
+                message_id: "y".into(),
+            },
+        });
+        assert_eq!(h.ghost_ids().collect::<Vec<_>>(), ["y", "x"]);
+        h.apply(ToUi::GhostsCleared {
+            message_ids: vec!["x".into()],
+        });
+        assert_eq!(h.ghost_ids().collect::<Vec<_>>(), ["y"]);
+    }
+
+    fn edit(id: &str, ts: u64, old: &str, new: &str) -> ToUi {
+        ToUi::Logged {
+            entry: Logged {
+                ts,
+                change: Change::Edited {
+                    old: old.into(),
+                    new: new.into(),
+                },
+                ..entry("1", id)
+            },
+        }
+    }
+
+    #[test]
+    fn edits_chain_into_versions() {
+        let mut h = History::default();
+        h.apply(edit("a", 10, "one", "two"));
+        h.apply(edit("b", 15, "x", "y"));
+        h.apply(edit("a", 20, "two", "three"));
+        h.apply(ToUi::Logged {
+            entry: entry("1", "c"),
+        });
+        assert_eq!(h.edited_ids(), ["a", "b"]);
+        assert_eq!(
+            h.versions("a"),
+            [("one", Some(10)), ("two", Some(20)), ("three", None)]
+        );
+        // A missed edit leaves a gap, and both sides show.
+        h.apply(edit("b", 30, "z", "w"));
+        assert_eq!(
+            h.versions("b"),
+            [
+                ("x", Some(15)),
+                ("y", Some(30)),
+                ("z", Some(30)),
+                ("w", None)
+            ]
+        );
+        assert!(h.versions("c").is_empty());
+    }
+
+    #[test]
+    fn keyword_hits_are_kept() {
+        let mut h = History::default();
+        let hit = |id: &str, keyword: &str| ToUi::Keyword {
+            hit: KeywordHit {
+                channel_id: "1".into(),
+                message_id: id.into(),
+                keyword: keyword.into(),
+            },
+        };
+        h.apply(hit("a", "rust"));
+        h.apply(hit("b", "ferris"));
+        assert_eq!(h.keyword_ids().collect::<Vec<_>>(), ["b", "a"]);
     }
 
     #[test]

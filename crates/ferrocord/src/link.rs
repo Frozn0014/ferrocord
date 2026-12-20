@@ -8,9 +8,10 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::LazyLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use ferrocord_core::link::{Change, Channel, Logged, ToUi};
+use ferrocord_core::link::{Change, Channel, Ghost, KeywordHit, Logged, ToUi};
 use parking_lot::Mutex;
 use serde_json::Value;
 use tokio::sync::broadcast;
@@ -32,12 +33,18 @@ pub fn client() -> &'static ClientState {
 pub struct ClientState {
     inner: Mutex<Inner>,
     updates: broadcast::Sender<ToUi>,
+    /// Overlays connected right now.
+    overlays: AtomicUsize,
 }
 
 #[derive(Default)]
 struct Inner {
     /// Oldest first, at most [`ENTRIES_CAP`].
     entries: VecDeque<Logged>,
+    /// Deleted messages kept on screen, oldest first, at most [`ENTRIES_CAP`].
+    ghosts: VecDeque<Ghost>,
+    /// Messages with your keywords, oldest first, at most [`ENTRIES_CAP`].
+    keywords: VecDeque<KeywordHit>,
     current: Option<String>,
     /// Display names by channel id.
     channels: HashMap<String, String>,
@@ -50,7 +57,58 @@ impl ClientState {
         ClientState {
             inner: Mutex::new(Inner::default()),
             updates: broadcast::channel(UPDATES_CAP).0,
+            overlays: AtomicUsize::new(0),
         }
+    }
+
+    /// Whether an overlay is connected, which draws ghosts' text in red.
+    pub fn overlay_connected(&self) -> bool {
+        self.overlays.load(Ordering::Relaxed) > 0
+    }
+
+    /// ReviveDeleted kept a deleted message on screen.
+    pub fn ghost(&self, channel_id: &str, message_id: &str) {
+        let ghost = Ghost {
+            channel_id: channel_id.to_owned(),
+            message_id: message_id.to_owned(),
+        };
+        let mut inner = self.inner.lock();
+        inner.ghosts.push_back(ghost.clone());
+        if inner.ghosts.len() > ENTRIES_CAP {
+            inner.ghosts.pop_front();
+        }
+        let _ = self.updates.send(ToUi::Ghost { ghost });
+    }
+
+    /// KeywordLogger found `keyword` in someone else's message.
+    pub fn keyword(&self, channel_id: &str, message_id: &str, keyword: &str) {
+        let hit = KeywordHit {
+            channel_id: channel_id.to_owned(),
+            message_id: message_id.to_owned(),
+            keyword: keyword.to_owned(),
+        };
+        let mut inner = self.inner.lock();
+        inner.keywords.push_back(hit.clone());
+        if inner.keywords.len() > ENTRIES_CAP {
+            inner.keywords.pop_front();
+        }
+        let _ = self.updates.send(ToUi::Keyword { hit });
+    }
+
+    /// Forgets the ghosts with these message ids and returns them, for the
+    /// gateway to delete from the client's screen. The overlay always hears
+    /// back, even when none were left, so it isn't left waiting.
+    pub fn take_ghosts(&self, message_ids: &[String]) -> Vec<Ghost> {
+        let mut inner = self.inner.lock();
+        let (taken, kept): (Vec<Ghost>, Vec<Ghost>) = std::mem::take(&mut inner.ghosts)
+            .into_iter()
+            .partition(|g| message_ids.contains(&g.message_id));
+        inner.ghosts = kept.into();
+        drop(inner);
+        let _ = self.updates.send(ToUi::GhostsCleared {
+            message_ids: message_ids.to_vec(),
+        });
+        taken
     }
 
     /// A REST request the client made. Opening a channel loads its messages,
@@ -153,6 +211,8 @@ impl Inner {
                 })
                 .collect(),
             channel: self.current.as_deref().map(|id| self.channel(id)),
+            ghosts: self.ghosts.iter().cloned().collect(),
+            keywords: self.keywords.iter().cloned().collect(),
         }
     }
 
@@ -266,6 +326,8 @@ pub mod pipe {
     use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
     use tokio::sync::broadcast::error::RecvError;
 
+    use std::sync::atomic::Ordering;
+
     use super::ClientState;
 
     /// How long a connected overlay has to say hello.
@@ -335,28 +397,77 @@ pub mod pipe {
                     "overlay speaks version {version}, the proxy {VERSION}"
                 )));
             }
+            Ok(ToProxy::ClearGhosts { .. }) => return Err(std::io::Error::other("no hello")),
             Err(e) => return Err(std::io::Error::other(format!("bad hello: {e}"))),
         }
         tracing::info!("overlay connected");
+        let _counted = Counted::new(state);
         send(&mut write, &ToUi::Hello { version: VERSION }).await?;
         let (backlog, mut updates) = state.subscribe();
         send(&mut write, &backlog).await?;
-        let mut ignored = [0u8; 1024];
+        // Reading a line can't be cut short safely, so it happens on a task
+        // of its own, which hands each request over whole.
+        let (requests_tx, mut requests) = tokio::sync::mpsc::channel(8);
+        let reader = tokio::spawn(async move {
+            loop {
+                line.clear();
+                let request = match (&mut read).take(MAX_LINE as u64).read_line(&mut line).await {
+                    Ok(0) => return,
+                    Ok(_) => link::decode::<ToProxy>(&line)
+                        .map_err(|e| std::io::Error::other(format!("bad message: {e}"))),
+                    Err(e) => Err(e),
+                };
+                let failed = request.is_err();
+                if requests_tx.send(request).await.is_err() || failed {
+                    return;
+                }
+            }
+        });
+        let _stop_reader = AbortOnDrop(reader);
         loop {
             tokio::select! {
-                // Nothing else is expected from the overlay yet; reading only
-                // notices when it goes away.
-                n = read.read(&mut ignored) => {
-                    if n? == 0 {
-                        return Ok(());
+                request = requests.recv() => match request {
+                    // The overlay went away.
+                    None => return Ok(()),
+                    Some(Err(e)) => return Err(e),
+                    Some(Ok(ToProxy::ClearGhosts { message_ids })) => {
+                        let ghosts = state.take_ghosts(&message_ids);
+                        tracing::info!("overlay cleared {} ghost(s)", ghosts.len());
+                        crate::gateway::delete_ghosts(&ghosts);
                     }
-                }
+                    Some(Ok(ToProxy::Hello { .. })) => {}
+                },
                 update = updates.recv() => match update {
                     Ok(message) => send(&mut write, &message).await?,
                     Err(RecvError::Lagged(_)) => send(&mut write, &state.backlog()).await?,
                     Err(RecvError::Closed) => return Ok(()),
                 },
             }
+        }
+    }
+
+    /// Stops a task when dropped.
+    struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+    impl Drop for AbortOnDrop {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
+    }
+
+    /// Counts one connected overlay for as long as it's held.
+    struct Counted<'a>(&'a ClientState);
+
+    impl<'a> Counted<'a> {
+        fn new(state: &'a ClientState) -> Self {
+            state.overlays.fetch_add(1, Ordering::Relaxed);
+            Counted(state)
+        }
+    }
+
+    impl Drop for Counted<'_> {
+        fn drop(&mut self) {
+            self.0.overlays.fetch_sub(1, Ordering::Relaxed);
         }
     }
 
@@ -556,6 +667,7 @@ pub mod pipe {
             let ToUi::Backlog {
                 entries,
                 channel: None,
+                ..
             } = backlog
             else {
                 panic!("{backlog:?}");
@@ -666,12 +778,61 @@ mod tests {
             &json!({"id": "100", "name": "Rust", "channels": [{"id": "1", "name": "general"}]}),
         );
         state.on_request("GET", "/api/v9/channels/1/messages");
-        let ToUi::Backlog { entries, channel } = state.backlog() else {
+        let ToUi::Backlog {
+            entries, channel, ..
+        } = state.backlog()
+        else {
             panic!("not a backlog");
         };
         assert_eq!(entries.len(), ENTRIES_CAP);
         assert_eq!(entries[0].message_id, "5");
         assert_eq!(entries[0].channel.name.as_deref(), Some("#general · Rust"));
         assert_eq!(channel.map(|c| c.id).as_deref(), Some("1"));
+    }
+
+    #[test]
+    fn ghosts_are_in_the_backlog_until_taken() {
+        let state = ClientState::new();
+        let mut updates = state.updates.subscribe();
+        state.ghost("1", "10");
+        state.ghost("1", "11");
+        let ToUi::Backlog { ghosts, .. } = state.backlog() else {
+            panic!()
+        };
+        let ids: Vec<&str> = ghosts.iter().map(|g| g.message_id.as_str()).collect();
+        assert_eq!(ids, ["10", "11"]);
+        let taken = state.take_ghosts(&["10".to_owned()]);
+        // Only the one asked for; the other stays on screen.
+        assert_eq!(taken.len(), 1);
+        assert_eq!(taken[0].message_id, "10");
+        let ToUi::Backlog { ghosts, .. } = state.backlog() else {
+            panic!()
+        };
+        let ids: Vec<&str> = ghosts.iter().map(|g| g.message_id.as_str()).collect();
+        assert_eq!(ids, ["11"]);
+        // The overlay heard of each ghost, then of the clearing.
+        assert!(matches!(updates.try_recv(), Ok(ToUi::Ghost { .. })));
+        assert!(matches!(updates.try_recv(), Ok(ToUi::Ghost { .. })));
+        assert_eq!(
+            updates.try_recv().ok(),
+            Some(ToUi::GhostsCleared {
+                message_ids: vec!["10".into()]
+            })
+        );
+        assert!(!state.overlay_connected());
+    }
+
+    #[test]
+    fn keyword_hits_are_in_the_backlog() {
+        let state = ClientState::new();
+        let mut updates = state.updates.subscribe();
+        state.keyword("1", "10", "rust");
+        let ToUi::Backlog { keywords, .. } = state.backlog() else {
+            panic!()
+        };
+        assert_eq!(keywords.len(), 1);
+        assert_eq!(keywords[0].message_id, "10");
+        assert_eq!(keywords[0].keyword, "rust");
+        assert!(matches!(updates.try_recv(), Ok(ToUi::Keyword { .. })));
     }
 }

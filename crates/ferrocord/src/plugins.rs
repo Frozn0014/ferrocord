@@ -109,7 +109,8 @@ impl Plugin for SilentTyping {
 /// vanishes on reload and acting on it will error — but it stays on screen.
 ///
 /// With `EditHistory` on (read live), an edit to someone else's cached message
-/// is shown with its earlier versions as small text under the new one.
+/// is shown with its earlier versions as small text under the new one, unless
+/// the overlay is connected: it shows them in a popup by "(edited)" instead.
 struct MessageLogger {
     cache: Mutex<MessageCache>,
     log: JsonlLog,
@@ -185,10 +186,12 @@ impl MessageLogger {
         );
         let ours = c.author_id.is_some() && c.author_id == *self.self_id.lock();
         (self.revive && !ours).then(|| {
+            let link = crate::link::client();
+            link.ghost(&channel, id);
             json!({
                 "id": id,
                 "channel_id": channel,
-                "content": format!("🗑️🔴 [DELETED] {}", c.content),
+                "content": ghost_text(&c.content, link.overlay_connected()),
             })
         })
     }
@@ -232,7 +235,10 @@ impl Plugin for MessageLogger {
             "MESSAGE_UPDATE" => {
                 // Partial updates (e.g. embeds resolving) carry no `content`; skip.
                 if let (Some(new), Some(id)) = (str_field(data, "content"), str_field(data, "id")) {
-                    let history = self.config.read().enabled("EditHistory");
+                    // With the overlay connected the text stays as written, and
+                    // the overlay shows the earlier versions by "(edited)".
+                    let history = self.config.read().enabled("EditHistory")
+                        && !crate::link::client().overlay_connected();
                     let self_id = self.self_id.lock().clone();
                     // An update may carry only some fields (Discord docs), so for a
                     // cached message change just the text and keep its author.
@@ -325,6 +331,18 @@ impl Plugin for MessageLogger {
         }
         // Otherwise the logger never alters live traffic.
         Action::Pass
+    }
+}
+
+/// What a ghost (a deleted message kept on screen) says. With the overlay
+/// connected it's the message as it was, and the overlay draws its text in
+/// red; markdown has no colour of its own. Without one, a marker in front
+/// shows it was deleted.
+fn ghost_text(content: &str, overlay: bool) -> String {
+    if overlay {
+        content.to_owned()
+    } else {
+        format!("🗑️🔴 [DELETED] {content}")
     }
 }
 
@@ -706,6 +724,11 @@ impl Plugin for KeywordLogger {
                     .find(|k| !k.is_empty() && contains_word(&lower, &k.to_lowercase()))
                     .cloned();
                 if let Some(keyword) = hit {
+                    if let (Some(channel), Some(id)) =
+                        (str_field(data, "channel_id"), str_field(data, "id"))
+                    {
+                        crate::link::client().keyword(channel, id, &keyword);
+                    }
                     let mut last = self.last_toast.lock();
                     if last.is_none_or(|t| t.elapsed() >= TOAST_GAP) {
                         *last = Some(Instant::now());
@@ -1253,6 +1276,9 @@ mod tests {
         let edits: Vec<String> = (0..EDITS_CAP).map(|i| i.to_string()).collect();
         assert_eq!(with_history("new", &[]), "new");
         assert_eq!(with_history("n", &["".into()]), "n\n-# ✏️ (empty)");
+        // The overlay colours a ghost itself; without it a marker shows instead.
+        assert_eq!(ghost_text("hi", true), "hi");
+        assert_eq!(ghost_text("hi", false), "🗑️🔴 [DELETED] hi");
         assert_eq!(
             with_history("n", &edits).matches("-# ✏️").count(),
             EDITS_CAP
@@ -1479,7 +1505,7 @@ mod tests {
         assert_eq!(t, "MESSAGE_UPDATE");
         assert_eq!(d["id"], "9");
         assert_eq!(d["channel_id"], "c"); // recovered from the cache, not the delete
-        assert_eq!(d["content"], "🗑️🔴 [DELETED] oops");
+        assert_eq!(d["content"], "🗑️🔴 [DELETED] oops"); // no overlay in tests
 
         // Without a cached original we can't resurrect, so it passes through.
         assert!(matches!(

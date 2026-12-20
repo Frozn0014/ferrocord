@@ -35,12 +35,13 @@ use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::core::{Interface, Result};
 
-use crate::dock::{Dock, place_left};
-use crate::gui::Docked;
+use crate::dock::{Dock, Place, edited_mark, inside_right, menu_row, place_left};
+use crate::gui::{Docked, Marks};
 use crate::log::log;
 use crate::recolor::Recolor;
 use crate::render::Renderer;
 use crate::theme::Rgb;
+use crate::tint::Tint;
 use crate::window;
 
 /// The swap chain's current buffers, remade after each resize.
@@ -78,6 +79,9 @@ struct Target {
     /// Our own composition layer's swap chain (see `layer`) rather than the
     /// app's: it starts clear each time instead of from the app's frame.
     layer: bool,
+    /// Red text for deleted messages kept on screen; only on our layer, and
+    /// `None` if it couldn't be made.
+    tint: Option<Tint>,
 }
 
 /// Holds COM objects that are only touched from the app's render thread, but
@@ -200,8 +204,13 @@ fn draw(target: &mut Target, hwnd: isize) -> Option<Duration> {
     let dpi = unsafe { GetDpiForWindow(HWND(hwnd as _)) };
     let pixels_per_point = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
     let docks = docked(hwnd, pixels_per_point);
+    let marks = marks(hwnd, pixels_per_point);
+    // Under the overlay's own UI.
+    if let Some(tint) = target.tint.as_mut() {
+        tint.draw(&target.device, &target.context, &buffers.view, size, hwnd);
+    }
     let delay = window::with(hwnd, |w| {
-        let frame = w.gui.run(size, pixels_per_point, &docks);
+        let frame = w.gui.run(size, pixels_per_point, &docks, &marks);
         if let Err(e) = renderer.render(
             &target.context,
             &buffers.view,
@@ -245,7 +254,12 @@ fn docked(hwnd: isize, pixels_per_point: f32) -> Vec<Docked> {
             let (size, gap) = dock.size_and_gap();
             let size = (size * pixels_per_point).round() as i32;
             let gap = (gap * pixels_per_point).round() as i32;
-            let spot = place_left(&found.offset(-origin.x, -origin.y), size, size, gap)?;
+            let found = found.offset(-origin.x, -origin.y);
+            let spot = match dock.place() {
+                Place::Beside => place_left(&found, size, size, gap)?,
+                Place::MenuRow => menu_row(&found, size, gap)?,
+                Place::InsideRight => inside_right(&found, size, gap)?,
+            };
             let min = egui::pos2(spot.left as f32, spot.top as f32) / pixels_per_point;
             let max = egui::pos2(spot.right as f32, spot.bottom as f32) / pixels_per_point;
             Some(Docked {
@@ -257,6 +271,42 @@ fn docked(hwnd: isize, pixels_per_point: f32) -> Vec<Docked> {
     // The same order every run, for egui.
     docks.sort_by_key(|d| Dock::ALL.iter().position(|&a| a == d.dock));
     docks
+}
+
+/// The pencil by each edited message's "(edited)" label, in points.
+const EDITED_MARK: f32 = 16.0;
+const EDITED_GAP: f32 = 4.0;
+
+/// What the overlay adds to the window's messages, in egui points, from what
+/// UI Automation last saw.
+fn marks(hwnd: isize, pixels_per_point: f32) -> Marks {
+    let seen = crate::anchor::seen(hwnd);
+    let mut origin = POINT::default();
+    // SAFETY: a plain call with a valid in/out pointer; a stale handle fails.
+    if seen == Default::default()
+        || !unsafe { ClientToScreen(HWND(hwnd as _), &mut origin) }.as_bool()
+    {
+        return Marks::default();
+    }
+    let points = |r: crate::dock::Rect| {
+        egui::Rect::from_min_max(
+            egui::pos2((r.left - origin.x) as f32, (r.top - origin.y) as f32) / pixels_per_point,
+            egui::pos2((r.right - origin.x) as f32, (r.bottom - origin.y) as f32)
+                / pixels_per_point,
+        )
+    };
+    let size = (EDITED_MARK * pixels_per_point).round() as i32;
+    let gap = (EDITED_GAP * pixels_per_point).round() as i32;
+    Marks {
+        edited: seen
+            .edited
+            .iter()
+            .filter_map(|(id, label)| {
+                edited_mark(*label, size, gap, &seen.toolbars).map(|r| (id.clone(), points(r)))
+            })
+            .collect(),
+        keywords: seen.keyword_messages.iter().map(|r| points(*r)).collect(),
+    }
 }
 
 /// Writes the app's saved frame into the back buffer recoloured, if a theme
@@ -500,6 +550,13 @@ fn create_target(swap_chain: *mut c_void, layer: bool) -> Result<Target> {
     let recolor = Recolor::new(&device)
         .inspect_err(|e| log!("couldn't set up the recolour pass: {e}"))
         .ok();
+    let tint = layer
+        .then(|| {
+            Tint::new(&device)
+                .inspect_err(|e| log!("couldn't set up red text for deleted messages: {e}"))
+                .ok()
+        })
+        .flatten();
     // SAFETY: a plain COM call on the app's live swap chain.
     let premultiplied = unsafe {
         swap_chain
@@ -517,6 +574,7 @@ fn create_target(swap_chain: *mut c_void, layer: bool) -> Result<Target> {
         buffers: None,
         unmatched_logged: false,
         layer,
+        tint,
     })
 }
 

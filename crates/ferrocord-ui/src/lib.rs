@@ -11,7 +11,9 @@
 //! itself is egui. A named pipe to the proxy (`link`) carries what the proxy
 //! knows, such as deleted and edited messages. A theme (`theme`, `recolor`)
 //! can recolour the app's frames. Buttons dock next to the app's own
-//! controls, found through UI Automation (`anchor`, `dock`). See
+//! controls, found through UI Automation (`anchor`, `dock`). Deleted
+//! messages kept on screen get red text, drawn from a copy of what the app
+//! drew (`mirror`, `tint`). See
 //! `docs/ui-overlay-plan.md`.
 //!
 //! Everything is Windows-only. On other targets this builds to an empty
@@ -39,6 +41,8 @@ mod link;
 #[cfg(windows)]
 mod log;
 #[cfg(windows)]
+mod mirror;
+#[cfg(windows)]
 mod overlay;
 #[cfg(windows)]
 mod recolor;
@@ -46,6 +50,8 @@ mod recolor;
 mod render;
 mod routing;
 mod theme;
+#[cfg(windows)]
+mod tint;
 #[cfg(windows)]
 mod window;
 

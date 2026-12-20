@@ -35,6 +35,49 @@ pub fn with<R>(f: impl FnOnce(&History, bool) -> R) -> Option<R> {
     Some(f(&linked.history, linked.connected))
 }
 
+/// Asks the proxy to take one ghost (a deleted message kept on screen) off
+/// the screen. The link thread's connection is busy reading, and reads and
+/// writes on one pipe handle wait for each other, so this makes a short
+/// connection of its own, on a thread of its own: it waits until the proxy
+/// says it's done, so the proxy isn't cut off mid-reply.
+pub fn clear_ghost(message_id: String) {
+    clear_ghosts(vec![message_id]);
+}
+
+/// The same for several ghosts at once.
+pub fn clear_ghosts(message_ids: Vec<String>) {
+    let Some(last) = message_ids.last().cloned() else {
+        return;
+    };
+    std::thread::spawn(move || {
+        let result = (|| -> std::io::Result<()> {
+            let mut pipe = File::options().read(true).write(true).open(PIPE_NAME)?;
+            let hello = link::encode(&ToProxy::Hello { version: VERSION })
+                .map_err(std::io::Error::other)?;
+            pipe.write_all(hello.as_bytes())?;
+            let mut reader = BufReader::new(pipe.try_clone()?);
+            let mut line = String::new();
+            // Its hello, then its backlog; after those it reads requests.
+            read(&mut reader, &mut line)?;
+            read(&mut reader, &mut line)?;
+            let clear = link::encode(&ToProxy::ClearGhosts {
+                message_ids: message_ids.clone(),
+            })
+            .map_err(std::io::Error::other)?;
+            pipe.write_all(clear.as_bytes())?;
+            while !matches!(
+                read(&mut reader, &mut line)?,
+                ToUi::GhostsCleared { message_ids } if message_ids.contains(&last)
+            ) {}
+            Ok(())
+        })();
+        match result {
+            Ok(()) => log!("cleared a deleted message kept on screen"),
+            Err(e) => log!("couldn't clear a deleted message kept on screen: {e}"),
+        }
+    });
+}
+
 /// Starts the link thread, once.
 pub fn start() {
     static STARTED: AtomicBool = AtomicBool::new(false);

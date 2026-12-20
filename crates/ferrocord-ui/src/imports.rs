@@ -715,7 +715,7 @@ mod probe {
         alpha: i32,
         out: *mut *mut c_void,
     ) -> HRESULT {
-        unsafe {
+        let result = unsafe {
             create_surface(
                 "SurfaceFactory::CreateVirtualSurface",
                 &ORIGINAL_FACTORY_CREATE_VIRTUAL_SURFACE,
@@ -727,7 +727,13 @@ mod probe {
                 alpha,
                 out,
             )
+        };
+        // Phoenix makes its window's surface here, not on the device.
+        if result.0 >= 0 && !out.is_null() {
+            // SAFETY: on success the out pointer holds the new surface.
+            crate::mirror::surface_made(unsafe { *out });
         }
+        result
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -803,7 +809,7 @@ mod probe {
         alpha: i32,
         out: *mut *mut c_void,
     ) -> HRESULT {
-        unsafe {
+        let result = unsafe {
             create_surface(
                 "CreateVirtualSurface",
                 &ORIGINAL_CREATE_VIRTUAL_SURFACE,
@@ -815,7 +821,12 @@ mod probe {
                 alpha,
                 out,
             )
+        };
+        if result.0 >= 0 && !out.is_null() {
+            // SAFETY: on success the out pointer holds the new surface.
+            crate::mirror::surface_made(unsafe { *out });
         }
+        result
     }
 
     unsafe extern "system" fn hooked_create_target(
@@ -876,6 +887,12 @@ mod probe {
         let original: BeginDrawFn =
             unsafe { std::mem::transmute(ORIGINAL_BEGIN_DRAW.load(Ordering::Acquire)) };
         let result = unsafe { original(this, rect, iid, object, offset) };
+        if result.0 >= 0 {
+            // SAFETY: the caller's arguments, and what BeginDraw returned.
+            let _ = guarded("mirror began", || unsafe {
+                crate::mirror::began(this, rect, iid, object, offset)
+            });
+        }
         let n = BEGIN_DRAWS.fetch_add(1, Ordering::Relaxed);
         if n < 6 {
             let _ = guarded("dcomp probe", || {
@@ -909,11 +926,16 @@ mod probe {
 
     unsafe extern "system" fn hooked_end_draw(this: *mut c_void) -> HRESULT {
         END_DRAWS.fetch_add(1, Ordering::Relaxed);
+        // Before EndDraw, while the texture BeginDraw gave is still ours.
+        let drew = guarded("mirror copy", || crate::mirror::ending(this)).flatten();
         // SAFETY: saved from the slot before it was patched.
         let original: EndDrawFn =
             unsafe { std::mem::transmute(ORIGINAL_END_DRAW.load(Ordering::Acquire)) };
         let result = unsafe { original(this) };
         let _ = guarded("layer app drew", crate::layer::app_drew);
+        if let Some(rect) = drew {
+            let _ = guarded("tint app drew", || crate::tint::app_drew(rect));
+        }
         result
     }
 }
