@@ -493,7 +493,7 @@ dependencies = [
 
 [[package]]
 name = "ferrocord"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "ferrocord-core",
@@ -518,7 +518,7 @@ dependencies = [
 
 [[package]]
 name = "ferrocord-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "dirs",
@@ -532,7 +532,7 @@ dependencies = [
 
 [[package]]
 name = "ferrocord-ui"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "egui",
  "ferrocord-core",

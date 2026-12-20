@@ -1,6 +1,6 @@
 [package]
 name = "ferrocord-core"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "Core of Ferrocord: local CA, Discord host list, gateway stream codecs and the overlay link protocol."
