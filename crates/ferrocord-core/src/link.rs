@@ -1,0 +1,253 @@
+//! The link between the proxy and the in-process overlay (`ferrocord-ui`): a
+//! named pipe carrying one JSON object per line.
+//!
+//! The overlay connects and sends [`ToProxy::Hello`]. The proxy answers with
+//! its own hello, then a [`ToUi::Backlog`] of what it already holds and the
+//! channel you're on, and from then on pushes each change as it happens. The
+//! proxy keeps one listening instance free, so the overlay can reconnect
+//! whenever the proxy restarts.
+//!
+//! Both sides use these types, so they can't drift apart.
+
+use serde::{Deserialize, Serialize};
+
+/// The pipe's name. Only the user who runs the proxy can open it.
+pub const PIPE_NAME: &str = r"\\.\pipe\ferrocord-ui";
+
+/// Bumped on a change one side can't read from the other. A side that gets a
+/// hello with another version closes the link.
+pub const VERSION: u32 = 5;
+
+/// Longest line either side accepts, so a broken peer can't make the other
+/// buffer without end. A backlog of a thousand long messages fits.
+pub const MAX_LINE: usize = 16 * 1024 * 1024;
+
+/// Overlay → proxy.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ToProxy {
+    Hello {
+        version: u32,
+    },
+    /// Take these ghosts off the screen: the proxy tells the client they
+    /// were deleted after all.
+    ClearGhosts {
+        message_ids: Vec<String>,
+    },
+    /// The channel on screen, as the overlay reads it from the app. Phoenix
+    /// shows a channel it has cached without asking Discord for anything,
+    /// so the proxy can't always tell. It answers with
+    /// [`ToUi::Channel`], even when it already knew.
+    Viewing {
+        channel_id: String,
+    },
+}
+
+/// Proxy → overlay.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ToUi {
+    Hello {
+        version: u32,
+    },
+    /// Sent once, right after the hello: the deleted and edited messages the
+    /// proxy holds, oldest first, the channel you're on, the ghosts on
+    /// screen, and the messages with your keywords.
+    Backlog {
+        entries: Vec<Logged>,
+        channel: Option<Channel>,
+        #[serde(default)]
+        ghosts: Vec<Ghost>,
+        #[serde(default)]
+        keywords: Vec<KeywordHit>,
+        /// The member counts of the server you're in, if you're in one.
+        #[serde(default)]
+        stats: Option<GuildStats>,
+    },
+    /// A message was deleted or edited.
+    Logged {
+        entry: Logged,
+    },
+    /// You moved to another channel.
+    Channel {
+        channel: Option<Channel>,
+    },
+    /// A deleted message was kept on screen (ReviveDeleted).
+    Ghost {
+        ghost: Ghost,
+    },
+    /// These ghosts were taken off the screen.
+    GhostsCleared {
+        message_ids: Vec<String>,
+    },
+    /// Someone else's message has one of your keywords (KeywordLogger).
+    Keyword {
+        hit: KeywordHit,
+    },
+    /// The member counts of the server you're in changed, or you moved to
+    /// another server. `None`: you're not in a server.
+    Stats {
+        stats: Option<GuildStats>,
+    },
+}
+
+/// How many members the server you're in has: online, in all, and in a
+/// voice channel. The overlay shows them at the top of the member list.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct GuildStats {
+    pub guild_id: String,
+    /// `None` until Discord has sent the member list.
+    pub online: Option<u64>,
+    /// `None` until Discord has said.
+    pub members: Option<u64>,
+    pub voice: u64,
+}
+
+/// A deleted message that ReviveDeleted keeps on screen. The overlay draws
+/// its text in red.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Ghost {
+    pub channel_id: String,
+    pub message_id: String,
+}
+
+/// A message with one of your keywords in it. The overlay highlights it.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct KeywordHit {
+    pub channel_id: String,
+    pub message_id: String,
+    pub keyword: String,
+}
+
+/// A channel, with a name to show when the proxy knows one.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Channel {
+    pub id: String,
+    /// `#general · Server`, `@someone`, or a group DM's name.
+    pub name: Option<String>,
+}
+
+/// One deleted or edited message.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Logged {
+    /// When the proxy saw it, in Unix milliseconds.
+    pub ts: u64,
+    pub channel: Channel,
+    pub message_id: String,
+    pub author: String,
+    pub change: Change,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Change {
+    Deleted { content: String },
+    Edited { old: String, new: String },
+}
+
+/// One message as a line to send, newline included.
+pub fn encode<T: Serialize>(message: &T) -> serde_json::Result<String> {
+    let mut line = serde_json::to_string(message)?;
+    line.push('\n');
+    Ok(line)
+}
+
+/// One received line, with or without its newline.
+pub fn decode<'a, T: Deserialize<'a>>(line: &'a str) -> serde_json::Result<T> {
+    serde_json::from_str(line.trim_end())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn messages_round_trip_as_single_lines() {
+        let entry = Logged {
+            ts: 1_700_000_000_000,
+            channel: Channel {
+                id: "1".into(),
+                name: Some("#general · Rust".into()),
+            },
+            message_id: "2".into(),
+            author: "ferris".into(),
+            change: Change::Edited {
+                old: "line one\nline two".into(),
+                new: "fixed".into(),
+            },
+        };
+        for message in [
+            ToUi::Hello { version: VERSION },
+            ToUi::Backlog {
+                entries: vec![entry.clone()],
+                channel: None,
+                ghosts: vec![Ghost {
+                    channel_id: "1".into(),
+                    message_id: "3".into(),
+                }],
+                keywords: vec![KeywordHit {
+                    channel_id: "1".into(),
+                    message_id: "4".into(),
+                    keyword: "rust".into(),
+                }],
+                stats: None,
+            },
+            ToUi::Logged { entry },
+            ToUi::Channel {
+                channel: Some(Channel {
+                    id: "1".into(),
+                    name: None,
+                }),
+            },
+            ToUi::Ghost {
+                ghost: Ghost {
+                    channel_id: "1".into(),
+                    message_id: "3".into(),
+                },
+            },
+            ToUi::GhostsCleared {
+                message_ids: vec!["3".into()],
+            },
+            ToUi::Keyword {
+                hit: KeywordHit {
+                    channel_id: "1".into(),
+                    message_id: "4".into(),
+                    keyword: "rust".into(),
+                },
+            },
+            ToUi::Stats {
+                stats: Some(GuildStats {
+                    guild_id: "100".into(),
+                    online: Some(12_513),
+                    members: None,
+                    voice: 5,
+                }),
+            },
+        ] {
+            let line = encode(&message).unwrap();
+            assert_eq!(line.matches('\n').count(), 1, "{line}");
+            assert_eq!(decode::<ToUi>(&line).unwrap(), message);
+        }
+        let hello = encode(&ToProxy::Hello { version: VERSION }).unwrap();
+        assert_eq!(hello, "{\"type\":\"hello\",\"version\":5}\n");
+        let clear = encode(&ToProxy::ClearGhosts {
+            message_ids: vec!["3".into()],
+        })
+        .unwrap();
+        assert!(matches!(
+            decode::<ToProxy>(&clear).unwrap(),
+            ToProxy::ClearGhosts { message_ids } if message_ids == ["3"]
+        ));
+        let viewing = encode(&ToProxy::Viewing {
+            channel_id: "1".into(),
+        })
+        .unwrap();
+        assert_eq!(viewing, "{\"type\":\"viewing\",\"channel_id\":\"1\"}\n");
+    }
+
+    #[test]
+    fn unknown_messages_are_errors_not_panics() {
+        assert!(decode::<ToUi>(r#"{"type":"nope"}"#).is_err());
+        assert!(decode::<ToProxy>("not json").is_err());
+    }
+}

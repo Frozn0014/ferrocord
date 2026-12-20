@@ -1,0 +1,144 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:5631d00f16e7ee0babd95b04fca8fa803df9d0a02f6caff0da44bab446bf6bb5",
+  "claims": [
+    {
+      "id": "claim_78d00f335fc540608eecf85159fa427c",
+      "statement": "Plugins are registered in a fixed order because gateway dispatch stops at the first non-Pass result: watchers before rewriters, NoBlockedMessages before the loggers, TextReplace before ClearURLs.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/plugins.rs#L26-L60",
+          "version": "repo-lines-v1:sha256:0460f5d7c814d59ce84db7cd50d6d7ce418d8aa3eb0897089d266d725d6b463f:eyJzZWxlY3RlZExpbmVDb3VudCI6MzUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImI5OGE5M2Q0OTFiYmVkMmIyNzRjYzBkYmMxNjZmNzljY2QwNzVmOWNjNGUwNDZjOTk1YTYxOWQ2ZjY5ZTE0ZGQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjEzOTYwYjg5MzYyNGI4NTE5YzFjNzRiMWM3NmNhZjQwZWQyNWVjYjZkNDFhM2U3YjEzZWQ1OWU1ODJkN2E1OTMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImNmMjdmMzViYzk5ZmFiNWQ4ZmU4ZGY2ZTk3Njg3MGVmOTk1N2JjZGJlMDY4MjlhNTc2NWE5OTE0YzUyNWQ0ZWYifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_18c140c8254e41968040481a6bb9d382",
+      "statement": "NoTrack drops requests ending in /science or /metrics; SilentTyping drops POST .../typing.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/plugins.rs#L62-L97",
+          "version": "repo-lines-v1:sha256:4be1bf7d4fbb03f6e0c29666edcdfc44573e9cd960940600a0ccd947b3e97b65:eyJzZWxlY3RlZExpbmVDb3VudCI6MzYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjRiMWQzNGU4Nzc4MzY4OTU2YTk2Yzk4YWY1ODBhNjMwOGRkZTQ0NTU1MGRlMWM0Y2ZjYmY5MjYwOWY3NDM1NzgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImE0MmM0MDY4NGViNmY2NDU3YmNmNWFmYTMyMmFkM2M0MTMzOTIxNjBkYjljZTgyMWEyMTNjODk4YWIyNGM5OTYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImYzMjBiM2I4YTY1ZWQ2NTVjZTIxYTEyZjc5Zjk3MWE0MTk0YWI2NDM4MzU5YzdlZDlhOWE3N2QzM2I5ZjA1ODUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_541c5e69548f42b5be866837cb91d9a9",
+      "statement": "NoReplyMention sets allowed_mentions.replied_user to false on replies, adding a full parse list when allowed_mentions is absent.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/plugins.rs#L370-L403",
+          "version": "repo-lines-v1:sha256:80b9418a5d63378c9a41cc672971aeff2bc5be0de65714fe5c5b07574b1cce86:eyJzZWxlY3RlZExpbmVDb3VudCI6MzQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjE3OGU2NGFhYzMwMzkzZDlkMDMyZmE2ZDZmMmE5MDI0NmE1YmZhMGZhMzdlZTRmY2IzNmQyN2I5NzA5NWUxMWUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjI1ZmM5ZWNiZmJmMjk4MDBmOThhMTk5ZWUxMGUyOTBmNmNmMDUyZGY2YmUwYzQ2YjgyMTQzNDNlZWIzYjQwNDMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjVjM2U1ZDE1MzQ2NzAxZWRmOTJiMjNmNzA5MWVlNDhlNTdhOGE5MWY4OWQxOTk0YWI0MzJlMmExMDUwZDFiYjUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_0d423e581ff244dfb0a53eeb800e848b",
+      "statement": "TextReplace applies the configured plain-text rules in order to sent or edited message content, skipping empty find strings.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/plugins.rs#L429-L465",
+          "version": "repo-lines-v1:sha256:65fd9b629b2d77e0bf486eb74400c53fe055cd109cc2b6a53591df85969a6b8e:eyJzZWxlY3RlZExpbmVDb3VudCI6MzcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImUwNGZjZWM3YmNjM2NjMTE1MDlmNzZjNGQzODMwNjQyODE2Y2Q3OTU3MmFhMjhkYTNkMTU0NDA3NGQxNmIwYTEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE5ZTc2MzU1Y2YxMTk5NDgwYzNmOTk4MzZiMTQ4NmM4NDFkODkxZmFhZDkwNGM2MDhlMDkzMDIyZDM3NTdhZWUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjIyZmI3NGQ5MTBmYjJhNGQ1NDY2MGI1ZDZiNmE0YTBjOTg5MDJlYjMyOTVjY2MxNmE5ODUzMzdmMzFhMGMxNjkifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_edca458df48849a8b845d9e36e3b9f99",
+      "statement": "ClearURLs strips utm_* and a fixed list of tracking parameters from links in sent/edited messages, removing si only on YouTube/Spotify hosts.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/plugins.rs#L405-L427",
+          "version": "repo-lines-v1:sha256:d671d80cbe1f63a34169363ae987574d00d6e068996c4f6a74a2b835900c5e70:eyJzZWxlY3RlZExpbmVDb3VudCI6MjMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjBlNDI2Y2U1Y2RiNTFmZGU3ZjE4MmZkMDkwOTcwYTYyOWEzM2I1YjEzOGNlZjZkYzRiZmEyMWMxYzFhM2RjOTYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE5ZTc2MzU1Y2YxMTk5NDgwYzNmOTk4MzZiMTQ4NmM4NDFkODkxZmFhZDkwNGM2MDhlMDkzMDIyZDM3NTdhZWUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjI1ZDg4YmIyZWU2ZTkwYjMwNTFlMjQ4YWY5NWVlMGM2ODAyM2MxNjJlNmU1MWE5NzNlMWRhZjY2NmYxZDJhZGUifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord/src/plugins.rs#L603-L676",
+          "version": "repo-lines-v1:sha256:f914462b6f2616ec66b3f6075206ba8ef6a0cfdcdf0f2dbe8e8aac76a075cdce:eyJzZWxlY3RlZExpbmVDb3VudCI6NzQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImNlYjkxMTJlODE4Nzg2ZDg4Yjg0YTkzMjY4MDA5ZWE4NDAyY2U2ZDhjNDRkNTRlZDQzZWI1YWY0MGNmM2FlNDMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE5ZTc2MzU1Y2YxMTk5NDgwYzNmOTk4MzZiMTQ4NmM4NDFkODkxZmFhZDkwNGM2MDhlMDkzMDIyZDM3NTdhZWUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImQ2YTdmMzQ0ZDU5MmM5Mjk4OWM1MTg4YmZhYjQ5MDMyODYyNjEyZjQ0YWZkM2U4MjBlNDc1YWJiYWU0MjJlNTkifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_770e4f172ac84553b4713d81f0ee2186",
+      "statement": "NoBlockedMessages tracks blocked users from READY and relationship events, drops their MESSAGE_CREATE, and for scrolling history requests rewrites the query to limit=100 then filters and truncates the response to the requested limit (default 50).",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/plugins.rs#L467-L575",
+          "version": "repo-lines-v1:sha256:481985ba3323c5eacb333a905d944008c8902604c9146c0cb3757e18b7eec5d0:eyJzZWxlY3RlZExpbmVDb3VudCI6MTA5LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiIwMGNlMzRhYmU4YTI4OWFmZDdlYTQyMTdmMTRlMWYyODk1ZDdlYzY3MGJmZDRkNDlhMTNmYjk1MTM4MWIzOTQ1IiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiIxOWU3NjM1NWNmMTE5OTQ4MGMzZjk5ODM2YjE0ODZjODQxZDg5MWZhYWQ5MDRjNjA4ZTA5MzAyMmQzNzU3YWVlIiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiI4OWUxZjRiM2QwZGFmNTZjZDY1ZmY2YWZmMTU2ZTZmMzY4YWYyZGE4ODUzNmViZTU4NjVjOGI4ZmQ5MTFhMTAwIn0"
+        }
+      ]
+    },
+    {
+      "id": "claim_0fd3a02e6ec649959a24cfde0c6946c7",
+      "statement": "HideOthersTyping drops TYPING_START events from anyone except the user's own id.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/plugins.rs#L577-L601",
+          "version": "repo-lines-v1:sha256:b30154e3fc06eba3f4f3ecc156950014448a2002c1cb4aef05e8f71e3ceabd87:eyJzZWxlY3RlZExpbmVDb3VudCI6MjUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRmNTg3OTNiY2EwYjA4MzlkNWI4OWE4YzU0MjdhYWRmNzAwZThhZjE3OTE2OGE3ZWE0NGIyZGU0NjgzZDk1MzgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjA1ZDg1ODYwOTZiYWQ4NzEzZTRjMjk4NWRiZDRhMWQ4ZDI0OGNlZDFmZjM4NTc1YjJkYjJmYWVmNTNhOGY5MTYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjNmMDk5ZjFlNTQ5MWMzMGZiMzY3MjJlNjdlYzI0MWFjZTQxODgzY2VkMWQzYmMwOWJjOWZhMjkyNmEzODcyZjMifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_6d6818e2f6424196b992c7778bf40aaa",
+      "statement": "KeywordLogger matches configured keywords as case-insensitive whole words in others' messages, notifies the overlay, toasts at most once per 3 seconds and logs every match to keywords.log.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/plugins.rs#L678-L772",
+          "version": "repo-lines-v1:sha256:7362213c9611b736763f31428607ec9c6222df32a556a054cdb44700975de516:eyJzZWxlY3RlZExpbmVDb3VudCI6OTUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImM0Mzc0OGQ2OWJmYzYwZTIyOGY0NDcyOWZkOWE3ZWU2YmU1ZDNjZmEyM2VlZDA1NjU4ZDI2ZDU0MmRlZDhiNDgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImE0NWM2ODMzZDkwNDQ4NDhkNWI2MjI5YTYyOTUxZWUxMGM1ZDQxZWM4YmIyZTA5MGRiM2U0Zjk4MDQ5NzVmNWMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6Ijg5ZDYzYjc0M2NjZjVkOWNmNTY3ODQ1N2RlODNiNWRkYmZjYTVhN2EwNDk3NWFkYjU5ZDg1YmUxMTQyOWY2YWQifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_e72a4da7f47041599100608d9f06b854",
+      "statement": "RelationshipNotifier logs friend and server removals, marks removals the user made within 60 seconds as by_you without a toast, and ignores GUILD_DELETE with unavailable=true.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/plugins.rs#L774-L916",
+          "version": "repo-lines-v1:sha256:0f1ed965167f8dfb667e48272d10c7e688d2460d1d2d7b67b1a84b40a9ad09e4:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQzLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiIxNmE0ZmQ0MTg0ZTIyYzkyNGI1ZjY1YThmYzRmMzU3MTA3NjM1MTNlMDYyNGI3ZWYyMWI4YjhjMzBkZDNhZmIyIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiI2MDYzYzRkMWFmOGNkODliYjBiZGQ3NjU3ZmZjYmY2ODA2YTYxMGQ3OWQ2YzhkNGMzMDdjMjQxZGYzOTAwNTIyIiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiJmODY3Nzg0YjFhZWU1OWQ0NzEwYjQxOTMwZjc3YWViM2I2YjAxMWNkYTQyYzQ2YjY1OTVlNjEzZmY4ODQyMGRiIn0"
+        }
+      ]
+    },
+    {
+      "id": "claim_69d8ec33a8dc40b4a0023e2491f88715",
+      "statement": "FriendOnlineNotifier only notifies after READY_SUPPLEMENTAL has seeded presences, treats invisible as offline, and shares the 3-second toast gap.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/plugins.rs#L918-L1049",
+          "version": "repo-lines-v1:sha256:f4f6612b7e5ed8f5c1fd961f445b7dd3729a99568139f8cdfd46786cfd7b9bf1:eyJzZWxlY3RlZExpbmVDb3VudCI6MTMyLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiIwZGMwOTBkNGUyYmI2ODcyOGNhYTA5ZWZkMzdkYWJhMDE1MTFhZGJjZDIwMjE4MTUxN2E1N2VkYTk3NTQxNjU4IiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiIxOWU3NjM1NWNmMTE5OTQ4MGMzZjk5ODM2YjE0ODZjODQxZDg5MWZhYWQ5MDRjNjA4ZTA5MzAyMmQzNzU3YWVlIiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiJlNmU5NTlkZjI0Nzg0NWJjOThlMWYxMjZiMDEwNjIyNzlhNjczODJlYzg0NzBkODliNTQ1MjEzZjI0M2RlMWI4In0"
+        }
+      ]
+    },
+    {
+      "id": "claim_0bb89ba46e4646549873fceee6508a6e",
+      "statement": "IgnoreActivities strips non-custom-status activities from presence-bearing gateway events, checking before cloning large payloads.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/plugins.rs#L1064-L1129",
+          "version": "repo-lines-v1:sha256:0318a3021f5b5fe4b0c2e33cbe51ab04df9fcd44fbdb38f48b2f068cb9c84c10:eyJzZWxlY3RlZExpbmVDb3VudCI6NjYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjViZjliMDBlMGM5MzgzZDEwNjg0YTdhN2Y3Yzg4M2JiMmM5ZjI2YWI0YTNlZDEyZGQxZTlkYzM1NmRhNzI1MzMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjQ3M2VlZTViYjE1Yzc1YWE2ZTZmMDVhMzNhY2IxZDAzZjJiNzQwMWViY2ZjMGQyODgyMzEyMjY5MTgzNGY5ZGYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjhjNWU0N2U3MTkwYjBhMGNkNzMxYzNmZWQwNzRmMDI3ODRkZThiMDlhY2YxN2IxYzIyYWM1MzU2YWE0YjI0N2YifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_c291ab88223f4b9cbe40a711646bf972",
+      "statement": "Toasts are shown through a hidden PowerShell WinRT call under the AppUserModelID Ferrocord, with values passed through env vars and XML-escaped, one process per toast.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/notify.rs#L1-L55",
+          "version": "repo-lines-v1:sha256:1f0384d9d7742c026d299b89a8447a335ac6adc76bed2d4c8cb6eda61bd4cd66:eyJzZWxlY3RlZExpbmVDb3VudCI6NTUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjZiMzA3YTE2ZDNmYjNlYmE1ZWZiNmRmYzY4YWRmZjA0ZWFkNDY1ZmJjNzlmOTQwYzljYzNjNmQ4MTQ3ZTNiYjAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImUyMmZhYTUzNWJkMmVhM2Q1MmU3NDFlZDQ1NDQzNWI3ZmU0OWU4MzU4NmU5NDNkOThkODJiYmZiMjRkMWY1YzUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImFiZmJjZGFiZmE3N2FmYzNlNDZhYTdlOTc1MzZkNGEwYzlkOGJjNWE1ZDcxMWVmZjBmNDliYTZmYmU3ZTdlZmIifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_a947c45e1cfb42fc8885c6d844dd4b7d",
+      "statement": "JSONL logs are append-only, rotated to <name>.1 at startup when over 10 MiB, created 0600 on Unix, and write failures never stop the proxy.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/plugins.rs#L1138-L1213",
+          "version": "repo-lines-v1:sha256:4affe661b9aa20f9cc784f29f11185aa61fb971b4af2602a37ea5c307fc91873:eyJzZWxlY3RlZExpbmVDb3VudCI6NzYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ1OTgwNzQ0YTMwNWJhNDFjNWFhOGE3NTA5MGMwMTdhYWYwYmI0OGU2ZDcyZDIxZmQ5NmJkYzk3MmFkM2JkMTkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImIzZDkyYzg3OTE2NmE3MWJhNGRkMjFiMjZhNDM5YWQzZmY0ZmY5ZDRhZTIxNWJjYWI0YWY0ZDExZDA1YTNhODciLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjdiYzk4ZDZiMGRjNDkyYzUwMTZkZjEwODA1YTNhNTRlYjljMTg0YTVhNjEzN2U3ZjRiZWNmYTBjMjIwNTUwZDAifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.1",
+    "at": "2026-12-20T01:26:21.182Z"
+  }
+}

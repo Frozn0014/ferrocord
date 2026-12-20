@@ -1,0 +1,130 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:b9c44ba72711348f9230390e0a2a1dfe7de505811d2232fa29e983db4392d12e",
+  "claims": [
+    {
+      "id": "claim_8c15e15df9b84615ad2748776d87c101",
+      "statement": "Pointer routing: a press belongs to where it started until all buttons are up; with no button down the overlay gets events over it; a release without a seen press goes to the app; each side is told when the pointer leaves it.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/routing.rs#L1-L17",
+          "version": "repo-lines-v1:sha256:b7f9de695c5b1e9315b8bd67a0d21da2541f57eea6db614111c9441addc8d113:eyJzZWxlY3RlZExpbmVDb3VudCI6MTcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImYyNTFiZDJkMGU0NWYyN2ZkY2YyODhhNjA0ODhhY2FlMjQyYjQ2OTM3ZTM5YTViNjQ4NWU3YzcwMDE4NDZiNTAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjRjZTMxNDMzODYwNTQxY2Q1ZmJhNzY2ODlmNTZiODYxYzAwOTc0NGRjMzcyNDVhOTgyNGE4ZTIxYzQ0Yzc0ZjUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjkwZmRmZjM5ZDJjZThhNjk4YmVmY2UwM2ZmYzNkNzcwMWUzY2VkMmI1ZDlkM2I3MDFhOTRlODViNGFjMzFhZDkifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord-ui/src/routing.rs#L82-L105",
+          "version": "repo-lines-v1:sha256:ddec896083c43db60c0399bc7d6cd619b5aa2cd6f38d6de58f7ce8f49d6dac8e:eyJzZWxlY3RlZExpbmVDb3VudCI6MjQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQ4MDgyMWYyNTU5Y2Y2OWIzNDJjYjBjYWE2Zjg5MmM1ZGE0ODJiNjI0OTg4Y2MxOWFlMzNjMDk2YjA0ZmQ4ZjAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImU3NjFmZTQ1MjQ1ZmRjYzJhZjdkM2U2ZWNhNzIxZDY5MThjMTZiYmRlZDEwN2QxNDliNWMyZTQxMjQwMzMyMmUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjljZjE1OTA4YWNkNGMxNzAzZmNjNjdjYTAyZDhmMjBhYWFmOTNkYTE0MThkOWZlMDU5ZGNkZjQxMmZlMGEzNzIifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_d3981fa28af4424cbaee198590de2dac",
+      "statement": "input.rs handles repaint messages and timer, reports client area from WM_NCHITTEST over the overlay, sets cursors, and notifies anchor of right-clicks before the app opens its menu; keyboard input is not routed.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/input.rs#L1-L10",
+          "version": "repo-lines-v1:sha256:5c1037c962acd5f1fcb0592d269abbb4c2dd49bc52fb71478fedbec8d60b251e:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjM3NjYwZmJiY2VlNmU4ZGYyMGY4ZDJkYjBmNGMzNWI5NzY0ZDY5MmEyZDRmMmNjYmZmYjRlN2VlMDIxZWIwZTgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjljNWVlZjdmZDAyOWQ2MTIzNjQzY2ZjYzI0NDNlZmNkNWM5MzU3ZDljMGUxMWE3MzcxMTA2YTZiYTNmODUzZmMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImE0ZjdkNDVhNTA3NzZkNmY2YmMzZTg4MGI4NTI5NjExN2JlYjVmNjA3YWIyMTgzZWUyM2JjZjVmYmFiMDliNzEifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord-ui/src/input.rs#L61-L96",
+          "version": "repo-lines-v1:sha256:524e2e4e2f88ad8b3fe018f9bfafb5834cc945e823cb039feabb4e41e218e16c:eyJzZWxlY3RlZExpbmVDb3VudCI6MzYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAwYjIxNDgwMDBkZDQ2Mjc1NDIwZjFiOWRiM2I3ZjJiMzRiZWQ0YTM0MGYwMGEwZmY5ZGFiMzRjMTU4NDQwN2IiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE5ZTc2MzU1Y2YxMTk5NDgwYzNmOTk4MzZiMTQ4NmM4NDFkODkxZmFhZDkwNGM2MDhlMDkzMDIyZDM3NTdhZWUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjcyYzZlZGI4ZGQ0MWY4NzM4OWYzOGQzNmIwZTMyMWZkM2U3Y2NhZDRiZTA0Y2U4NGQ0ZjMzNDE4MzgwNDY2YTYifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_b69abbd07cf94e2c861a7a7b8b4cd7a0",
+      "statement": "The hotkey Ctrl+Shift+F12 toggles the overlay, ignores auto-repeat and swallows the matching key-up.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/input.rs#L315-L346",
+          "version": "repo-lines-v1:sha256:d064b287973f72b0e2b318244aa0e41637d672dd24eb12f1c75e8ba22ddeff86:eyJzZWxlY3RlZExpbmVDb3VudCI6MzIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjlmMmVhMjhmNWY4MTg1ZDQyZGRhNjc4NTFjYThkNWQ1MDJlNWZiNmU5ZmQyMGM2MDA0MDQ0NDc1Y2JhZTc1NzYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE5ZTc2MzU1Y2YxMTk5NDgwYzNmOTk4MzZiMTQ4NmM4NDFkODkxZmFhZDkwNGM2MDhlMDkzMDIyZDM3NTdhZWUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjBmYmMwNDI2YTg1ZGQ1M2JhYTdhM2Y2NzRjNzUxZDU4NzYwMmJjNmIwOWVmMzlmNDMzODhiMjEyYjZiZWRkMDcifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_d2791a10a5fc462aa74aa26dd8f5addf",
+      "statement": "There are five docks (Menu, Messages, Clear, MenuClear, Typing) with fixed anchors, placements, sizes and gaps.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/dock.rs#L107-L210",
+          "version": "repo-lines-v1:sha256:9bd43b546405ad606f191d2b4e43d997f87503d89c14f14a434f721680972064:eyJzZWxlY3RlZExpbmVDb3VudCI6MTA0LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiI5OWQyNmU3MGM3YjdmMjQ5MTdjOWNkZDdkNzJlZDA1YjkzYjc3ZjAyZjY5YzE1ZmIyY2E5Y2JkZmNiYWY3MzI1IiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0ODkzZjQwZTM3ODFlYjg5NmM4MmQwNDZhMDgwNjdhMTFlMzVjZGYyZjFkZmFmMjZmZWE5MGI4ZGI2Njc2NDEzIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiIxOWU3NjM1NWNmMTE5OTQ4MGMzZjk5ODM2YjE0ODZjODQxZDg5MWZhYWQ5MDRjNjA4ZTA5MzAyMmQzNzU3YWVlIiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiJiODcxMzJmYmUwZmNjNDBmODUxYTUzZDRhYmUzNzFmZmFmYjM4MGU2MjBlMmRlM2VlOTc1MWFlYWZhNDA3NGY5In0"
+        }
+      ]
+    },
+    {
+      "id": "claim_79bb788ecb924ef890da9e0441dc0f2a",
+      "statement": "place_left walks left along the anchor's row and returns None when the spot covers an obstacle or leaves bounds.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/dock.rs#L373-L379",
+          "version": "repo-lines-v1:sha256:8493fb019608163cb5d0289fe1d518a546d39cc0c0a5ea6ef9e3e70379aac431:eyJzZWxlY3RlZExpbmVDb3VudCI6NywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZGMxMTA0NTkxODc0ZTE4MWQ2ODhmZDhmZTNlMTMzNGEyOGFhZWFmZjI5ZmViOWZiMWFjYTU0MzEwMTg5OWYwYSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZTY0OTY3MGZhMDU5MWNlOWNmM2ViMzYxMjk5MGQwYWJhZWYwMTNkYzRhZWJlOWE4MjY4MzVkNzk1ZmFhMzQ2OSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMTllNzYzNTVjZjExOTk0ODBjM2Y5OTgzNmIxNDg2Yzg0MWQ4OTFmYWFkOTA0YzYwOGUwOTMwMjJkMzc1N2FlZSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMjFmZmZkM2YyYzM5NzU5Y2E0ZDU0MzIwY2MzNTVmMDdmYWNiYzIwOGZmYjlmMDMzNDAyMTUzNGM1M2U5ZTk4NCJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_0008b6ed23d34c03b93708579b269ccd",
+      "statement": "The title-bar anchor is the rightmost button within 48 px of the workspace pane's top.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/dock.rs#L262-L274",
+          "version": "repo-lines-v1:sha256:6dd78a8fe24c3bbd294279a830408807305c19d5c46663af63fe887cd38f6da1:eyJzZWxlY3RlZExpbmVDb3VudCI6MTMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQ4NjAwOWJmOTExMWQ1N2Y1YmRjNjg4OGMxYmQxYjMwZjRjZGI2MzFiYjJmOTVkNTc1OGJjYjY3MzQ2ODY1ZjMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImExNzc0MmFjY2VlZTE0ZjQxMjg2OTM0ODBmYjYwM2MxNmVjMWMxMTFkMjg3OGExM2QxODcxMjY1ZGU0ZDExZWIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjdkN2IwNmZmOWNmNTQ2NzgxNjRhZTM4NTBmNDE5NmI2NDgyMzk2NmRiZDVlYjk5ZDkxY2VhMTZlYzA2NWEzYWEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjFkNWFhOTY3ZDcxYmU4NWUwYWRjN2I3NDg0NTU4YzY3ZTM0ODI2MTNiYTg2NDA5Y2RjZjg3MjY0YmVhZDIxMjgifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_dd1a6d6b88074daeadf74dbe3422c32f",
+      "statement": "UI Automation lookups run on a dedicated thread only while the overlay is shown, at most every 200 ms, every 1 s otherwise, with a 1 s call timeout, holding no lock during UIA calls.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/anchor.rs#L1-L60",
+          "version": "repo-lines-v1:sha256:e2ee9ad9b8a38d72cad549d5828d828c63dfc7e1dcbc30147a553213338d9405:eyJzZWxlY3RlZExpbmVDb3VudCI6NjAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY3OTAzNTU2NTQ5NTY3OGVmMjA0YWQ2N2M3MjdlNTYyZTExMmFjOTczODUzODhjZTlmNWRhM2ZkNTE3MTcyMmYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImU3ZDM5YmI2ZTU5NmUxNWI2NTM4Nzk5YzI4OGY3MDFiM2JiNWJkYThjMmU4MmRlMzNiZGQ2ZWEzOTk5NThlYmEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImZmZWM5OWNmN2Q5ZmUwMjYzNTI3M2NjZGRhNTU3NzE1MTMyMzkyMDNjNDAyZGJiMjBjNzdmMWVkY2FiODllODUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_af475b97a4cb4ca68476dea448a48ed0",
+      "statement": "The menu panel has Plugins and Theme tabs; the messages panel lists deleted and edited messages; History keeps at most 1000 entries and filters by Current, Channel or All.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/gui.rs#L212-L217",
+          "version": "repo-lines-v1:sha256:c4cc50c6db4983a4653065592263588978c728538182175b2f1996f20f0a6b69:eyJzZWxlY3RlZExpbmVDb3VudCI6NiwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMzRmMTRkMWVhMDU3NWE0ZTczOGJkM2FmMTE0MDNhMmJlMGMzMTkyMDc1NTlmMzBkYTM4ZDU3OWM3MjM2OGJiMiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNDEyY2EzNDVjY2Y3NWJmOWMwODA2YmNlNjk1YmU4ZGU4MDhiNzk5ODQyNTFhN2E1NGQyMDJjZjYxMDFkZDQ1MSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMTllNzYzNTVjZjExOTk0ODBjM2Y5OTgzNmIxNDg2Yzg0MWQ4OTFmYWFkOTA0YzYwOGUwOTMwMjJkMzc1N2FlZSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYTcxMGYyZjgxZDIwZWQyNmE4MGIwZjExNTZiMDEyOTVlODEyNzA2OGIwOTExMGUxYjMyYmRlYWE1MzFiYjk5ZCJ9"
+        },
+        {
+          "resource": "repo://crates/ferrocord-ui/src/gui.rs#L319-L346",
+          "version": "repo-lines-v1:sha256:15e45b53cd74f3872839cb7491305a030b314cdadcc4001d28aeaab73b72e37f:eyJzZWxlY3RlZExpbmVDb3VudCI6MjgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAyNzM4ZjY5NDllMjkyMWFmYWU1OTljMTBkZGUwMThhZjNiNTUzZDM3YmU2MDI3YmM5MTA2ZDBiNDU0MzhlNDciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImM3ZDRkNTYwMTQyMzM1OTY3ZDFmODI4NDU4M2M5Zjg0Yjg4MTc2OTMyNTJiYjFhNjZmMjM3Yjc1NDk4NGJlM2QiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjRmNzdkM2Y4YjE3OGMyNzkyNDI5OTdmMzUzY2QzNjZiMmVjYzMwMDg4MzRjODY2YmVjZGEyNjU5YjVkYTNlOTMifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord-ui/src/history.rs#L12-L36",
+          "version": "repo-lines-v1:sha256:117f1516db5844e16917e7666f4986908432caf97aedf460b90c21b9008d8a03:eyJzZWxlY3RlZExpbmVDb3VudCI6MjUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImM4MmUwMjhiNjU0NDNmMDM1OTUzMDRmNDU5NGNjNjNjMGM5OTk4YzkwMWRkODg3NzhkNzlmM2RmN2E2YmRiMGUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImZjODk2YmFmNDlkYTU3M2JkMzUxZDI0YmM5Y2NkOTBjZjJhY2NhMzM4NzI5N2Y4NDExYmM2YzRhOWM4MWYwMDIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImI2NTBmZGFmMzA5ZDc1NmQzYTcwZjEwZmI5YmY3N2Q2YzIyNDM5OWU5NjFiNjBiNTc0M2IzYWIzZjEwMzU4MjAifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_60837619749b4f15adcab816920b8c8c",
+      "statement": "The menu Clear row asks the proxy to clear a ghost and closes the app's menu; the typing button toggles SilentTyping in the shared switches.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/gui.rs#L1000-L1026",
+          "version": "repo-lines-v1:sha256:72368a317d44e905b969a72b70f23b47e2a2f174db887c91aa556d1b1052e946:eyJzZWxlY3RlZExpbmVDb3VudCI6MjcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjA2ZDk5ZTZhZDAwOTQ5NmUyMmNmMmExYWJiOGMwNTM5YTdjMjRlMzEyYzc1NjExNmJmZDQyM2U2M2I4YzQxZmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImQ3OWYyMzZiNDNmODI5Y2E3OWQ4MWIzZjZkNGRhOGU4M2M4ZTVjMTIzZDM2YmJiODg1ZThlMTBlNGY4Y2MxMzQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjEwNTQ0NzgwMGJjMTI0ZWJhNDIzMmU5MzY2NTI2MjYyZjE2OWI0MTdlYjg1YmI5YzM1ZmMxYmU1NTJjZDBlZTgifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord-ui/src/gui.rs#L384-L428",
+          "version": "repo-lines-v1:sha256:74db21c08b1219f676ef9b085aaef13912b28b0f476c27535d819ec593c3be54:eyJzZWxlY3RlZExpbmVDb3VudCI6NDUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQ1MWUyMjAwYmUwMjc5NzFkOWRhMzUxZjhlZjljNzkzZTMyN2E1ZWU2MDY4N2QzYjUwODFjNTU0NDBhYTFlYTciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU5YzEzNTkwNjY1NjMyM2QxYzVlYTQxNjU0ZWU2NmFmYjU4NWFjZGNmYWVhY2ExMjFkNWUzMGJmMTkzZWVkZDciLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjY5OGNiNjQ1YjExZjcwODhlZGMxZjAxZWI4ZTM1NmFkNDQ4MTUwYzY3NjJmMGE1Y2U0ZmJhYWY5ZjllMzljMDMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjE3OGNlNDFiMTVkNzUyYjcxYWQwZWViYWM5ZTlmY2NmMGYwNzI2MmE0OGE4MTBjMDY2OTUyMzk4YjkwZWYzMzYifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_f3da762e2274452598275a361e06b4db",
+      "statement": "Gui keeps a CPU copy of every texture so a rebuilt renderer can re-upload after device loss.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/gui.rs#L1-L8",
+          "version": "repo-lines-v1:sha256:84e7b8e61ad17383cef79cb5fb75ae600e3d27905b7642d19c8eb9cba35e303a:eyJzZWxlY3RlZExpbmVDb3VudCI6OCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYWFhMTkzOGY3MjgyYTQyNTdhMzE4YjBjNTVjMDgwYjJmOGU5MWFmZDdjMDFlMDM3NTYwMmI1YTdjMmU2NWY4YSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMDFiYTQ3MTljODBiNmZlOTExYjA5MWE3YzA1MTI0YjY0ZWVlY2U5NjRlMDljMDU4ZWY4Zjk4MDVkYWNhNTQ2YiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjAsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZTNiMGM0NDI5OGZjMWMxNDlhZmJmNGM4OTk2ZmI5MjQyN2FlNDFlNDY0OWI5MzRjYTQ5NTk5MWI3ODUyYjg1NSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiM2NmZDJlMGYxZTZiMTUwZTMwYzc0MzlkNzgxMjM1ZjI0NTI4ZTBiMjAyYTI4NDAzOGQ0MmM1Y2FiYzc1NjNlNCJ9"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.1",
+    "at": "2026-12-20T01:26:21.182Z"
+  }
+}

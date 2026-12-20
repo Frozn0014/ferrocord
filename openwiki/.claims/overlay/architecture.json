@@ -1,0 +1,196 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:686d7b1378b72cbe1184868c9a42152efc8e743708e0be404585cc50465afd1a",
+  "claims": [
+    {
+      "id": "claim_76646dd5dea7478891a47867a086f4df",
+      "statement": "DllMain pins the module, disables thread-library calls, and starts the hook-install, proxy-link, recolor and anchor threads, doing nothing else under the loader lock.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/lib.rs#L70-L102",
+          "version": "repo-lines-v1:sha256:2c65c2f29a2493a7edb59de5d495c56960ce18903a58988a50eaffe7a7bd9fcb:eyJzZWxlY3RlZExpbmVDb3VudCI6MzMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjgyNTAxMTA2NTlkZjI2ZDcyYTM3YjAwMmIxYmU1OGRiYzM1NTUyODA0ODBmYWEyNDkzMDIyNjVmNjFiNDBkNjAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ4OTNmNDBlMzc4MWViODk2YzgyZDA0NmEwODA2N2ExMWUzNWNkZjJmMWRmYWYyNmZlYTkwYjhkYjY2NzY0MTMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImZjY2E2ZTJhMDNmMmVjYmExOWVkNGE0MjFlOTJmYmJiYmNkNDQwM2ZjZjliMjFjODdjMmYzZGNmNGFiMDliYmMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjoxLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_512a240ccaf54a3a9395e164be8d27f1",
+      "statement": "hooks::install signals the launcher's FERROCORD_UI_READY_EVENT after patching and installing import hooks so the suspended Phoenix thread resumes only afterwards.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/hooks.rs#L141-L180",
+          "version": "repo-lines-v1:sha256:f60a3f51cfac97232c06dbb669bb4121f79c1ecf85e5c0962e736728c2d8b041:eyJzZWxlY3RlZExpbmVDb3VudCI6NDAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImIxMzZhZjY1MjYyNTgwZTgxZGZkZmEyZDk4MDVkYTUyZmM2ZDVjYjczM2Q4YzQ0NzFjM2ZkZWQ5ZWZmZWRkM2IiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImY5YTU2YjNmMmFhODc5NDkyMmU0MzY0NWMzNGZlZDRjYzdkMTQwZmZjOTFmOTI3MDI4MmVjNmJjN2VkZmQ2OWIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjQyMjg0MTE5ZTMwZmMzYzg2MjNiYzViYzcxYTQ4ZWQ4MWJmZDZjMzY5NmNhYzYyODdmNjRlOTk5MjkyZjRmMjgifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_b4107bfb24004afead6871c45e936955",
+      "statement": "The swap-chain path patches Present, Present1 and ResizeBuffers on a throwaway composition swap chain's shared vtable, and hooks the DXGI factory methods so app chains are patched as created.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/hooks.rs#L1-L10",
+          "version": "repo-lines-v1:sha256:6a9c5dcf833c0fe37ba638a9fdcf4fb1195d68a37f045784200aab90adb55ce3:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImRiMzM2YTk1NWY0ZDYzM2JlZTU1M2RkY2Q2YmNlNjkxODNmYzQyMDRjNzc5MzIxNDFkOTJhMjY3YTNkNWZhY2UiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjFhMzE5Y2EyNDMxZTU0OGIxMWM4NGJkMzgwZDBkMjFkZWY4ZDA1YzExYTU3NjZjYWI1NWQyZjljMmY5MzQyNjkiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjRjMGRkZGU2YTJiNmY5NDg3MjhiYzMyM2IwNmQyMGM0YTIzY2Y2ZDVmYTVmZGM0N2Q3YWEwMzNhMTIzNWRiNzkifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord-ui/src/hooks.rs#L182-L243",
+          "version": "repo-lines-v1:sha256:9d0e2d99486ebbb46f31ed8b1082d1889561e849553b80198d0905574a15ac9b:eyJzZWxlY3RlZExpbmVDb3VudCI6NjIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImNjZTQ0NTljZGI0MjUyOGRjOWMyMzI5MDE1NWJkNWZjNzdjNjQxMzIxMGZmNDI4NGE2N2MwYTQ1YzcwNDk2ODciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE5ZTc2MzU1Y2YxMTk5NDgwYzNmOTk4MzZiMTQ4NmM4NDFkODkxZmFhZDkwNGM2MDhlMDkzMDIyZDM3NTdhZWUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImRjZmZjMGU5NWE1ZWRjODZiNzQwNjJjMGViZWM4MTJhMTAzN2UyODEwYTIyMmRjMjNmODczOTI3YWJmY2EwNjEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_39a2aee0b6ea4d2fbfa6b0eb2ff265f4",
+      "statement": "The Present hook draws via overlay::before_present (skipping test presents), forgets the swap chain on device removed/reset, and ResizeBuffers drops the overlay's buffers first.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/hooks.rs#L624-L697",
+          "version": "repo-lines-v1:sha256:27b3e7607d912eb935e8b1e9965497fba5224dd544570780f2dd8977a25f11cd:eyJzZWxlY3RlZExpbmVDb3VudCI6NzQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjlhNGQ3OGM2OGRlOTdkOTA0ZTA3ZDRmNTVjZjQ4YzlmYzBiMzQzMmFlNzU0M2IyYmMyODMyMWVjZmVkODIzMjkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE5ZTc2MzU1Y2YxMTk5NDgwYzNmOTk4MzZiMTQ4NmM4NDFkODkxZmFhZDkwNGM2MDhlMDkzMDIyZDM3NTdhZWUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjQ1ZGZlZjgxY2JhY2M1NjRjODQ5OTBjNzEzZTZkMjFjMjg1YzVmYzJlMDYxMTIyMDU5YTQyZDRiZTQ2YzUxMzYifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_02ce967338be4af3b2ba7c6ea8344da9",
+      "statement": "Phoenix draws into DirectComposition virtual surfaces and never calls Present, so the layer module wraps the app's root visual on SetRoot with its own wrapper and a visual showing the overlay's own composition swap chain above it.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/layer.rs#L1-L26",
+          "version": "repo-lines-v1:sha256:765b333ccd972f83cea9775df3b3a0dd76c5372151d3c04cf23971a21b47ae01:eyJzZWxlY3RlZExpbmVDb3VudCI6MjYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijk5MWU1NjFlYmY3ZjZjY2NiODE3MWJjZTg5ZDM2MTQ1M2RhYmZlMjA2OGJlOGI4YmJlNDI5YWU0MzM2MDM1NjEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdmZDc1OWM2YjM3MzUzNGE1ODEwMGUzYWI0ZGJiYjYxZTk5YmFhZWZmMzQyZDYwMzhiNjM5YjQxYjAyNmExZWUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjkyMjZjNmYzNDQ2OTJjNjMzODk2ZTgxNTdkYjNmZTI5OWIyNTRlOTIxMzM2N2NlYWM1MWM4NTRiZTkxYWU1ZGMifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord-ui/src/layer.rs#L198-L327",
+          "version": "repo-lines-v1:sha256:9b31a9a11104a2b972963be5aece394f4854589ac0108fd5036d29e2a078059c:eyJzZWxlY3RlZExpbmVDb3VudCI6MTMwLCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiJmYTNiODk2MTRmNjcxMjYxMGVmZTExZmNhMTVlZmJjODkwOGViNjk0NzNlYjVjMjVkOTcyZDA5OTJiNmZlNGFmIiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MywicHJlY2VkaW5nQ29udGV4dEhhc2giOiIxOWU3NjM1NWNmMTE5OTQ4MGMzZjk5ODM2YjE0ODZjODQxZDg5MWZhYWQ5MDRjNjA4ZTA5MzAyMmQzNzU3YWVlIiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiI3OWQzNTQ2YjhmMDkzOTVkZmMzZWM3MDQwNWZlODI0MjcxNjA0YmZiOGVmNzk1OGZhYWExN2U0ZDNjYWI1ZDRlIn0"
+        }
+      ]
+    },
+    {
+      "id": "claim_bd1f46ff00ac4bbfb7aa366786c1c28c",
+      "statement": "If giving the target the wrapper fails, the SetRoot hook gives the app's own root back; after success it adopts the window.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/layer.rs#L198-L220",
+          "version": "repo-lines-v1:sha256:f6fd2bb067f7816c7b50bc911075fb37d3b08b786d115c0f7f9efc3566135036:eyJzZWxlY3RlZExpbmVDb3VudCI6MjMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImZhM2I4OTYxNGY2NzEyNjEwZWZlMTFmY2ExNWVmYmM4OTA4ZWI2OTQ3M2ViNWMyNWQ5NzJkMDk5MmI2ZmU0YWYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE5ZTc2MzU1Y2YxMTk5NDgwYzNmOTk4MzZiMTQ4NmM4NDFkODkxZmFhZDkwNGM2MDhlMDkzMDIyZDM3NTdhZWUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImQzOTFmMWUwYmUxMTBkNjRiOGMxMzI1ZjNmOWM2OGRlNTU3M2QxNDI2MmE3MDI5NmQ2NjQyZTM3ODFhODBhN2YifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_97de66397b854e2691c222622ff74282",
+      "statement": "The layer's swap chain is created on the overlay's own D3D11 device (hardware, else WARP), sized to the client area and cleared transparent.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/layer.rs#L329-L401",
+          "version": "repo-lines-v1:sha256:45e6d66a8a091feb338f018fdb593d8517b1c6c6ad404901e903a81fa97c23f4:eyJzZWxlY3RlZExpbmVDb3VudCI6NzMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImM5NTE0YmNkYzliYzY5YmVmOTZmNDVlOTEwYTEyMDU0ZDk2MDMzOWI5ZWZlODVlNDFkNTZlZWEyNGQyMGE1YmUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE5ZTc2MzU1Y2YxMTk5NDgwYzNmOTk4MzZiMTQ4NmM4NDFkODkxZmFhZDkwNGM2MDhlMDkzMDIyZDM3NTdhZWUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_09397ec82454429c91d68d2bf6fe6f05",
+      "statement": "The import hooks call layer::on_target on CreateTargetForHwnd and layer::app_drew before EndDraw.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/imports.rs#L840-L860",
+          "version": "repo-lines-v1:sha256:a9e350bab4de41cb1e402ec07a155eed5dc851342cb3d5582e44d1d9f8e99085:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdkNDBiNDhkMzZjZDVkNTY3ZDcyMzBkYzBiZTRjMTc0OGFkMDExMTljOWMxZmExMjEwNWY4NDJjNzUwOTFjNTAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImM3MGIyNzc1MTNkMjM5ZDk0OGJiMmM3YzEyODdmNzBhYmRkMDMzMTJlMWZkMTYxZWUzMTI4M2JjMjA1MTIxNmEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjUyMjQzMmU2Nzk2NjgyOThlMzM5MTg4NDYyM2QzYjAxZGM0NGZiNzlhZDBiMmNmOTg0OTBlYWQ3MTIwMjU0NWUifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord-ui/src/imports.rs#L925-L940",
+          "version": "repo-lines-v1:sha256:590b1225cca31ec1bcbfb4c4ab10269a1ac59cbe7a38086fdab908a147d0196c:eyJzZWxlY3RlZExpbmVDb3VudCI6MTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ4OTNmNDBlMzc4MWViODk2YzgyZDA0NmEwODA2N2ExMWUzNWNkZjJmMWRmYWYyNmZlYTkwYjhkYjY2NzY0MTMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ4OTNmNDBlMzc4MWViODk2YzgyZDA0NmEwODA2N2ExMWUzNWNkZjJmMWRmYWYyNmZlYTkwYjhkYjY2NzY0MTMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImEwZTIyMDBmYmNjZGZiZThkOTM4YTJhNDhjMDUxZTkzNDhiMDg0ZDc1MWRkM2NkYjM4NTA5YjU0MDBmMDdiNWEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImNjZmYzYmQ0YWExZjQ3YjdiNzAxMzFlZTFiNzJhNzU3YWNlMGQ2MTg4NzU5ZmI1MDdjYjMzODM1ZWQ1MmQ5MTUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_b03a192cad1845bea9ece5b6482d707a",
+      "statement": "A swap chain is matched to the window whose procedure is currently running with a matching client size, else to the single unclaimed window of that size.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/overlay.rs#L160-L190",
+          "version": "repo-lines-v1:sha256:db4c42cc2269abf73279f0c5c9d87b82f3462729f42a2831d574cccd7fab93e6:eyJzZWxlY3RlZExpbmVDb3VudCI6MzEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjgwZmM1YTMwYzcyYWNkZjI1MDQ0NDNjMTBiNzg3YTViY2MxZDIzMGYwOWUxOGRjYzJjNmQxYzNmMjFlZWQ3YjAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE5ZTc2MzU1Y2YxMTk5NDgwYzNmOTk4MzZiMTQ4NmM4NDFkODkxZmFhZDkwNGM2MDhlMDkzMDIyZDM3NTdhZWUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjY1NGQ2MzVkOWJiYmQ4MGM3MGM0MmFiYmJkMmIzZGY3N2Y5YjEwNWVkNmVkNWE5NjdlM2JmMzIzYTFmNjA4NjQifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_a63f00b2f7594c5c90938fda7c2e53e4",
+      "statement": "Window state is thread-local; windows are subclassed (Zed::Window), adopted from any thread via a pending list and WM_NULL, and the WH_GETMESSAGE hook catches the hotkey.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/window.rs#L1-L13",
+          "version": "repo-lines-v1:sha256:6094cf214358c9ea7e3235a32d359ca104b5ce1ad04a67e11e140886b7c358d3:eyJzZWxlY3RlZExpbmVDb3VudCI6MTMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImVmM2QxM2RiYjAyOWYxNDcxMDY2YzYyMmZiM2Y1ODk4ZDBlZjg5MGE0NmQ5ODE2ODM5NWI2MTcwMjQwMTFmMGIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjNkM2Q3YjY5MWVjYjY5MTE5MTU5ZWY4ZDA0NjYzMjYxYjgwZGEzNjYzZTE2ZjY4OTZhNDI1NzcwMDdmZTM0YmQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjQyMTE0ZmE4MTc0YWRkYzQ2OGVlZWVlZjYwMDlmMjE0NzJlMTE2ZGFlMjg2NjA4ZDljNGJjNmU0MzEwMDU0Y2QifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord-ui/src/window.rs#L255-L300",
+          "version": "repo-lines-v1:sha256:b47a87b0b7b4c989f63cf1d786301a0fcf0c9700be5108ce6bb8fcf93fc93412:eyJzZWxlY3RlZExpbmVDb3VudCI6NDYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAyYjQwNWJhMWE0ZGQyMmNiZDc3OTBjMDczNzJlNDI3YThhMzk0OTJiZmU3NDIyMGQ4MWFiYTIxOWQ3MTZmNGMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImI2ODYxM2ExZmZlZGUyNjZmM2I1MjkwNGU3YmFhZTczYmFkOGI2MmQzZmRiNzkwNjFmOTUzOGYwNzNkZjY0ZmMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImVlODI5ZmNhNjI0MGE5ZjY1MDk5M2I2ZWMxMGViMzU2NjBiNzNjNzNmYWM4YTM1NWJjM2RiNjAzMGFiNzI5ZTcifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord-ui/src/window.rs#L461-L485",
+          "version": "repo-lines-v1:sha256:0f3d49e176a4dc3df97a366819bb3cec11b0a29932f06c54b0feee0bcb746164:eyJzZWxlY3RlZExpbmVDb3VudCI6MjUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImE3NWExZDljMzU2NTE2NjlhMmE2MGE3MzU5YWRjMTUyZjNlYTcwMmNmNGUxZjBmMzkxZWY4MzU1Njg3NThhMDMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjM4MGY5Yjg2MGNhZmEyZWJiNzMwOTliYWQ1M2JjODk4NGE3YzkwYTkzNjIwZWNmYTg0MDRjYzNjYzk1YmI5ZDYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_1b4ab3b2f11e451b8aee93d4ffe7e816",
+      "statement": "Repaints use a registered window message, coalesce, and are deferred while an app window procedure is running; egui delays become a timer of at least 16 ms.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/window.rs#L150-L197",
+          "version": "repo-lines-v1:sha256:ed22b37d02fabebdbe7ba2812096208b9e2e6b30227e1c02002c461b425c732f:eyJzZWxlY3RlZExpbmVDb3VudCI6NDgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijk2YTc3NTFhOTljZjE1YTY0YTUzYTJlOTEyODllNzQ1NzE5NmFhZDZlNzhlMTNkNTA2NTJjMWY4NjRjYWYzMjIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImU3M2ZhOGY5M2I5MDgwMDc2NzVlMmY3ZmZmYWY4NjA2ZGZmMTViYzViOTFkNjhiMmI3OTJmNmMwYjhjZDdiNjIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjAzZWRiYjE4ODA2NTU5NjBkNGU3ZTc1YmY0ZjQ5ODAyMGRkZTk5ZDJmNzE1ZGUwMTBkYzZjODRiZDJjNjEwMWIifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord-ui/src/window.rs#L429-L436",
+          "version": "repo-lines-v1:sha256:bd15d0d98711be5dbe8643723f63c16da990fea07d068cc617327bab0a161b91:eyJzZWxlY3RlZExpbmVDb3VudCI6OCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMWFlNWE5YTE5NjU1OTI0YjE2Yjk2OTEwZjMyMDNmNDZkYTQ1OWQ0MGI1NGI4NzliNDQ5NGViMmZhZjUxNjhiNiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNDEyY2EzNDVjY2Y3NWJmOWMwODA2YmNlNjk1YmU4ZGU4MDhiNzk5ODQyNTFhN2E1NGQyMDJjZjYxMDFkZDQ1MSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMDNhMTAzN2YwNzE5NjFmYjNiMTNhN2RhZmY2OWFjYzJiYWI4MTBmZThiZGExNmEyYjIyNzE1NTQzNzE0Y2M3NSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNjVhMmM1NTlhOGZmZmI1NTk4ZDJmYmIwM2VmZjAwMzRlOTdiZmRmMGU2MzBmMWJjM2U4MDJmODIwNWZkZjI2NCJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_3e0676b431a14491965e031a8b920c14",
+      "statement": "Rendering draws inside the overlay's own device-context state object, swapped out afterwards, with ONE/INV_SRC_ALPHA premultiplied blending.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/render.rs#L1-L10",
+          "version": "repo-lines-v1:sha256:d1e3aa568bf4c22c7e971573d78459b90162a4f980bef370cfec26d6fcd519ff:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdkYjU1ODA1YmRmMjAzMDgyMzk4N2I2MjM0MzUzMTVkZWRlYzE2Y2IwMTMyNmE1YThkZjgxY2Q1ZDE1ODUyNDEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjljZDNhOTRkNzlhZjFhODdhNjJiNWI5MzM1NmIzNjE5ODY2YzQ4ZTJkYzE1MTdmOWFmZWQwMjYxODI5NmQwNjQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjkyMjZjNmYzNDQ2OTJjNjMzODk2ZTgxNTdkYjNmZTI5OWIyNTRlOTIxMzM2N2NlYWM1MWM4NTRiZTkxYWU1ZGMifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord-ui/src/render.rs#L120-L130",
+          "version": "repo-lines-v1:sha256:5c6d47e9575da363d87e85505accaaf25ff80b2ccd14cb11549347eb407897fa:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxYmE0NzE5YzgwYjZmZTkxMWIwOTFhN2MwNTEyNGI2NGVlZWNlOTY0ZTA5YzA1OGVmOGY5ODA1ZGFjYTU0NmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijc3YjM3MTE3M2UwY2MxMzA1OTY3YjQzZDQ3M2JjMmU1MDViZTI5OGJiMzE0ODM2NjllMDI3YWZhODg2ODQ4OWMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImJmOWNjNTVhMTJmZTkyM2ExM2U2NWYzOTA3NTQyZDA5ZTI3NjNmNDQ2ZjBiNWMwYjc3YzA0ZTUyNmI5NjI1OTAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImMxZWFkMWQxZDBhN2FmZDVkYTNjNzBlOWJlNGQzZmQ1ZDhiM2EzODUwNmNhNGMzZjU0MzU1ZjRhNzFjOWExYjIifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord-ui/src/render.rs#L260-L270",
+          "version": "repo-lines-v1:sha256:bcaab039c101f7cb5f8c7bad6993eaf68ba52efb9fe1e8b64d1ddc70d3857aa9:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjhjZmI1OTIzMTZlNmM5ZGZmNjIxYzE4YzBkZTc2MTUwMGU3YjU3ZThiNzQxYTJjOWU5YTMxYzMwOTNiNTc0ZjAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImU2YjA0NDkxNDY5NzIyZTgzNjNhOTRlNDA0NDUzOGUwMTNhMmEyMTdlMzZiMWU1NjhiYTYwYWNiN2I0YzhmMmUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImEwNmZlYjJlYmM5MzVmYTIxMTAxYzg5NGYxNGRmODM0ZmFkYjIxMWQ5N2RmODg0OGNhYjZmOGE0OTg2MTVjZGEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjE2MmVlNTdlNDFhOGMyMGFlMDE2NGRmMjYxNDM5ZGNjNDk5ZDM1MjA4MzQxNTE1MTZkMDQ3ZThkZWFlOGE0NjYifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_78882e3023e84ca78dd59fe15adb77b6",
+      "statement": "After the first panic in a guarded hook body, the overlay turns itself off until the app restarts and hooks only forward to the app.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/guard.rs#L1-L31",
+          "version": "repo-lines-v1:sha256:4a0e91b1547c08c2e3eff8d620d855a68cb8798523205794373697cfd759fdd9:eyJzZWxlY3RlZExpbmVDb3VudCI6MzEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjVhOGU0NTQ4MmVjNzdiMjA2N2QwYzY0ZWQ0ZDhlMDc5YWFhNjA0ZmUzNTQyMjA5MzQ5ODQ0MTAyNDcyNjQ1MDMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord-ui/src/window.rs#L402-L404",
+          "version": "repo-lines-v1:sha256:59590c695df6ef28a90be8a1125ab94de08494232b13252f1a25122f74e59f38:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZWNmODJkZTVmZjQ3MzIwMzM2ZTMyNThiOTZhZGJmMDU1NDA0MzA0NWUxNDBhNDM1YzUyZTE3MWNkYWNmOWRmOCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNDg5M2Y0MGUzNzgxZWI4OTZjODJkMDQ2YTA4MDY3YTExZTM1Y2RmMmYxZGZhZjI2ZmVhOTBiOGRiNjY3NjQxMyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNjU5Yjg2MjY0MTk5NzIxMGZmODJhMjg0NmYwMmI1Zjk0MWM1MjllNGYxN2EzNWNjMTUxOGJmMzYyOWM2ODhkYyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNTdiZjc4YjkzMGFjZDk0OWNhOTk0YmYzNTY0MzM5ZWMwMTBjYzU3MWE1NzM4YjM1MWU5NTViNjAwYjNmNTliOSJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_b2905c8ac388456296a06ed72b4f9f89",
+      "statement": "ui.log is appended at %LOCALAPPDATA%\\ferrocord\\ui.log with a timestamp and pid prefix.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/log.rs#L1-L37",
+          "version": "repo-lines-v1:sha256:33593d9883c11b21b3ed612b11afaf1f67e2b8c94232d02f922d08f0d77c8e69:eyJzZWxlY3RlZExpbmVDb3VudCI6MzcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjRhZmNkY2E5ZDc3MGYxOGM5MmYxNjExNTc1MWQ5NWI3OWQxNDlmMTE5OTZlZjRlYjMzMzRjNTM3M2UyODRkOWUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjZjMWI1YTQwYjQwNTBjMDVkNjJlY2Y0OGY3NzQxMmZiY2U4YjEzMmZhZWZlYjg1MGJjMWU5Yzg2YTc2ZTZmZjYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_e6bc9750f84b4449bd6d86f65104ae48",
+      "statement": "The import hooks patch the host executable's import table for DXGI factory, D3D11/D3D12 device and DirectComposition device creators, mostly logging and forwarding.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/imports.rs#L1-L129",
+          "version": "repo-lines-v1:sha256:03b7b0dccc71d3c68c2b34fc0a76991e7cd20ced380e92e0ad3465f75a71d700:eyJzZWxlY3RlZExpbmVDb3VudCI6MTI5LCJmaXJzdFNlbGVjdGVkTGluZUhhc2giOiIyOGNjZWJlZjkzNGVkNTg5ZGY2NDdjZDE5NTcxMGYwYTQ2ODQ4NTlkNzQ3Y2JlZDQ1NDM2YWYwZmI2MDAxOGM4IiwibGFzdFNlbGVjdGVkTGluZUhhc2giOiI0MTJjYTM0NWNjZjc1YmY5YzA4MDZiY2U2OTViZThkZTgwOGI3OTk4NDI1MWE3YTU0ZDIwMmNmNjEwMWRkNDUxIiwicHJlY2VkaW5nQ29udGV4dExpbmVDb3VudCI6MCwicHJlY2VkaW5nQ29udGV4dEhhc2giOiJlM2IwYzQ0Mjk4ZmMxYzE0OWFmYmY0Yzg5OTZmYjkyNDI3YWU0MWU0NjQ5YjkzNGNhNDk1OTkxYjc4NTJiODU1IiwiZm9sbG93aW5nQ29udGV4dExpbmVDb3VudCI6MywiZm9sbG93aW5nQ29udGV4dEhhc2giOiIxZThjOTUyZDYzNzdjODM4Y2E0MGFiZDI5ZWY3ZWYxZThkODZmNTdkMTUxYjgyOTY5OWZmYjliNTBmZjA3NzRhIn0"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.1",
+    "at": "2026-12-20T01:26:21.182Z"
+  }
+}

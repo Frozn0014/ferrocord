@@ -1,0 +1,116 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:4d7ba8189aceae1581923418394118d87e05f8be3f0905df3d029a765dc9f07d",
+  "claims": [
+    {
+      "id": "claim_8fc89a1303074272b04d1f5827dd9bd0",
+      "statement": "[ui.theme] holds enabled, reach (default 0.1, clamped to 0.02–0.4) and up to 16 from/to colour pairs; a theme is active only if enabled and some pair differs; bad entries are skipped and reported while the rest apply.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/theme.rs#L40-L135",
+          "version": "repo-lines-v1:sha256:149ba88f41e292c4132ab6a00bdcedd09ea103aaabacf691fc87ab711c8d4c8b:eyJzZWxlY3RlZExpbmVDb3VudCI6OTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijg3ZWFjODY0N2ViMWI1YmFlNzM3NzE2MDg1M2MyOTMwZjY2NGJhOTNhY2I3MDczMGY3OTIxNWIwNTc3MDM2ODciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ4OTNmNDBlMzc4MWViODk2YzgyZDA0NmEwODA2N2ExMWUzNWNkZjJmMWRmYWYyNmZlYTkwYjhkYjY2NzY0MTMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjdjYjhiZThmNzg1ZmNhZTMxMjBhMDRmN2M2ODhhOGY1ZWFmYjJhMTVkMGE0YmNjNmRkNWY2ZTY1Zjk0NzZhMzAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjhkNDI2MTVlM2IzYTUzNTA4OGQ4NDA5ZWI2Y2E2ZGE3ZDZlNTkxYjg1ZWUwZmNhZDQyYmRiNzc5MjVhYTBkZTcifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_3ac747de59914f64bc5abf960b84aa6f",
+      "statement": "Recolouring is palette-based: every pair of listed colours defines a line in RGB space whose blends map to the same blend of targets, and nearby colours move with decreasing strength out to reach; it is computed per pixel on the GPU instead of a lookup table.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/theme.rs#L1-L32",
+          "version": "repo-lines-v1:sha256:3a88b843d0c2bb6aa538b94953bd9a7db058d889ab0b6d3ccc3511664718f800:eyJzZWxlY3RlZExpbmVDb3VudCI6MzIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQxMjQ3YzZjMDIxMWNjODFkZTg3OGI1MTE2NDE1MDZiMzMxZjQ3NTc4OGI2MzEzMzQyZThhNzc5N2U3OTk2NGEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijk4MmE1OTVmNTlhM2FlNDFjMDVhN2Q1MmNkZjE4ZmQ0YjUxZGE3MTdjMDFlYTdiMzJmZjIzNmE4ZWI4NjRjNGMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjVlYjRkMmRjNTgyNTYxM2I3NjFiZmRlNmIwZGE4NzdjNjBhYzljOWJiYzcxNTIyNjgyOGE5ODJmZDdjZTNlZGIifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_f6e9761c3f1f43c3b27cf9744ce673e1",
+      "statement": "A watcher thread checks every 500 ms: it saves panel edits to the file, reloads when the file's modification time changes, repaints all windows on a change, and stops itself on panic.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/recolor.rs#L1-L12",
+          "version": "repo-lines-v1:sha256:6e57c001c576ff657ae0a7c8ed4dd3c80155e6d85b3ef1c067764ed1ddc64921:eyJzZWxlY3RlZExpbmVDb3VudCI6MTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjMxZTM0ZTQzOTk0ZmVlOWU5ZmNiYTc2M2JkMTEyOTBjNGM2NzRiYzZhM2Q4NDdjNDNlZGY4ZDk2NDU3MDVhM2YiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjFlNGNiOWQwYWEwODk1Mzc0M2Q0MDcyZDZhYWE5YmZiMGRjNGEzMTVhNThhMmI2YzEyMzlkZjczNzFiMTYwNzEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjM1NjE2N2YyYWYwYTI5YjE2NDk4NTQ4MTkyNmRlYjE5OTI5ZjA3NGYwN2NhMjY0ZWQ2MThkYTI5NjdmMjhhMGEifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord-ui/src/recolor.rs#L104-L180",
+          "version": "repo-lines-v1:sha256:7da5cf0240859b5197b8ab689ca67ff1c70d7e9c5b74f8ba54a760e479e05d36:eyJzZWxlY3RlZExpbmVDb3VudCI6NzcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ3ZTJhNzkyMDdlM2I2ZTU3NzdiOGYyZDViODhhMWY4M2Q2MzZkZmZlY2ZhNjE4ZTMzOWZiMjQ3ZDRmNzNlZTQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE5ZTc2MzU1Y2YxMTk5NDgwYzNmOTk4MzZiMTQ4NmM4NDFkODkxZmFhZDkwNGM2MDhlMDkzMDIyZDM3NTdhZWUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjM1Y2FkMWExNDg2YTVhOGJhODllODRiNjNiZGI3MWU5Y2YxOTViZDFmNDJlNjZjMzdmZWM3YjUwN2JkMzYwMGUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_179bdf96f7a440e483bac0695ac7de5c",
+      "statement": "Config writes are serialised under a lock and done by writing a temp file then renaming, so the proxy never reads a half-written file; an unparseable file is left alone.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/config.rs#L132-L151",
+          "version": "repo-lines-v1:sha256:cdaa7ed9ef2a6b2642dbf8628802305df08ba8259702323002fa39d73a27907b:eyJzZWxlY3RlZExpbmVDb3VudCI6MjAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjliOTQzODRmMWQyYmM1YjczNTYxZjI0OTI1MzVjMTAzOGQxNGIzNzdmOTA0ZTQyNDIwOTM4NDEyNzFlNzNkMTUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjYwNjNjNGQxYWY4Y2Q4OWJiMGJkZDc2NTdmZmNiZjY4MDZhNjEwZDc5ZDZjOGQ0YzMwN2MyNDFkZjM5MDA1MjIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjdiYzk4ZDZiMGRjNDkyYzUwMTZkZjEwODA1YTNhNTRlYjljMTg0YTVhNjEzN2U3ZjRiZWNmYTBjMjIwNTUwZDAifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_9e6efb7074ad4178ab6df23b1c45678f",
+      "statement": "recolor_frame reads the saved copy of the app's frame and writes the back buffer; it is called from before_present and the swap-chain repaint, not from repaint_layer.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/overlay.rs#L314-L334",
+          "version": "repo-lines-v1:sha256:e2d90a4a98b7c3603084f01cbf2f9f2fc617554a5f96c766515cc3f51eddb242:eyJzZWxlY3RlZExpbmVDb3VudCI6MjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY2MmIzM2FlYjhjYTcyYWFlYjAxYmQ0MTY2YWVkMzc5MmI0NWUwOTEwNDI3YzEzYTNmYTIxN2FhMTdjOGRiOGYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjBlZTc2NzEyN2VmYmQ5Mjg2ZDU1NTM5NmM2OGZlMTA1MWZiZGU2YTI0NzJlMGZmNjk1YjExNjI4NWNhMDEzZTgiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImYxMjQxNzYwNzk4MTAxYjc2MGI1MGJlOGRiOWE2OWVlNTQwNzliMDQzOWFlYzJhZjAyZGZiMGMwYTYzMzA5NjQifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord-ui/src/overlay.rs#L392-L424",
+          "version": "repo-lines-v1:sha256:528ee59da8cdfaba5ac4f851ff8c41e47266182652b4e1a5b0ff832d0b93f33f:eyJzZWxlY3RlZExpbmVDb3VudCI6MzMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImEwMDcyYWMwNDk1NDBjMDhhZWMxOTMzMDViMmE1MGFhNzg0ZjlkMzM5YTkyMmQzOWQxODczNzAzZGQ5ZDhkMjIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjNkMzUwZTI0MzI1Y2Y1YTdmNTk2NjZmMTIzNGQ5ZWNiNDEzZmZmMTk4OTY4Yzc4ZmIzMzIyMDNjMDc3YmIyZjEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6Ijk2YmM5YzllNjE1YWUxYTBkZGE2MTg2NGEyMGY2YjA0NDhlMDg4MGU5NzNjZGUzMzc1YWQ1ZGY1NjY1OTY0NDcifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord-ui/src/overlay.rs#L504-L519",
+          "version": "repo-lines-v1:sha256:97ac0d654116e97d839d58db1f4bd2cbccb1fdc43f7a99ed7b553285441572c9:eyJzZWxlY3RlZExpbmVDb3VudCI6MTYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjE3NWI5OWViMjFiMmZhNGM4ZWE1YTQ0ZGZjNDc5NDM5NDJjMzQyMmEwYjRiMzE5OGU0ZjA2MGFkOTk1NDRlOTMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjhkMTdlZDBmNWM3MjlhYzViYWNkOGZkMWY2YTE2YjM2NWJhZGRkZmVmMDZmY2UyN2ZhNTlkMTJjMmFhODY1NDEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjhjMWUyYmM3M2I3OTBmZmRmYmRhNDY1N2RkMTg5OGEyYWY4MjcyNzVhZDU4NDVmNWNhYTBjZWU2Y2VhOThiNmEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_9018cf9b1ea24114955af256a37e3661",
+      "statement": "The mirror copies each updated rectangle from DirectComposition's atlas into a copy of the whole window just before EndDraw, shares it between devices through a keyed mutex, makes the app side wait at most 20 ms, and copies only the first virtual surface.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/mirror.rs#L1-L19",
+          "version": "repo-lines-v1:sha256:789b8d67c0c13ca7464ab3cfeb9efc9607f76b8a3615cfa91e926178919b7e55:eyJzZWxlY3RlZExpbmVDb3VudCI6MTksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijg5OWQxODg1YmNlYjkzOTliZmNmMGY5NGExZTAxNDJiMTE4MDk2ODY1NjM2MmUwNzAyNzM0NzM0NWQ2YjU5ODMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjVmYTExNzZhNDJlMGMyMWQ1Mzg3OGYxMGMyNGQxOGYxYWExYzlkOWZkYTcxOGY5MjAyYTlhMmZkOWRmZmFlYWIiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjJmNjRlNDk3NmE2MzIwNzEzYzdmYmIwY2QyZmE5OTJiNzRmNjczNGM0Mjg4ZjM5OTUzNDE2ZTlhZDc4YTk1M2IifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord-ui/src/mirror.rs#L36-L44",
+          "version": "repo-lines-v1:sha256:bb1ff85215a57921d3bd05594d45da3a84ddc7998b0d50984d87923a95367d1b:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYjEzOGM2NzkzNTgwZDU3NmQwYThjNjgxM2IxYmQ1YWVlZTYyOTY0YmJlYTVmZWQzZmY2MDc1MDdhYTUzMDE3ZCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNzMyMWNiMTE1Mzk5NjI1NjUxNWU4OTE1OTk1MDRlMTVkY2IxZTE3MGM0YjJmMGE5MzExZTZhNzliZWZlN2U1NiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMmVhZjNlYjlkM2MxNDJjMWMxYmJiMTBlMTI2OTQ5NDdlZGFhZmFjMzQ0OGEwMGJhNjJjNWM3NmZkNjM5NDI1YyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZGQ5M2ZmODMxYzk1YWE5ZmM1MTVjYzFkOTM5NjAwZmE1MWZhMjFkNDRkNTRjZTEzYmY0MDI5ZmRiMWI4YjVlZiJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_b82546b1e98a4472b976dfc06824c724",
+      "statement": "Tinting redraws the mirror over each ghost's or keyword message's text on the overlay's layer, replacing text pixels per colour channel with the tone colour while keeping coloured parts; it assumes dark-theme colours and trails by up to about 0.2 s while scrolling.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/tint.rs#L1-L18",
+          "version": "repo-lines-v1:sha256:14b0ae5d4b83cb18d22a2639464d0f942b9ef91f57413372ef3a909cf4d0a0b2:eyJzZWxlY3RlZExpbmVDb3VudCI6MTgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjRhOWIyM2M1ZDFlZThmNjY3YmU2OWY0NTg1MGMwODJiZjU0MjlkOGRhZjcyODRjOWZjMjg5ZmQ5MGFkYzBlMDYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU2NWQ3MzQzMTA2NzhlMzRjMmU2YTI3MDExZTk0MDM3OTljM2Y5YmNiOTk2NDAyOThiNWQzMTYwZmUzOTVmNTMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImMwOTE3YzcyNDBjODQzNjRhYjQ1ZjJhNTE3OTlmMDZiOTY2OWQ0NTNlZDc1ZjZmNzcyYzJkYzMyMmNhZDliMmIifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_293c984a474b4f3780b33afd455b0f10",
+      "statement": "At most 64 rectangles are tinted at once and the repaint waits up to 4 ms for the app's mirror copy.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/tint.rs#L32-L35",
+          "version": "repo-lines-v1:sha256:ecedc01b56ac72ef443fb8590dca4a88880ac69336f64370dcbed5110b403922:eyJzZWxlY3RlZExpbmVDb3VudCI6NCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNDIxNTdkMTliNTYwODE5YjkzNmE5MGU5ZjAzNGEyNGRhODJlZDBhOGFlZDRkZWRkMmVmODgzNDM2N2E0NTMyZCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNGUwOGRkNjVjNTQ5NTZkZTk5YjJmY2JhZDQwYTFkNWEwNzFmMzdmNzUxOWU3NjZmNDZiNjcxZjY2YWM3MTlkZCIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYTkxMGFiMGNiNjAwYjQwNzg4NGQxYmNlMDI2MWUyNjcyOTVkYTU2YTMzYTAzOWQ5MmMzYWFiMjNkZDdhMjMzMSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiOGU1NjIwYmNkNTlhNzdmNTdhMDgxYTMxYjcwMDY3ZTE1YTJmZWI3NjAyMmJmOTllYjgxM2MxYjVlMzk2OGM3YSJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_5143480b3fb841748bac3981df1fcce8",
+      "statement": "Tinted areas are limited to the message list and kept out from under message toolbars.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/dock.rs#L334-L350",
+          "version": "repo-lines-v1:sha256:a9d5b619c7295010f333b88f5be30105d49227b00817af8b9f84617de21c3889:eyJzZWxlY3RlZExpbmVDb3VudCI6MTcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjM0NjJlMjBmYzYwMmFiNDlhOTU5YjllNzQ1Nzc1YmU3OTQ2MDUzZmRlMzMxZmU4ZmQ2MmZiMjQ3MmQxZTM0YzUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjYwNjNjNGQxYWY4Y2Q4OWJiMGJkZDc2NTdmZmNiZjY4MDZhNjEwZDc5ZDZjOGQ0YzMwN2MyNDFkZjM5MDA1MjIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImM2MTU5NGEyMjRmYmE3MWJlMzkyM2M2ODcwZGYyMjQyZWQ1ZjI4NzY4MjEzNjBhYTY3Njg1ZmZiYjQwY2ZiNTYifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.1",
+    "at": "2026-12-20T01:26:21.182Z"
+  }
+}

@@ -68,6 +68,10 @@ where
     } else {
         Codec::Zlib(ZlibInflater::new(), ZlibDeflater::new())
     };
+    let compressed = target.contains("compress=");
+    // The latest sequence number Discord sent, which our own events reuse.
+    let mut seq = None;
+    let mut injected = injector().subscribe();
 
     loop {
         tokio::select! {
@@ -75,7 +79,7 @@ where
                 let Some(msg) = msg else { break };
                 match msg? {
                     m @ (Message::Text(_) | Message::Binary(_)) if json => {
-                        for out in process_discord(&mut codec, m, &plugins, &config)? {
+                        for out in process_discord(&mut codec, m, &plugins, &config, &mut seq)? {
                             client_tx.send(out).await?;
                         }
                     }
@@ -94,7 +98,6 @@ where
                 // afresh; Discord hasn't heard from it yet, so IDENTIFY follows here.
                 if json && !SEEN_READY.load(Ordering::Relaxed) && is_resume(&msg) {
                     tracing::info!("refusing a resume from before this proxy started");
-                    let compressed = target.contains("compress=");
                     client_tx.send(reencode(&mut codec, br#"{"op":9,"d":false}"#, compressed)?).await?;
                     continue;
                 }
@@ -104,9 +107,48 @@ where
                     break;
                 }
             }
+            events = injected.recv() => {
+                // Before the first event there's no session to add to; a
+                // lagging receiver just misses that batch.
+                let (Ok(events), true, Some(s)) = (events, json, seq) else { continue };
+                for (t, d) in events.iter() {
+                    let frame = serde_json::json!({ "op": 0, "t": t, "s": s, "d": d });
+                    let bytes = serde_json::to_vec(&frame)?;
+                    client_tx.send(reencode(&mut codec, &bytes, compressed)?).await?;
+                }
+            }
         }
     }
     Ok(())
+}
+
+type Injected = Arc<Vec<(String, Value)>>;
+
+/// Events of our own for every connected client, sent as if from Discord.
+/// They skip the plugins.
+fn injector() -> &'static tokio::sync::broadcast::Sender<Injected> {
+    static INJECTOR: std::sync::LazyLock<tokio::sync::broadcast::Sender<Injected>> =
+        std::sync::LazyLock::new(|| tokio::sync::broadcast::channel(16).0);
+    &INJECTOR
+}
+
+/// Takes ghosts (deleted messages ReviveDeleted kept on screen) off every
+/// client's screen, by telling it they were deleted. Sent to every connected
+/// client: one that doesn't have a message ignores its delete.
+#[cfg_attr(not(windows), allow(dead_code))] // the overlay link is Windows-only
+pub fn delete_ghosts(ghosts: &[ferrocord_core::link::Ghost]) {
+    if ghosts.is_empty() {
+        return;
+    }
+    let events = ghosts
+        .iter()
+        .map(|g| {
+            let d = serde_json::json!({ "id": g.message_id, "channel_id": g.channel_id });
+            ("MESSAGE_DELETE".to_owned(), d)
+        })
+        .collect();
+    // No gateway connected is not an error.
+    let _ = injector().send(Arc::new(events));
 }
 
 /// The gateway's binary transport: `zlib-stream` (old client) or `zstd-stream`
@@ -141,6 +183,7 @@ fn process_discord(
     msg: Message,
     plugins: &[Box<dyn Plugin>],
     config: &RwLock<Config>,
+    seq: &mut Option<u64>,
 ) -> Result<Vec<Message>> {
     let (bytes, compressed) = match msg {
         Message::Text(t) => (t.as_bytes().to_vec(), false),
@@ -157,6 +200,9 @@ fn process_discord(
     let Ok(mut value) = serde_json::from_slice::<Value>(&bytes) else {
         return Ok(vec![reencode(codec, &bytes, compressed)?]);
     };
+    if let Some(s) = value.get("s").and_then(Value::as_u64) {
+        *seq = Some(s);
+    }
 
     match dispatch(plugins, config, &value) {
         Action::Pass => Ok(vec![reencode(codec, &bytes, compressed)?]),
@@ -193,6 +239,8 @@ fn dispatch(plugins: &[Box<dyn Plugin>], config: &RwLock<Config>, value: &Value)
         return Action::Pass;
     };
     let data = value.get("d").unwrap_or(&Value::Null);
+    // Before any plugin, so it sees every event as Discord sent it.
+    crate::link::client().on_gateway_event(event, data);
     if event == "READY" {
         SEEN_READY.store(true, Ordering::Relaxed);
         // Plugins that are off still learn who you are (and names), so turning
@@ -308,7 +356,14 @@ mod tests {
         let plugins: Vec<Box<dyn Plugin>> = vec![Box::new(DeleteToUpdate)];
         let cfg = RwLock::new(Config::default());
         let mut codec = Codec::Zlib(ZlibInflater::new(), ZlibDeflater::new());
-        process_discord(&mut codec, Message::text(text.to_owned()), &plugins, &cfg).unwrap()
+        process_discord(
+            &mut codec,
+            Message::text(text.to_owned()),
+            &plugins,
+            &cfg,
+            &mut None,
+        )
+        .unwrap()
     }
 
     #[test]
@@ -353,16 +408,22 @@ mod tests {
         let mut client = ZstdInflater::new().unwrap();
         let mut send = |raw: &str| -> Vec<Value> {
             let frame = discord.push(raw.as_bytes()).unwrap();
-            process_discord(&mut codec, Message::binary(frame), &plugins, &cfg)
-                .unwrap()
-                .into_iter()
-                .map(|m| {
-                    let Message::Binary(b) = m else {
-                        panic!("expected a binary frame");
-                    };
-                    serde_json::from_slice(&client.push(&b).unwrap().unwrap()).unwrap()
-                })
-                .collect()
+            process_discord(
+                &mut codec,
+                Message::binary(frame),
+                &plugins,
+                &cfg,
+                &mut None,
+            )
+            .unwrap()
+            .into_iter()
+            .map(|m| {
+                let Message::Binary(b) = m else {
+                    panic!("expected a binary frame");
+                };
+                serde_json::from_slice(&client.push(&b).unwrap().unwrap()).unwrap()
+            })
+            .collect()
         };
 
         let pass = send(r#"{"op":0,"s":1,"t":"MESSAGE_CREATE","d":{"id":"7"}}"#);

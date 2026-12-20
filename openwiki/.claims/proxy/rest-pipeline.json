@@ -1,0 +1,90 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:71e5fc019a8f72c57a918dd32e0465714206fb2b98b388c8d2b38cf3af538c16",
+  "claims": [
+    {
+      "id": "claim_5b2314a6525d42f283b8283b41c572a7",
+      "statement": "proxy_request logs the request, tells the overlay link about it, then uses the first non-Pass on_request answer: Drop yields a canned 204, Replace a canned 200 with the JSON, Pass continues upstream.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/main.rs#L479-L553",
+          "version": "repo-lines-v1:sha256:169c6e67c14e2fc424260d0dbd18f105273439a5fbce6e9ac12471e8442b0f46:eyJzZWxlY3RlZExpbmVDb3VudCI6NzUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImM5Y2I5OWI4YjVkMDAwOGVlNWI5ZjU3NDI5ZDczZGMyN2MzOTQ5ZDM3MTJmOGFjMjRiMGIyYmMyMWY0ODVhNjQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjM1ZjZmNDY2ZTU5Y2ZjMzA3MDNjNDVmNzJhZjY1ZGU1NGFjMzYzZDM1NGNjMWEzMzMwMzUwYWNkNDUyNDM0YzQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImY4MGRiNWU1ZTBjYTFkYTBjYzk1ZjMwNjJkZDllZmI2ZjI1NmMzOGVjMjg0ZDRkZWMyYWUwYmM4Yzc2NTk2ZjIifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_f2644327a580419f8b37ee904e8fa573",
+      "statement": "When any enabled plugin wants the response, Accept-Encoding is stripped from the request so Discord replies with editable plain JSON.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/main.rs#L496-L502",
+          "version": "repo-lines-v1:sha256:9fea938fe0031360de3c6fd7b138ca3747f67970e0482b96afe86b0e85c543df:eyJzZWxlY3RlZExpbmVDb3VudCI6NywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYzlhYzg1MWM0NTA0OWJlMTNiOTUzZDhkNzQyNTBkOWMwOGEzMzRlMjI1OWY0MGM4ODFhMjUxOTRjMWE4YmE0ZSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNTUyMmM0MmNkMTljNmQwM2Q4MDhjNDUyNzIwNTUyODI1YjdlYTFjNWI0OTFiMjE4NTExY2FjNzQxNWNmOWQ5YiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYTliMjNiNDIwMzNmOTIyZDNhNjQxYmEwNWFlODRiNzAwZWU2ZjdhZGU0OTEwYzU5N2VlZjk0NDJkMjc5MzRmOSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYTQ3MDdkMDYyMDQ4MTVjMzkwOTJmMjI1ZmQ2ZTdmYTE0YjczNzZmMDQ0ZDRjMDVmMDFmY2IzNzcyZmNkZTM4MSJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_5947f9b801314fc1a57d5d88cc9ea061",
+      "statement": "Every enabled plugin edits the query string in order, and the URI is rewritten only if it changed.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/main.rs#L503-L510",
+          "version": "repo-lines-v1:sha256:a769db777c7f66c896020023422ab05eef3f751bcbfe564a3f5ad670dd1abe23:eyJzZWxlY3RlZExpbmVDb3VudCI6OCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiY2YwZmQwN2NhMDhlZjcwNDU1MDkxYzZmOTI5NGExYmNmNWJjZjcwYmJhZTMwMTY3Mzk4OWUwNjUxZTU3MzIzOSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNTUyMmM0MmNkMTljNmQwM2Q4MDhjNDUyNzIwNTUyODI1YjdlYTFjNWI0OTFiMjE4NTExY2FjNzQxNWNmOWQ5YiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZDdlZGRhNDE4ZWNiZmQyZWZkZjA2ZGQzZDk3ODQyZTU0MWE4NTExYjM2ZmIyYzgwOTE1NTg1MTA5M2MyNGRjNiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMmViZGE3ZjIwMzZlMjgxMjYyNTIxNWRkNTljOTI1ZGQwMWYwMTdlNDE5NzI3YzNmMzMwMzE2MDkzM2EzNGI2YiJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_eec377434911486a9ccbe5d8216e127c",
+      "statement": "Request bodies are rewritten only for application/json with a Content-Length of at most 1 MiB; others stream untouched and a chunked JSON body passes unedited.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/main.rs#L555-L576",
+          "version": "repo-lines-v1:sha256:88642877a94942d049f47766bc558f9b1318759fa45628188ca3da06220ea731:eyJzZWxlY3RlZExpbmVDb3VudCI6MjIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjYxMGM4MThkMWIwNzk2MGFkNTVhNjZiNTlhYTdhMTgwY2JkYjY1NjQzNmE2MWU0ZDI4ZDQ1MmY5OTE5MGExOTciLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ4OTNmNDBlMzc4MWViODk2YzgyZDA0NmEwODA2N2ExMWUzNWNkZjJmMWRmYWYyNmZlYTkwYjhkYjY2NzY0MTMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImU5NmY4Y2IwODNmYTgwMGE0ZGNkMjk2OTcyMmQ3YjkyNjg2YWRkOWViZTM2NTU0OTJmYTY3MmIxYTdjZWQyNDIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjA5MmI5ZDE3OGU3NGMzNmRhMTlhYjVlMWM0MGM2M2Y5YjA2MDExNzZlY2E0ZTdlOGI5MmUwZjBkNDJjMmY2M2EifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_2962810a206f4033aa14ebd1dee43f8d",
+      "statement": "For eligible bodies every enabled plugin edits the parsed JSON in order; the body and Content-Length are replaced only if the value changed, and unparseable bodies go out byte for byte.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/main.rs#L578-L607",
+          "version": "repo-lines-v1:sha256:4a12a1a8acbb18096eb79a34fc77d247219acced322671dc0773c9888fe269a0:eyJzZWxlY3RlZExpbmVDb3VudCI6MzAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijc4ZjQ1ZTcwZDc3OWYwZDgxZDhjMDk2OTgwNmUwZDgxZjk3NWNhODhiOWFhYmQ5ZTBiNmU1MGFiMTUxZDU5ZmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijc4ODJhMjM1OGIyZTlhYjdiNWE2ZTJmMzQzYWU0YmQxMzYyOTNkNzI1NTY1M2YxYjRkNDc5NzBhMjIwNmZkZDUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImZmNmNlYjA5NWE3MTMwYmU0YjljMmMxNDNiYTgxYjY3MDU1N2MwZGIwYTdlMThmMDU2NTFiMzA2ODEyMGY3ZGEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_b5a0e3e099654e72b00c56222f725363",
+      "statement": "Responses are rewritten only if JSON without Content-Encoding; the buffered body is edited by plugins that wanted it, Transfer-Encoding is removed and Content-Length set; buffering has no size cap.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/main.rs#L609-L652",
+          "version": "repo-lines-v1:sha256:fde08b7655639516da27c72df3ca4847e14d740e1aef32336cafe9bd60e26f87:eyJzZWxlY3RlZExpbmVDb3VudCI6NDQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjAxMzBiMzQ0ZjBlNWJiMmFlOGNlMTBiZWE5NzMyMGUzMTZhM2NjYmYxNGJiNGRiMGExYTVkMDAwOWMzNjQxNGMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE5ZTc2MzU1Y2YxMTk5NDgwYzNmOTk4MzZiMTQ4NmM4NDFkODkxZmFhZDkwNGM2MDhlMDkzMDIyZDM3NTdhZWUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImZmZDAzOTc4ODkxOTY3YmYwZTliNjhiNWI0ZDhkYTNjOWI2MGE3NjJjMGQyODczYjgxMmNjYWRkNWIyZWEwMzUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_f5a811475a544bb7a42c2fa472b41640",
+      "statement": "Requests are sent over a single HTTP/1.1 upstream connection serialised by a lock that is released once the response head arrives.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/main.rs#L512-L519",
+          "version": "repo-lines-v1:sha256:7367984a9fb0aae4a92c5c5b16aac761d64b91d296ee753d5b8fcaed7eb85dea:eyJzZWxlY3RlZExpbmVDb3VudCI6OCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZTIwZmE3MTdhOWZlYmJjNTZkZGNhM2YwMzI4NDg1NjBjN2JhOGNmMTZmZThkYjc0ODMxZjVhYzBiN2E0OWJhMSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiMmFjMmJjNzViN2ExYjg3ZDBmMWUyMmMwYzI0NWZiYzkzNmI2ZWRjMDJjMjY2NDg5YzEzOWJhYzE2MmEyMjA3NyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYjQ4NTU1MzU1NDU5NDA3ZGM1YzgwYTdiOTBkYWMyZTU5YWYwY2YxZWQ2MTBmYzg1ZGU3MTlkN2Y2NTYzNmU4YiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNWY0ZWY0MGY4NDVhODRjMzA1MWM0YTBlN2YzMDc5OTc3YWQ1ZTViNDUzMThiNmZlMzk2ODliOTcxMDQ1MmUzZSJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_531e53238cc44489b74bc2a0bf496be0",
+      "statement": "loggable_path cuts webhook paths after the id so the secret token never reaches logs.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/main.rs#L761-L772",
+          "version": "repo-lines-v1:sha256:153e5bc3ef1ee17d8af395204e590e20a3d12a94713b2e2326de72a7dad2923d:eyJzZWxlY3RlZExpbmVDb3VudCI6MTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImEwZTBkMzcwMjgzNzhkNzI3MzM0MTM2YTRmZTgyMGYyM2VhNzU3NTk0ZDc1N2E4NGE3ZTE3OTI3NDIyOWExMzYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjM2YzY5NzAzY2ZlNTM4Yzc0YWU1NTBkMmVmNTliZjk4NGY2N2EwNjYwNzFiOTU0OGUyMWM5MTE3Njk0OTRhNzciLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImQ2NzYxZDUyNGUxYTE0MGNlOTE5Y2MyMmIzODE5NjI5YTY2ZThlNzcxZjYwZGY2NGExNzYxMDVhYzJmNDA2YzIifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.1",
+    "at": "2026-12-20T01:26:21.182Z"
+  }
+}

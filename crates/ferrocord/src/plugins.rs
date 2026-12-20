@@ -13,50 +13,15 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use ferrocord::{Action, Plugin};
+use ferrocord_core::link::Change;
 use parking_lot::{Mutex, RwLock};
 use serde_json::{Value, json};
 
 use crate::config::Config;
 
-/// What the installer offers, in menu order: each plugin's `name()` plus the
-/// `ReviveDeleted` switch. Keep in step with [`all`].
-pub const CATALOG: &[(&str, &str)] = &[
-    ("NoTrack", "block Discord's analytics and telemetry"),
-    ("SilentTyping", "don't show others when you're typing"),
-    (
-        "NoReplyMention",
-        "replies don't ping the person you reply to",
-    ),
-    ("ClearURLs", "strip tracking parameters from links you send"),
-    (
-        "TextReplace",
-        "replace text in messages you send ([TextReplace] rules)",
-    ),
-    ("MessageLogger", "log deleted and edited messages"),
-    (
-        "ReviveDeleted",
-        "keep deleted messages visible (needs MessageLogger)",
-    ),
-    (
-        "EditHistory",
-        "show the old text under edited messages (needs MessageLogger)",
-    ),
-    ("NoBlockedMessages", "hide messages from people you blocked"),
-    ("HideOthersTyping", "don't show when others are typing"),
-    ("KeywordLogger", "log messages that mention your keywords"),
-    (
-        "RelationshipNotifier",
-        "log when friends remove you or you lose a server",
-    ),
-    (
-        "FriendOnlineNotifier",
-        "notify you when a friend comes online",
-    ),
-    (
-        "IgnoreActivities",
-        "hide what other people are playing or listening to",
-    ),
-];
+/// What the installer and the overlay offer. It lives in `ferrocord-core` so
+/// `ferrocord-ui` shows the same list. Keep in step with [`all`].
+pub use ferrocord_core::CATALOG;
 
 /// Every plugin registered in the running proxy, in dispatch order.
 /// `revive` keeps deleted messages visible in the client (see [`MessageLogger`]);
@@ -144,7 +109,8 @@ impl Plugin for SilentTyping {
 /// vanishes on reload and acting on it will error — but it stays on screen.
 ///
 /// With `EditHistory` on (read live), an edit to someone else's cached message
-/// is shown with its earlier versions as small text under the new one.
+/// is shown with its earlier versions as small text under the new one, unless
+/// the overlay is connected: it shows them in a popup by "(edited)" instead.
 struct MessageLogger {
     cache: Mutex<MessageCache>,
     log: JsonlLog,
@@ -210,12 +176,22 @@ impl MessageLogger {
             "content": cached.as_ref().map(|c| c.content.clone()),
         }));
         let (c, channel) = (cached?, channel?);
+        crate::link::client().logged(
+            &channel,
+            id,
+            &c.author,
+            Change::Deleted {
+                content: c.content.clone(),
+            },
+        );
         let ours = c.author_id.is_some() && c.author_id == *self.self_id.lock();
         (self.revive && !ours).then(|| {
+            let link = crate::link::client();
+            link.ghost(&channel, id);
             json!({
                 "id": id,
                 "channel_id": channel,
-                "content": format!("🗑️🔴 [DELETED] {}", c.content),
+                "content": ghost_text(&c.content, link.overlay_connected()),
             })
         })
     }
@@ -259,7 +235,10 @@ impl Plugin for MessageLogger {
             "MESSAGE_UPDATE" => {
                 // Partial updates (e.g. embeds resolving) carry no `content`; skip.
                 if let (Some(new), Some(id)) = (str_field(data, "content"), str_field(data, "id")) {
-                    let history = self.config.read().enabled("EditHistory");
+                    // With the overlay connected the text stays as written, and
+                    // the overlay shows the earlier versions by "(edited)".
+                    let history = self.config.read().enabled("EditHistory")
+                        && !crate::link::client().overlay_connected();
                     let self_id = self.self_id.lock().clone();
                     // An update may carry only some fields (Discord docs), so for a
                     // cached message change just the text and keep its author.
@@ -287,6 +266,20 @@ impl Plugin for MessageLogger {
                     };
                     // Link previews and pins resend the same text: not an edit.
                     if old.as_deref() != Some(new) {
+                        // The overlay only shows edits whose old text it knows.
+                        if let (Some(old), Some(author), Some(channel)) =
+                            (&old, &author, str_field(data, "channel_id"))
+                        {
+                            crate::link::client().logged(
+                                channel,
+                                id,
+                                author,
+                                Change::Edited {
+                                    old: old.clone(),
+                                    new: new.to_owned(),
+                                },
+                            );
+                        }
                         self.log.write(&json!({
                             "ts": unix_millis(),
                             "event": "edit",
@@ -338,6 +331,18 @@ impl Plugin for MessageLogger {
         }
         // Otherwise the logger never alters live traffic.
         Action::Pass
+    }
+}
+
+/// What a ghost (a deleted message kept on screen) says. With the overlay
+/// connected it's the message as it was, and the overlay draws its text in
+/// red; markdown has no colour of its own. Without one, a marker in front
+/// shows it was deleted.
+fn ghost_text(content: &str, overlay: bool) -> String {
+    if overlay {
+        content.to_owned()
+    } else {
+        format!("🗑️🔴 [DELETED] {content}")
     }
 }
 
@@ -719,6 +724,11 @@ impl Plugin for KeywordLogger {
                     .find(|k| !k.is_empty() && contains_word(&lower, &k.to_lowercase()))
                     .cloned();
                 if let Some(keyword) = hit {
+                    if let (Some(channel), Some(id)) =
+                        (str_field(data, "channel_id"), str_field(data, "id"))
+                    {
+                        crate::link::client().keyword(channel, id, &keyword);
+                    }
                     let mut last = self.last_toast.lock();
                     if last.is_none_or(|t| t.elapsed() >= TOAST_GAP) {
                         *last = Some(Instant::now());
@@ -1266,6 +1276,9 @@ mod tests {
         let edits: Vec<String> = (0..EDITS_CAP).map(|i| i.to_string()).collect();
         assert_eq!(with_history("new", &[]), "new");
         assert_eq!(with_history("n", &["".into()]), "n\n-# ✏️ (empty)");
+        // The overlay colours a ghost itself; without it a marker shows instead.
+        assert_eq!(ghost_text("hi", true), "hi");
+        assert_eq!(ghost_text("hi", false), "🗑️🔴 [DELETED] hi");
         assert_eq!(
             with_history("n", &edits).matches("-# ✏️").count(),
             EDITS_CAP
@@ -1492,7 +1505,7 @@ mod tests {
         assert_eq!(t, "MESSAGE_UPDATE");
         assert_eq!(d["id"], "9");
         assert_eq!(d["channel_id"], "c"); // recovered from the cache, not the delete
-        assert_eq!(d["content"], "🗑️🔴 [DELETED] oops");
+        assert_eq!(d["content"], "🗑️🔴 [DELETED] oops"); // no overlay in tests
 
         // Without a cached original we can't resurrect, so it passes through.
         assert!(matches!(

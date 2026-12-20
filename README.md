@@ -7,7 +7,7 @@
 Discord Phoenix is a compiled native app with no JavaScript, DOM or React, so Vencord-style patching can't work on it. Ferrocord works at the network layer instead. It runs as a local HTTPS proxy on `127.0.0.1:47380` between Discord and Discord's servers, decrypts that traffic with a certificate authority created on your PC, and lets plugins pass, change or drop REST requests and gateway events.
 
 - It works with Phoenix without knowing anything about the client's internals.
-- It **can't add UI**: no new buttons, panels or themes. Plugins can only change traffic.
+- Its optional UI overlay adds buttons, panels and themes inside Discord Phoenix; network plugins continue to change traffic.
 - Only Discord's own domains are decrypted. The CA is name-constrained to them, so it can't be used to sign certificates for any other site, and all other traffic is never touched.
 
 ## Plugins
@@ -15,16 +15,16 @@ Discord Phoenix is a compiled native app with no JavaScript, DOM or React, so Ve
 | Plugin | What it does |
 |---|---|
 | **NoTrack** | Blocks Discord's analytics and telemetry (`/science`, `/metrics`) |
-| **SilentTyping** | Others don't see when you're typing |
+| **SilentTyping** | Others don't see when you're typing. With the UI overlay, a button in the message box shows whether it's on and switches it |
 | **NoReplyMention** | Replies don't ping the person you reply to |
 | **ClearURLs** | Strips tracking parameters (`utm_*`, `fbclid`, `si`, …) from links you send |
 | **TextReplace** | Replaces text in messages you send, by rules you set in the config |
 | **MessageLogger** | Logs deleted and edited messages to a private file |
-| **ReviveDeleted** | Deleted messages stay visible, marked `🗑️🔴 [DELETED]` (needs MessageLogger) |
-| **EditHistory** | Edited messages show their earlier versions as small text underneath (needs MessageLogger) |
+| **ReviveDeleted** | Deleted messages stay visible with their text in red (needs MessageLogger; without the UI overlay they are marked `🗑️🔴 [DELETED]` instead). With the overlay you can clear one from its toolbar or right-click menu, or all of them from the Messages panel |
+| **EditHistory** | Edited messages show their earlier versions: with the UI overlay, in a window opened by a pencil next to "(edited)"; without it, as small text underneath (needs MessageLogger) |
 | **NoBlockedMessages** | New messages from people you blocked are hidden completely |
 | **HideOthersTyping** | You don't see when others are typing |
-| **KeywordLogger** | Logs messages that contain your keywords and shows a Windows notification |
+| **KeywordLogger** | Logs messages that contain your keywords and shows a Windows notification. With the UI overlay, those messages get gold text and a gold bar, like a mention |
 | **RelationshipNotifier** | Tells you when a friend removes you or you lose a server |
 | **FriendOnlineNotifier** | Shows a Windows notification when a friend comes online |
 | **IgnoreActivities** | Hides what other people are playing or listening to |
@@ -39,7 +39,7 @@ Discord Phoenix is a compiled native app with no JavaScript, DOM or React, so Ve
 ### From a release
 
 1. Download `ferrocord-<version>-windows-x64.zip` from [Releases](https://github.com/Frozn0014/ferrocord/releases).
-2. **Unzip it to a folder you'll keep**, e.g. `%LOCALAPPDATA%\Programs\Ferrocord`. Your Discord shortcuts will point at this folder, so don't run it from Downloads. Keep `ferrocord.exe` and `ferrocordw.exe` together.
+2. **Unzip it to a folder you'll keep**, e.g. `%LOCALAPPDATA%\Programs\Ferrocord`. Your Discord shortcuts will point at this folder, so don't run it from Downloads. Keep all included files together, including `ferrocord_ui.dll`.
 3. Double-click `ferrocord.exe` and answer the setup questions. (From a terminal, the same thing is `.\ferrocord.exe install`.)
 4. Restart Discord.
 
@@ -97,7 +97,34 @@ rules = [
 
 [install]
 channels = ["canary"]
+
+[ui]
+# Load the in-process overlay when launching Discord. Holding Shift skips it.
+enabled = false
 ```
+
+### UI overlay
+
+With `[ui] enabled = true`, start Discord with `ferrocordw launch canary` (or `stable`/`ptb`). `ferrocordw` runs without a console window, so your terminal stays free. The overlay adds:
+
+- **Ferrocord menu** (the Ferrocord logo in the title bar): plugin switches, overlay switches and themes. Ctrl+Shift+F12 also opens it.
+- **Messages panel** (MessageLogger, channel header): deleted and edited messages for the open channel or all channels, plus a button that clears every deleted message kept on screen.
+- **Deleted messages** (ReviveDeleted): red text. A bin button next to the message toolbar and a "Clear deleted message" row in the right-click menu remove that message only.
+- **Edit history** (EditHistory): a pencil next to "(edited)" opens a scrollable window listing every known version.
+- **Keyword highlights** (KeywordLogger): gold text and a gold bar on messages that contain your keywords.
+- **SilentTyping switch**: a speech-bubble button inside the message box, crossed out while your typing is hidden. A change takes up to two seconds to apply.
+- **Member counts**: online, total and in-voice members in a row above the member list, which moves down to make room. Hover the row for the full numbers.
+
+Each feature with a plugin in brackets shows only while that plugin is on (and MessageLogger, which the others need). The member counts and the SilentTyping switch have their own switches in the menu's Overlay section, saved under `[ui]` as `member_counts` and `typing_button`:
+
+```toml
+[ui]
+enabled = true
+member_counts = false   # hide the member counts
+typing_button = true
+```
+
+The overlay draws its text in Discord's own font, gg sans, taken from the running app. Recolouring assumes Discord's dark theme. The overlay finds Discord's controls through accessibility data, so buttons can appear a moment after the layout changes. The proxy and overlay must come from the same build.
 
 ## Files
 

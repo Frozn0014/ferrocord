@@ -1,6 +1,6 @@
 [package]
 name = "ferrocord"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "Vencord-style plugins for Discord Phoenix, as a local HTTPS proxy. Not affiliated with Discord."
@@ -10,7 +10,7 @@ default-run = "ferrocord"
 
 [dependencies]
 anyhow = "1.0.105"
-ferrocord-core = { version = "0.2.0", path = "../ferrocord-core" }
+ferrocord-core = { version = "0.3.0", path = "../ferrocord-core" }
 futures-util = "0.3.34"
 http-body-util = "0.1.5"
 hyper = { version = "1.13.1", features = ["server", "client", "http1"] }
@@ -39,6 +39,13 @@ windows-sys = { version = "0.101", features = [
   "Win32_Foundation",
   "Win32_NetworkManagement_IpHelper",
   "Win32_Networking_WinSock",
+  "Win32_Security",
+  "Win32_Security_Authorization",
   "Win32_System_Console",
   "Win32_System_Threading",
+  "Win32_System_Diagnostics_Debug",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Memory",
+  "Win32_UI_Input_KeyboardAndMouse",
 ] }

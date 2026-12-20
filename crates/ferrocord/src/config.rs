@@ -31,6 +31,13 @@ pub struct Config {
     text_replace: TextReplaceSettings,
     #[serde(default)]
     install: InstallSettings,
+    #[serde(default)]
+    ui: UiSettings,
+}
+
+#[derive(Deserialize, Default, PartialEq)]
+struct UiSettings {
+    enabled: bool,
 }
 
 /// `[install]`: what `ferrocord install` set up, re-applied at each login.
@@ -86,6 +93,10 @@ impl Config {
     /// Channels chosen at install (`None` before the first interactive install).
     pub fn channels(&self) -> Option<&[String]> {
         self.install.channels.as_deref()
+    }
+
+    pub fn ui_enabled(&self) -> bool {
+        self.ui.enabled
     }
 }
 

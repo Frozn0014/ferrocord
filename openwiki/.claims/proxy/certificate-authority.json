@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:2c240da6a01859a911fb40d805795cda2c6594085126bb8cc94a5bdc91b8c959",
+  "claims": [
+    {
+      "id": "claim_5b4798f458a3497cad5ea50ffb326ae5",
+      "statement": "The CA is generated per install on first use and persisted as ca-cert.pem and ca-key.pem (key 0600 on Unix); an existing pair is reloaded unchanged.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-core/src/ca.rs#L164-L183",
+          "version": "repo-lines-v1:sha256:cd76254173dadc3405545e8e67c8d2da8fc04508b12b5cabe2cd1b85bdce9b3c:eyJzZWxlY3RlZExpbmVDb3VudCI6MjAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjE5NDdhYTE5MDgyYmE5MTBkMmFlZGQ2YmJkNzkyNmVkNmVhNjJkNjc4NGZmNGEzYzI0N2E4ZDBmZGI4YjZjZWYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImUyMmZhYTUzNWJkMmVhM2Q1MmU3NDFlZDQ1NDQzNWI3ZmU0OWU4MzU4NmU5NDNkOThkODJiYmZiMjRkMWY1YzUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImU5YjAyMjAwNzkxODdkZmIyNmExY2UxOGVjYzBiMTIzMTM1MzJmN2E1MTc5ZjY5YmFjOGNhMzY5YjNlY2VmODMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjU4MDgxYjZjMzA1ZDc1NzcwNjg1ODM5NjMxMDIzNzIwOTYxYzVkYjg3YmVmMGZhNDc4NWIwZWFlYWEwNDUwMjIifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord-core/src/ca.rs#L30-L58",
+          "version": "repo-lines-v1:sha256:3f008692887af7d06e167882801a60fdb7f02ac9fd350a11be812ef160ac664a:eyJzZWxlY3RlZExpbmVDb3VudCI6MjksImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjdjMTdlODI3ZTExYTViYzljNjc5NTFmM2JmNTBmNDA4MWEyYzBhZGFhZjk5Yzk1Nzk1ZGE1MjQyZmYwMjY5ZjQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjE0MTlhNmRjYzA0ZTIxM2EzYzdhNzdhNDU2YjAxZTc2ZDFlZjc4Y2QwMGJiZWMxZDhmODE0NThmZTkzZWRjNTYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImMwZDY5YzdlNGQ3ZWE3NjQ3ZGRmM2Y0ODM1MTVmMmFiODE0ZWZmYTZhZWFjOWI4M2VlNzhhOTBmMGJmNTI4OGUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjkzMGJmMzFhNjRmMWE2YWZmNjliZDJiNjI3NzA0NWQwNmVlODZjMDFhYWJiM2RmZTlmMjc5MDVhMWNkODM0NmYifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_db9dfe84091f4173b15a4923c5679153",
+      "statement": "The root CA has path length 0, only KeyCertSign usage, and name constraints permitting only Discord's DNS domains and excluding all IPv4 and IPv6 addresses.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-core/src/ca.rs#L129-L162",
+          "version": "repo-lines-v1:sha256:9e1a0ccb01f80629ede6b90a4dd6a33b3e83ab4d0b8fb3f199051fb933512392:eyJzZWxlY3RlZExpbmVDb3VudCI6MzQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFkZTdkYWUwZjAxNjEyMzBiZjQ4ZTQyZDM3ZTQzYzBiY2FhMWZjMTQ4ZjA0NTA5NTE3ZWQxYzQ4YjUwM2QyMTUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImUyMmZhYTUzNWJkMmVhM2Q1MmU3NDFlZDQ1NDQzNWI3ZmU0OWU4MzU4NmU5NDNkOThkODJiYmZiMjRkMWY1YzUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjhkNmU3YWQ5MmRmMGZhNGQzYmVjMGFhNzQ2ZjQ5NGQ1OTQxNjg2NjI5NTJkOWU1OGU1OTI5ZmNhNjRiMGM5NmMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjU1MzkxYTNhNDBmZDczMGQ5ZGY3ZWJhZWVhZjRkNmViYzI2YWIzN2ZjNjY3YWIyNGE5ZjQxNTQ3ZWZjY2M4ODAifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_0020ab96a2044a8086402e2603adbe29",
+      "statement": "leaf_for mints a ServerAuth leaf per host signed by the root and caches it per host.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-core/src/ca.rs#L60-L82",
+          "version": "repo-lines-v1:sha256:773fe46012ea76ddda1906aab784472de161bf22c0af09923e7903c9efba5c2a:eyJzZWxlY3RlZExpbmVDb3VudCI6MjMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImYxMmZlZGYyZTE4ZjlkMGY0MWRiNzljMjY5YTM2OGY4OWUxMmM3NmE4NTM1ODYyMTZiOTc4YmM5ZTkwZWQ2MTgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjE0MTlhNmRjYzA0ZTIxM2EzYzdhNzdhNDU2YjAxZTc2ZDFlZjc4Y2QwMGJiZWMxZDhmODE0NThmZTkzZWRjNTYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImQyOGJhNTQxZmVhOTljODg4ZGRiZDlmMzI5YjMwZDk5MGQ5NWFhMWMyYTM3MTQ3ODNkMzczNDc1ZGVkYTRjZGYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjA4YzM4ZTdkYmFhYTNlNzJlZjEwOTY4YmY5M2YzYzBjMzA1OTEzMTcyYzllNmVlMjRiNzk1OTNhZTU2NmY4ZmMifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_2091e7d3e29a40cd932b3450f27a73f0",
+      "statement": "The proxy accepts TLS with the minted leaf after answering CONNECT with 200, advertises no ALPN so clients stay on HTTP/1.1, and opens its own TLS connection upstream.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/main.rs#L405-L440",
+          "version": "repo-lines-v1:sha256:fc5779217e7ad7d29542221313098bbe877be8219f227ad0796e40a3fca83a92:eyJzZWxlY3RlZExpbmVDb3VudCI6MzYsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjY0Mjk3ODRhZDI5ZDBiOTNkYjVkZDI1NDkwOTJhMzg1ZjlmNTdiODlmMjRmMDdhNzQ2MDRhN2IwNmRmNDhlZjMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjgxMDUxZGRmZjAxNDExODQ4MmM0OGQ2M2E0MDIzMDhiYmY0MzExZDM5OTU2Yzc5ZjYxYTQ2NWI3ODgyMGEyMzAiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijg0YzYxYzBmNDZmZDQ2M2U5ZTRhM2I5ZTZjZDQ3Y2UyMjFlZmYwYWNkZDc2NTI1ODRmN2I1NTI5ZWZlOGM2NzEiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjBhMTJhNzFkYWIzNzQwMGNhYjZiMWE3MDdmYjU5ZmRhNjg4MTYwZjA2NzBhMjkxOGNhMjJmYWFhNzY1MjJhMzcifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_68ad502d49114fe6a5407b8832413d8f",
+      "statement": "The CA directory is the local config directory plus ferrocord; roaming installs are migrated by renaming when only the old dir has a key, keeping the old dir if the move fails, and current_ca_dir reads without moving.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-core/src/ca.rs#L85-L127",
+          "version": "repo-lines-v1:sha256:6a794d690808a68328fe2a256a7701d292b9087a6356ed5483b236196283a2f9:eyJzZWxlY3RlZExpbmVDb3VudCI6NDMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImM4YWY2NzVjNjgwYzNkODc2NjE0YTA1NzllNDIzOTBkNGZkMjMwZTc5YWMwZDY5OWI2ZGRkZTViZGY2ZWVhMGIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImUyMmZhYTUzNWJkMmVhM2Q1MmU3NDFlZDQ1NDQzNWI3ZmU0OWU4MzU4NmU5NDNkOThkODJiYmZiMjRkMWY1YzUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImU5YjAyMjAwNzkxODdkZmIyNmExY2UxOGVjYzBiMTIzMTM1MzJmN2E1MTc5ZjY5YmFjOGNhMzY5YjNlY2VmODMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImQ1ZGRlMDhjNTgxY2QyZGVjMjM3M2E1YmJmY2YwMmY2OTgxYTZjYTg2MmMxNmNlNTU5MGZhODkwZTllYWEyNTYifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_f457705533c347a4b80e53cc2f998af9",
+      "statement": "trust installs the CA with certutil -user -f -addstore Root and untrust deletes it by common name with -delstore; both are Windows-only and need no admin rights.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/trust.rs#L1-L50",
+          "version": "repo-lines-v1:sha256:998d2774e0fe1f428fbebd8654a6eab8e76c0d5b146d8c6d44b15aefab7a8876:eyJzZWxlY3RlZExpbmVDb3VudCI6NTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjU0NzQwMGE3MmJmNDVlN2RlM2VhMDliN2QyM2MyOTc3Y2U0YmMzYmRiNGMxYzAxMzRiMTM1ZmY5NmIwODdjMGQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImUyMmZhYTUzNWJkMmVhM2Q1MmU3NDFlZDQ1NDQzNWI3ZmU0OWU4MzU4NmU5NDNkOThkODJiYmZiMjRkMWY1YzUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.1",
+    "at": "2026-12-20T01:26:21.182Z"
+  }
+}

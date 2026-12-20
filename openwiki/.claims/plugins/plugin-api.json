@@ -1,0 +1,96 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:4b8a1d63f864b26af7103fd1881e6ffaaa6af619019d2332ad3ea6b3a79e549b",
+  "claims": [
+    {
+      "id": "claim_ec4306f6936543a4a2ba2f903b2cd1b8",
+      "statement": "Action has Pass, Replace, Drop and gateway-only ReplaceEvents; the Plugin trait has six hooks, all defaulting to no-ops except name.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/lib.rs#L1-L48",
+          "version": "repo-lines-v1:sha256:70a56590f430ea66b1f3e670295dcaec6e8cdbea8059dd9f34251c3880f64b5c:eyJzZWxlY3RlZExpbmVDb3VudCI6NDgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjEwNzUxM2ZiOTgwOTJmMGYwZDkwYzk3ODVmMzUzNmYwNjdmYTdmOTNlNGU3MDY3MDRhZjI3MGYxOTY5MTNmZWQiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImUyMmZhYTUzNWJkMmVhM2Q1MmU3NDFlZDQ1NDQzNWI3ZmU0OWU4MzU4NmU5NDNkOThkODJiYmZiMjRkMWY1YzUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjowLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImNhN2U0Y2YyZGJhMjdkMDdkN2I5MmMxODJkNzQ4YjQ0YmZlNThiYzE0NTEyYWI4M2EwYWFkMWQxYjQyZjk5NzEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_4923cc45c6a546f6a195bb7f1096242e",
+      "statement": "first_action skips disabled plugins and returns the first non-Pass answer, else Pass.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/lib.rs#L50-L63",
+          "version": "repo-lines-v1:sha256:8090c84f50e998cee266fe190b83fb4dbce3ef59293cfbe154cab0729c96a484:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImJjZjJjNDM2NTU2OWE5Mzg4YzBkMjEwMTkwMTBjZGM4NDZhOGU5YTIzYjJlMjA2ZDRlODZjNTY1YTA2ZGE0NGIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImUyMmZhYTUzNWJkMmVhM2Q1MmU3NDFlZDQ1NDQzNWI3ZmU0OWU4MzU4NmU5NDNkOThkODJiYmZiMjRkMWY1YzUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImQ0M2U5MmMzYTg3YzI2ZTc0OGRhOTc5MGVkNjQ5MDMwMDIzODQ0ZTY5ZmE3ODY5OGZiZDg2ZTk2ZmMxMDhkOGMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_f396c2c3a4ca4e3f846c788ad4e1df89",
+      "statement": "REST on_request uses first_action, Drop returns a canned 204 and Replace a canned 200 with the JSON.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/main.rs#L526-L537",
+          "version": "repo-lines-v1:sha256:c483cfb1ba52efc877fe001c1d0aa57a210ab6afb421dce9ba5b13b6effeccb3:eyJzZWxlY3RlZExpbmVDb3VudCI6MTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjA3Y2IzMTc1YzA5MzQ4Y2NkN2YxMzQ0YmFjYWE0NDdmODc5NjIzOTQ2OTVhNzFlYzY0YzM1ZjM2NTE1NTdhNjkiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ4OTNmNDBlMzc4MWViODk2YzgyZDA0NmEwODA2N2ExMWUzNWNkZjJmMWRmYWYyNmZlYTkwYjhkYjY2NzY0MTMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjU5NDY4MTFlYmM3OTg1YTcxNzZkYmU5Y2RlNDU4M2NiYzcyNTMzOWJlOTJlMjJlNzA5YzAyZjQ4NzdhMjJkNjciLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjAyODU2ZTI5M2U1ZTQ0ZGI0MjRhMzAwNDAxOWE3ODFjNGM0NDQ1NTQyYzNlNzk3MWEzOTQyYzQxMzY1NmQwNjUifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord/src/main.rs#L540-L553",
+          "version": "repo-lines-v1:sha256:aa278fa56632b99c0d6036494059be19bbecfcf073b8096c613ed4e2ed7c2e05:eyJzZWxlY3RlZExpbmVDb3VudCI6MTQsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjVjZTY0NzQ1ZjM5YjQxMzRhZTRhOGFmMjUyODg5OTU1YmUyZmZhZWU1YjdjZTA4ZTBjYTMxNDIxMjQ0MDM2MjMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE5ZTc2MzU1Y2YxMTk5NDgwYzNmOTk4MzZiMTQ4NmM4NDFkODkxZmFhZDkwNGM2MDhlMDkzMDIyZDM3NTdhZWUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImY4MGRiNWU1ZTBjYTFkYTBjYzk1ZjMwNjJkZDllZmI2ZjI1NmMzOGVjMjg0ZDRkZWMyYWUwYmM4Yzc2NTk2ZjIifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_fccafcc35b0444c79e4e6517333ce6b2",
+      "statement": "Query, body and response hooks run for every enabled plugin in order rather than first-wins.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/main.rs#L498-L506",
+          "version": "repo-lines-v1:sha256:31e845a30add43c90fd92f82ee107960d59c360183628cb0c5173de08fe02998:eyJzZWxlY3RlZExpbmVDb3VudCI6OSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiZDJmMWU4OTNhYzc5NGU3ZDUwZWM0OWYzZjM3OTg1OGU1ZmU5MjUxN2EwM2YyMTg0Nzk4ZjE1YjdkZTdmMDVkNSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiODM4NzdkMWIzOWVlZTE4Mzc5NzMyZjU1OTEyOTAyNWYwMGYyODZlOGNkZDk1ZDZkZGE1Y2Y4ZGJkOWMyYjBkZiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiOGIxMjc2NGVkNTM2ZWE4MjNkNWJlMGU3MTk4ZjRlOTBmMjk0MmFmMDI1NDQ3OTBlMmEwYzE0MmZlMTU3MTQ5ZSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiODQ4OGIzOGYyMDc5OTQ1MDE4NmQzOTdiZmZlM2RhYzMwMDA5NzZiYmY4NTJhZmZjYTgzN2RkZjUxYTQxYTMyZSJ9"
+        },
+        {
+          "resource": "repo://crates/ferrocord/src/main.rs#L602-L606",
+          "version": "repo-lines-v1:sha256:cf18ebccf657bb1038866523002aae3d5a08dd3be01172738bfa5e3f367267cc:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiM2YxNjNmNzc4NmM0MmNhODg5MjcwZjc1M2E3ODA2MjY0MjZjMDNmOTczYTA1YWRlYWVkZDRmYTRkMjcwZjBkNSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNDg5M2Y0MGUzNzgxZWI4OTZjODJkMDQ2YTA4MDY3YTExZTM1Y2RmMmYxZGZhZjI2ZmVhOTBiOGRiNjY3NjQxMyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMGJjNjRiZTU0YjVmNzNjN2IwM2MwMjRkMjA3YTdjYWE5OWEwMzliODA3ZjFkMjhhNjhjMGM3NTk2YzIzNDg0OCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYTgxZmI5Y2E3Mzg0MTFjMmMyYzBkNGFkODI5NmFmZjZkZmQ0ZWFiNDlmZDYzNGIyMjFhY2VlMDliMDMxYjIxZSJ9"
+        },
+        {
+          "resource": "repo://crates/ferrocord/src/main.rs#L634-L640",
+          "version": "repo-lines-v1:sha256:81b3f0c7175549e742f96124287fabbb246dd8122f0b61127983a90fc88aecc2:eyJzZWxlY3RlZExpbmVDb3VudCI6NywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYWEwZjM3ZmRkYjlhMTVhYTU1OTg5Y2JhMmFmOTI5ODM0YzliYzVkZDM4OTdiY2U4ODY1MGEyMzc5NDg2NDJiYyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNmExNGNkM2ZhODM1MmViMjM4MTM3NmZiNGU0ZTkxM2U3ZjkyNmFjNmUzMmQ0NTBkZjg4YTU1OTJjY2JiNjBiNiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYmE5Yzg0YzMwYTY3NWRmNTUxMzNlZmIyMWE5YmQwZjljZTgzZmQwNGRiNDUzNTdhMmRmN2Y1MWEyNTZkMzk2NyIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiM2NjNWZlMmNkYzg2ZDdlMjdhZTA2N2M2NjMwZjMyOWM3NTk4MmE5NTZhN2M3ZmZjMWJiNTliZjQzNzFlNzVmZSJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_27e498ca188942cf9572f4a15ad57ef3",
+      "statement": "Gateway dispatch only considers op 0 events, shows each event to the overlay link state first, also sends READY to disabled plugins ignoring their answer, and never holds the config lock while a plugin runs.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/gateway.rs#L231-L258",
+          "version": "repo-lines-v1:sha256:c07060fe8624ed13fbadb87ef964b2b56d89d77c49bde7af4c6caf646d91209f:eyJzZWxlY3RlZExpbmVDb3VudCI6MjgsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQyZDc0NjRiNGZkZGJhNWNlNGFlYjIzZGE4OTdiYzU1YmU0YzJhZDZkNjcyOGY2NGYwZmQ2MDdkYWVmZWNlNTUiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE5ZTc2MzU1Y2YxMTk5NDgwYzNmOTk4MzZiMTQ4NmM4NDFkODkxZmFhZDkwNGM2MDhlMDkzMDIyZDM3NTdhZWUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjU2Y2Q2NTIyZGM2ZTEzMjFkYzQ4YWRjM2Y0N2RhMjQ2NTM5MmI5Y2U3M2ZjZTY3MzQ3MDUwZmJiOTJiMjAyOGEifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_cb7f9970215f48bea148bf60163a1891",
+      "statement": "A test requires every plugin to be in CATALOG and the catalogue to contain exactly the plugins plus ReviveDeleted and EditHistory.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-core/src/lib.rs#L20-L59",
+          "version": "repo-lines-v1:sha256:12ec2a2a9dc7f678a4d6177ea94c384d8b1120979efb72a69f514bcc6489a806:eyJzZWxlY3RlZExpbmVDb3VudCI6NDAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjBjOTNjZDZiNzRjZDc1MTMyZjc4OTA5N2E4OGYwYjY2ODU5MmJmNWZhYzhmMWMwNDk4YmUwMjBlMTczZGY0MjAiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImIwMmQyYzBkNmRjNWU3NGQ5MmZhMTRiOTFkYmVhMjY0MDkwYmViMzVmZGI5MTg4ZDliMzQxMTgxZGNlOWY0Y2UiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImE5MzAzODcyYjY1YTY2ZmQ5NjAwZjA4YTI1MGIzYTQxNDg4YzlmNjk0MDcxZDU4M2M3YThkZjFiMDZmMzJiYTAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjowLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUzYjBjNDQyOThmYzFjMTQ5YWZiZjRjODk5NmZiOTI0MjdhZTQxZTQ2NDliOTM0Y2E0OTU5OTFiNzg1MmI4NTUifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord/src/plugins.rs#L1842-L1856",
+          "version": "repo-lines-v1:sha256:77f0222bb4ebe55c9c1f3584e4b7d7b7ce538980514ef5d8d0ac4cd9485024bf:eyJzZWxlY3RlZExpbmVDb3VudCI6MTUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFmNWMxYjVjZjkwODE2ZjBkNmNlMDE5MGMwZTdkNWZjNDg5YjdhZWE2OWNjYmRiZDgwMThlZjcyOGJkOTA5Y2UiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjZhOGY1MWE5YmNkNjAwODYzYzExY2MwNDkwYWEwNjMyY2QzZWE0YTgxZTM0YjAyYTg5NTYxNDMzOGJjY2Y2MGUiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE1ZWI3YTNhOTczMjQxZTlhNDMxNDc5MmE1MDlmOGMyZDUyODVlYzEzMjVmZDYxNjEzOWQwMzViYTA3MTJjYTMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUyYzI1ZDhhMmVmNzY5ZTUxYTA5NzZmODMwNWRlODQzOTZiOGU1YmEwM2M4MTM3MDFiZDQwNTE2MWZiMWI2YjkifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_ea0990d169de4e9980821c66501e967e",
+      "statement": "CONTRIBUTING lists the steps and proxy-code rules for new plugins: register in the right order, add to CATALOG, write tests, add a README row; no unwrap in proxy paths, no byte-index slicing, parking_lot locks, no logging content, no third-party network calls.",
+      "evidence": [
+        {
+          "resource": "repo://CONTRIBUTING.md#L41-L92",
+          "version": "repo-lines-v1:sha256:0526d1ebc91d1060e4d28f1e75c859333f37bc948272d8c205d868a187243153:eyJzZWxlY3RlZExpbmVDb3VudCI6NTIsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjBmZTVhYzJmYzk2ZGY1NTFhNWEzMjNlODY1NzgyZDgxOWY3MGZiNGYyNWQ3YmRiMWJhMjhmOGYxOGY1Yzc3NmMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjE4ZDA1ZWVkNTE5MGI5MzhhZTM2OTliMzgwY2RmN2VlYzYxMGY4MGE3ODMxY2RlNTgxMTMyMjBiOWVjMWE1ZjYiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjhkNTQwMTI1YjEwNzdmMmQ0MDAwODZhNTkxOWI4YjQ4NTdjNzM2NmQyZWRjY2FmYzI3ZTczOGQ3NjQ2Y2I2ZTMiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImZmMGM4OGViNzY3ZGMzNDRmZDM4ZWNlNjBlZGVhODJjMDc2ZWI5MTFiZTcwZTAzMWNmZGEyYjMwMmIxNTY3YjMifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.1",
+    "at": "2026-12-20T01:26:21.182Z"
+  }
+}

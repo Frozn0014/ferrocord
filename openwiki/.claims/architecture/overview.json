@@ -1,0 +1,112 @@
+{
+  "schemaVersion": 1,
+  "pageVersion": "sha256:d899b70f3104dbf761a6701ab9e324ac18e09a6e18f31911d100ef414a500edd",
+  "claims": [
+    {
+      "id": "claim_f56e2e7e654941ceb9933396392e71cc",
+      "statement": "The proxy binds 127.0.0.1:47380 before anything else; if the port is already in use during `launch`, it starts the client against the existing proxy only when that holder is a ferrocord.exe, otherwise it refuses.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/main.rs#L219-L241",
+          "version": "repo-lines-v1:sha256:a8b8eede4c2e692aa8e2b62dbb05f0403c0826f666a0c3c4b2521c22e69ef748:eyJzZWxlY3RlZExpbmVDb3VudCI6MjMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImY1NWU1YWJmMDZjZjM0MzQ4NWNmZjFmYjZiMzg2NzY3MmIwMGI0MWEzZjhiYTlkNGY2MjZjMWQ0ZTJkNzVlNzYiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6ImFkOWUxMjU0NjQyNTU3NmQzZGVhZThjOWI5ZGJmMTI4ZDVkNmRkYWY1ZDdmZTg1NzkzNDkyN2RlZmZhM2I5ZGQiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjM1ZjZmNDY2ZTU5Y2ZjMzA3MDNjNDVmNzJhZjY1ZGU1NGFjMzYzZDM1NGNjMWEzMzMwMzUwYWNkNDUyNDM0YzQiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjIyZjE0YWNlYmQ1MWFkNGJiMjlmMzQ2MTc3MTU3YjBjYmVmNTM0NzdlYmNlY2JmMThhNWMxMzRjNGFhMzNhZWYifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord/src/main.rs#L45-L47",
+          "version": "repo-lines-v1:sha256:361dfd29fd3231fc1685910581a5e81c75f11ea3ca2e8a8c69356bbace4fad0f:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNzhkMTY2NThkZjMxNTgwOWY5YjdjNTY0YWM3YWRiMjYxZjExODZhMzYwNGE1MDVkMzM0ODZiM2MxMWE4ZjE5NyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiNDFhZGU0OGEyZmI0NWMxYTc3NDQxZTcxOTAxNDFlOTg4NWFjMTEyMTUwYmI4MDczMzY1NzcxNzVjZDE2YWRjYiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYzZhNWM4ZmRmMDgxYTE4OThkNTRmYWZjNWQ1ZDdlYzljZDU5NzZjZTkzNWU5YjkyNmQ0ZmNmNTYyNDRlZjY2MiIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiZTAwODcwODAwYThlOWZlNDg2MDgwNmNiZjY0MTZlYzBjZGMwYjg5YWU1YjhhNzVlMzI1YmEyMjBmM2I1MGVhNyJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_4b050af87528427b959d0e186db9af14",
+      "statement": "The plugin CATALOG lives in ferrocord-core so the installer and the overlay offer the same plugin list, and the proxy re-exports it.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-core/src/lib.rs#L20-L23",
+          "version": "repo-lines-v1:sha256:b9eaf275217f529690852b4804ea54e23bda2b754a426c2c4f316ed3ffcf2668:eyJzZWxlY3RlZExpbmVDb3VudCI6NCwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiMGM5M2NkNmI3NGNkNzUxMzJmNzg5MDk3YTg4ZjBiNjY4NTkyYmY1ZmFjOGYxYzA0OThiZTAyMGUxNzNkZjQyMCIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiYWE0ZDVkMmViYzNjOWYxZGVjOGQzZDc3ZTM2OTVkMGNlYTcwOGEwOTEzOTU3YTZiOWEwNmU2MjA5ZDhiN2VhYiIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiYTkzMDM4NzJiNjVhNjZmZDk2MDBmMDhhMjUwYjNhNDE0ODhjOWY2OTQwNzFkNTgzYzdhOGRmMWIwNmYzMmJhMCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMDBmZDUwY2Q2ZjYxYzQ4MWQ4OGUwNjNkMTY2NzRlOTQzMWI3NTYxYzA4YTk0OGY3NzI5ODVmNjliZmQ0MTUzYyJ9"
+        },
+        {
+          "resource": "repo://crates/ferrocord/src/plugins.rs#L22-L24",
+          "version": "repo-lines-v1:sha256:74e4bd77f335547aef141ebf72d1d94b5487c67d19ffe166f680ef08704f84b3:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNTE4ZWZjOWQ3NjY5MGQyYjdiZjIzMGZiZDJlOTBjNmNjMzkxNzUzOWRmNGEzZjMxYzdhOTc1NDhhMTU4NGFmMiIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiZTEwNWI4YWJkNDEzZmQ0MzE3YjMyNjllZGM1MGI4YjQwZmUwYTFkMmY1OGYzZjc4MTJhYjEzNjRiZTQ1MTM1YyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiMGM2MzViZjlkYWNiNzllNGEyY2VhZDE1YmI4OTRlOTExNDI4NzljODVkYjVmOGM0MTZmMmE2OGZmNDU0OGM0MCIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiYzkwNGZjMWY1MGVmNDI0YTcwOGVhODA4OGUyYzhiZTEwZGU5ODExNGNjZjRiYWQxOTVmYzllMjk3NTI2ZWZmNyJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_fee6789cde0e4a109dcd7f5d4910ee6b",
+      "statement": "Only Discord REST and gateway hosts are decrypted; other Discord hosts, non-Discord targets and clients of channels not chosen at install are tunnelled untouched.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/main.rs#L362-L374",
+          "version": "repo-lines-v1:sha256:9fd2952ebd5eb48b228a5f73bd2633d0323655b5c6f2736b44c6a53d8955de8a:eyJzZWxlY3RlZExpbmVDb3VudCI6MTMsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImEyMGNkNDE2NjgxYzBkYTk4YTQxYjI5OTY0ZDg4NjgyMmFmNTVjZGU1NTQ4YWUxYTNmMDNiM2I1Mzk4YjQ3YmIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ4OTNmNDBlMzc4MWViODk2YzgyZDA0NmEwODA2N2ExMWUzNWNkZjJmMWRmYWYyNmZlYTkwYjhkYjY2NzY0MTMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjIyYzg3MTkxMmQxNGEzNmQ3YjllYTZmNWI3YzRmNGUwZWJkOWNjZWQ4OTVhZGNiODdmODYxMzJmNTlhYjcxMjYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjE3OTgxOTg4MDc4NmNlNjkwODMwYjc0OTgyZTMzNzk4OTc0YzQwMzVjMTgyODI4YjE4ZmE0NzUzN2ZhYWZhYzgifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_762681715f654934aa9d07417210cf8b",
+      "statement": "All plugins stay constructed for the life of the proxy; config.toml only gates dispatch, so toggling a plugin keeps its state.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/config.rs#L1-L3",
+          "version": "repo-lines-v1:sha256:e13b919398ea0d4ec4ed120010b7e0e4ebb43410a8a3fe904d1042ec04e5a478:eyJzZWxlY3RlZExpbmVDb3VudCI6MywiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiNjFiMzY4Y2ZkMTNiMTEwMzVmNWMxYWRlYTA2ZTYyZDZkZjdhOTc4NDZhYjBhZjI3YmU0NTA1MzJiZDQ5N2U0YSIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiODA3ZWYyNmUwNTRjY2Q2YTg2M2YwZTgyY2FjY2Y2OThkNzk5NmExYTA4NjRkNjMyMGE0NTdlYzc1M2NmMzcxMyIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjAsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiZTNiMGM0NDI5OGZjMWMxNDlhZmJmNGM4OTk2ZmI5MjQyN2FlNDFlNDY0OWI5MzRjYTQ5NTk5MWI3ODUyYjg1NSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiNjNjZmI0NjQ2MTUxYWU3MTJmODBiNWQ0NmMwMDBiNmRkYjUyMmUzYTY0OWE0ZTYxODYzMTJjMzQ4NzJlZGFiNyJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_4306f98ba2dd4c44b67779580249f182",
+      "statement": "ReviveDeleted is read once at proxy startup, so changing it requires a restart, while other plugin switches reload live.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/main.rs#L252-L261",
+          "version": "repo-lines-v1:sha256:c6e20af476ee81625760ab606212b9aaacbbdc93c85bf482a5848b4ab06dd372:eyJzZWxlY3RlZExpbmVDb3VudCI6MTAsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijc2NWFjYzMxNmEwM2MwMmUxNzNjMWM5OThhNDBkZTJmNDA3NWJmYTdjZWUwY2VmOWZiZDAzMThlMzk2MTM2NTgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjMwZDRmMmI1MGM0ZjA0Y2E3NjcwMGJkZjNiMDdiZWQwMzg3N2JiM2Y5YzAzYzQwOTAxMGQyOTQ0MDA4Y2IwODkiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijc2MDRiNmU5Y2RhNzZiY2VhMzdmNDczNDNkZTQwYTk0MmViNWVjM2Q5ZTg1OTk5ZDI5ODY1NGMwN2YyNTY3ZjIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImU4ZjU0NmZiNzk1ZTJkMjQ4MDZhMDY1MTYzYWFmMjA0NTg4MzU2NWZkYTNhZDk2NDI5NTNiNzkzN2NhZjQ2ZjQifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_4db00a0830ad40adb339d60233d99c40",
+      "statement": "With the overlay enabled, launch starts the client suspended, injects ferrocord_ui.dll, waits for a named ready event from the DLL, then resumes the primary thread.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/launch.rs#L68-L128",
+          "version": "repo-lines-v1:sha256:6ae9a9bf8d8a4a60ed30f3bc0b451fef2c9d235980169d4fd110f6b3c61bf52e:eyJzZWxlY3RlZExpbmVDb3VudCI6NjEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjIwMGE4MGFjNTFlODk2OWVjNDgyMDA1YWNmOGUzNGY3OTlmNjAxNmNiZDJhZDY3NDM1M2JmNDc5OTcwMDE3YzIiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6Ijc4ODdmNjVjMTM1YTJiNDcyY2M5OWFjMjNlYzNiYzAwMWM3MjhhOWQ1NWFiODUwY2VkZjFhODlmMjZlOWNlOTciLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6Ijc0ZjE4YzU5YWEwOGZmYjNmNWNhZmYzMmIxNjk2MmI1YTllN2I1ZWQxMzJhZmNjMGJlMTdjNDNkYzFlYzJiMDAiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImUyMmVjZmFmOWNiZGVmMTA2OWFlZDkzODA4ZjBkYmRlNTcxNTMzNjFiMTJhZThmMzU0NzcyNjJlOWEyM2M5MzAifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_6df1d3c0011941f6b4ddfc3d2bb8a3b6",
+      "statement": "The overlay DLL's DllMain pins the module and starts threads for hook installation, the proxy link, theme watching and UI Automation anchors.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord-ui/src/lib.rs#L73-L87",
+          "version": "repo-lines-v1:sha256:193b73df0bc7dd032a9c5869f560327e04e1acef5b137ea4bbe16657d9fb4905:eyJzZWxlY3RlZExpbmVDb3VudCI6MTUsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjExMTNkMmE0OWZlMTkyOGNmM2MyZjQ0MDExOGM0OTIzNWY5NTg3YjFlODljYzUwNDIyOTlmNjMyYTk0NjFhMjMiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQ4OTNmNDBlMzc4MWViODk2YzgyZDA0NmEwODA2N2ExMWUzNWNkZjJmMWRmYWYyNmZlYTkwYjhkYjY2NzY0MTMiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjkwOWU3NjQwNWZmMGIyOTMxZmZlZDIxNTVkNGIwOWExMjk1NzEwZTAyMzM4NWE5NGI0NjljZWQ5YWZiMjBlNjIiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6ImYyY2YwZWNiZGI4ZjhlYTA5OWNiMTAyYzg3NDcxYmRjOTY4YjVmNWU4MjU0M2Y4NjYzZDhhZmVmMDZiNmEyODgifQ"
+        }
+      ]
+    },
+    {
+      "id": "claim_514df10ea57e40849b4379bbcbc6ece9",
+      "statement": "When the overlay sends ClearGhosts, the proxy forgets those ghosts and injects MESSAGE_DELETE events into every connected gateway client.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/gateway.rs#L135-L151",
+          "version": "repo-lines-v1:sha256:9702816d275d706955d0511f7a061ae38bff12b9bcc89390750b90b547f979c2:eyJzZWxlY3RlZExpbmVDb3VudCI6MTcsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6ImQwMTZlZjNmZTkyMjEyYmM1YTRmZmQzNzcyMTEzM2RjYjA1NDRiYWY3NjExMDhlNzc0NzM2NjAzZGViOGFlYTgiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6ImE4YjgzYTYwZDJlZDQzZTcxYWNhOTk3MzlhODlhMzEzYzNhMmNiZWZiYTNlY2YyMmQ1ZWRiY2VmNTJmZTBkZDYiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjIwYjZlODUxOTcxYmVmMzk4NWU4MjFjNzAwYzg2Nzg0Yzk5NGM4YzM3ODY0ZjYzNmE0OTgwOGFhYThhODc5YWEifQ"
+        },
+        {
+          "resource": "repo://crates/ferrocord/src/link.rs#L433-L437",
+          "version": "repo-lines-v1:sha256:8963c8df4a0c70e3f2c653718f0980c810b1af1ae1ed38fa1ed96102b965223c:eyJzZWxlY3RlZExpbmVDb3VudCI6NSwiZmlyc3RTZWxlY3RlZExpbmVIYXNoIjoiYWNlNzlhMzYyM2Y2MTAyMTcyN2Q0ZDdlOTlkNzAwNThiNjcyYWU3NDI5MjZlMjBhYjcwNWQ1ZDFmY2Y3MzUzNyIsImxhc3RTZWxlY3RlZExpbmVIYXNoIjoiOGRiMzM5YzE3ZDRjYzU0ZTcwYzRmY2ZlY2I2MTFiYjllN2QzNjNmMjViMThlMDkyM2ExZDMwNmNjOTU5MjRlNSIsInByZWNlZGluZ0NvbnRleHRMaW5lQ291bnQiOjMsInByZWNlZGluZ0NvbnRleHRIYXNoIjoiNjhkNzhkZDkwOWNmZjg2OGFmMDI0NThhN2EzNWMwY2VhNTZkYmQ5NmRlM2YwZGVmYWQ3YjMwZDIyMzI2MjQxNSIsImZvbGxvd2luZ0NvbnRleHRMaW5lQ291bnQiOjMsImZvbGxvd2luZ0NvbnRleHRIYXNoIjoiMjMxM2U1ZGRiMWM2MjQ4M2FlNjQyOTQ1MWM2NTA5MGFiOTk1MWRjOTIwOTAyNDdmMmNjMGVjZDljYTBhMzc3YSJ9"
+        }
+      ]
+    },
+    {
+      "id": "claim_aeab2da4a9ef473bbb7dc40140f1dd35",
+      "statement": "A ghost's text carries a '🗑️🔴 [DELETED]' marker only when no overlay is connected; with an overlay it is the original text, which the overlay draws in red.",
+      "evidence": [
+        {
+          "resource": "repo://crates/ferrocord/src/plugins.rs#L337-L347",
+          "version": "repo-lines-v1:sha256:4d11ee7ff6eb484b350608c2236cdf37b829e088e91d24c67a6421b90854137b:eyJzZWxlY3RlZExpbmVDb3VudCI6MTEsImZpcnN0U2VsZWN0ZWRMaW5lSGFzaCI6IjI0MTA0ZmMzNjQxNDA1MjAwYjU0MzFjNzU5N2UzNzJlNTA3YWRmNDY4NjlhMjFiMzg1NDlhM2FmMGZiYjA1ZDEiLCJsYXN0U2VsZWN0ZWRMaW5lSGFzaCI6IjQxMmNhMzQ1Y2NmNzViZjljMDgwNmJjZTY5NWJlOGRlODA4Yjc5OTg0MjUxYTdhNTRkMjAyY2Y2MTAxZGQ0NTEiLCJwcmVjZWRpbmdDb250ZXh0TGluZUNvdW50IjozLCJwcmVjZWRpbmdDb250ZXh0SGFzaCI6IjE5ZTc2MzU1Y2YxMTk5NDgwYzNmOTk4MzZiMTQ4NmM4NDFkODkxZmFhZDkwNGM2MDhlMDkzMDIyZDM3NTdhZWUiLCJmb2xsb3dpbmdDb250ZXh0TGluZUNvdW50IjozLCJmb2xsb3dpbmdDb250ZXh0SGFzaCI6IjY2ZmQ1YmU0ZWZhN2NkMDAxNzRlNzE5YmI2MmEzMTRjZmZhMjVlMzZmYmIxN2I5ZDFiMWYwYTJjZjQ4MmY0NzYifQ"
+        }
+      ]
+    }
+  ],
+  "verification": {
+    "by": "openwiki/0.10.1",
+    "at": "2026-12-20T01:26:21.182Z"
+  }
+}

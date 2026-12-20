@@ -64,6 +64,9 @@ if [[ $os == windows ]]; then step "cargo fmt --check"; cargo fmt --check; fi
 step "cargo clippy";          cargo clippy --all-targets --locked -- -D warnings
 step "cargo test";            cargo test --locked
 step "cargo build --release"; cargo build --release --locked -p ferrocord
+if [[ $os == windows ]]; then
+    step "cargo build UI overlay"; cargo build --release --locked -p ferrocord-ui
+fi
 
 step "packaging $tag"
 name="ferrocord-$tag"
@@ -71,6 +74,7 @@ rm -rf dist
 mkdir -p "dist/$name"
 cp "target/release/ferrocord$exe" "target/release/ferrocordw$exe" README.md LICENSE "dist/$name/"
 if [[ $os == windows ]]; then
+    cp target/release/ferrocord_ui.dll "dist/$name/"
     archive="$name-$os-$arch.zip"
     # Git Bash has no `zip`; Windows' own tar (bsdtar) writes one, picked by the .zip name.
     (cd dist && /c/Windows/System32/tar.exe -a -c -f "$archive" "$name")
