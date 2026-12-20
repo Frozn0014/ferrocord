@@ -67,6 +67,8 @@ pub struct Gui {
     cursor: CursorIcon,
     /// The scale of the last run, to turn client pixels into egui points.
     pixels_per_point: f32,
+    /// Whether egui has Discord's font yet (see `font`).
+    discord_font: bool,
 }
 
 impl Gui {
@@ -81,7 +83,29 @@ impl Gui {
             next_generation: 0,
             cursor: CursorIcon::Default,
             pixels_per_point: 1.0,
+            discord_font: false,
         }
+    }
+
+    /// Draws text in Discord's font once `font` has found it, keeping
+    /// egui's own fonts for what it lacks.
+    fn use_discord_font(&mut self) {
+        if self.discord_font {
+            return;
+        }
+        let Some(bytes) = crate::font::discord() else {
+            return;
+        };
+        self.discord_font = true;
+        let mut fonts = egui::FontDefinitions::default();
+        fonts.font_data.insert(
+            "discord".to_owned(),
+            std::sync::Arc::new(egui::FontData::from_static(bytes)),
+        );
+        if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+            family.insert(0, "discord".to_owned());
+        }
+        self.ctx.set_fonts(fonts);
     }
 
     /// Client pixels to egui points.
@@ -121,6 +145,7 @@ impl Gui {
         marks: &Marks,
     ) -> Frame {
         self.pixels_per_point = pixels_per_point;
+        self.use_discord_font();
         let mut input = RawInput {
             screen_rect: Some(Rect::from_min_size(
                 Pos2::ZERO,
@@ -361,8 +386,138 @@ fn dock_buttons(ctx: &Context, docks: &[Docked]) {
             Dock::Clear => clear_button(ctx, docked.rect),
             Dock::MenuClear => menu_clear_row(ctx, docked.rect),
             Dock::Typing => typing_button(ctx, docked.rect),
+            Dock::MemberStats => member_stats(ctx, docked.rect),
         }
     }
+}
+
+/// Discord's green for online, and the grey of offline and of muted text.
+const ONLINE: Color32 = Color32::from_rgb(0x23, 0xa5, 0x5a);
+const MUTED: Color32 = Color32::from_rgb(0x80, 0x84, 0x8e);
+/// The least room left each side of the member counts.
+const STATS_INSET: f32 = 16.0;
+/// The counts' text size, as a share of their row's height, and at most.
+const STATS_TEXT: f32 = 0.47;
+const STATS_TEXT_MAX: f32 = 16.0;
+
+/// How many of the server's members are online (a green dot), in all (a
+/// grey ring) and in voice (a microphone), in the gap `rect` at the top of
+/// the member list, which `shift` drew lower to make room and filled with
+/// its background. The gap is the overlay's, so the pointer there doesn't
+/// reach the app. Nothing while the proxy isn't connected or you're not in
+/// a server.
+fn member_stats(ctx: &Context, rect: Rect) {
+    let Some(stats) =
+        crate::link::with(|history, connected| connected.then(|| history.stats.clone()).flatten())
+            .flatten()
+    else {
+        return;
+    };
+    let shown = |n: Option<u64>| n.map_or_else(|| "—".to_owned(), thousands);
+    let hover = format!(
+        "{} online · {} members · {} in voice",
+        shown(stats.online),
+        shown(stats.members),
+        thousands(stats.voice)
+    );
+    let mut painter = None;
+    egui::Area::new(egui::Id::unique("ferrocord-member-stats"))
+        .fixed_pos(rect.min)
+        .order(egui::Order::Middle)
+        .constrain(false)
+        .show(ctx, |ui| {
+            let (response, p) = ui.allocate_painter(rect.size(), egui::Sense::hover());
+            response.on_hover_text(hover);
+            painter = Some(p);
+        });
+    let Some(painter) = painter else { return };
+    let painter = painter.with_clip_rect(rect);
+    let items: [(Option<u64>, Color32, Icon); 3] = [
+        (stats.online, ONLINE, |p, r, c| {
+            p.circle_filled(r.center(), r.width() * 0.4, c);
+        }),
+        (stats.members, MUTED, |p, r, c| {
+            p.circle_stroke(r.center(), r.width() * 0.34, (r.width() * 0.16, c));
+        }),
+        (Some(stats.voice), MUTED, mic_icon),
+    ];
+    // Laid out once to measure, and again smaller if that's too wide for
+    // the list less its insets.
+    let room = rect.width() - 2.0 * STATS_INSET;
+    let mut size = (rect.height() * STATS_TEXT).min(STATS_TEXT_MAX);
+    let layout = |size: f32| {
+        let font = egui::FontId::proportional(size);
+        let galleys: Vec<_> = items
+            .iter()
+            .enumerate()
+            .map(|(i, (count, color, _))| {
+                let text = if i == 0 { *color } else { ICON };
+                painter.layout_no_wrap(shown(*count), font.clone(), text)
+            })
+            .collect();
+        let (icon, after_icon, between) = (size * 0.85, size * 0.4, size * 1.3);
+        let width = galleys
+            .iter()
+            .map(|g| icon + after_icon + g.size().x)
+            .sum::<f32>()
+            + between * (galleys.len() - 1) as f32;
+        (galleys, icon, after_icon, between, width)
+    };
+    let mut laid = layout(size);
+    if laid.4 > room && room > 0.0 {
+        size *= room / laid.4;
+        laid = layout(size);
+    }
+    let (galleys, icon, after_icon, between, width) = laid;
+    let mut x = rect.center().x - width / 2.0;
+    for ((_, color, draw), galley) in items.into_iter().zip(galleys) {
+        let at = Rect::from_center_size(
+            egui::pos2(x + icon / 2.0, rect.center().y),
+            Vec2::splat(icon),
+        );
+        draw(&painter, at, color);
+        x = at.right() + after_icon;
+        let y = rect.center().y - galley.size().y / 2.0;
+        let advance = galley.size().x;
+        painter.galley(egui::pos2(x, y), galley, ICON);
+        x += advance + between;
+    }
+}
+
+/// Paints an icon filling a rectangle, in a colour.
+type Icon = fn(&egui::Painter, Rect, Color32);
+
+/// A microphone filling `rect`: a capsule in a cradle on a stand.
+fn mic_icon(painter: &egui::Painter, rect: Rect, color: Color32) {
+    let s = rect.width();
+    let at = |x: f32, y: f32| rect.center() + Vec2::new(x * s, y * s);
+    let stroke = egui::Stroke::new(s * 0.1, color);
+    painter.rect_filled(
+        Rect::from_min_max(at(-0.17, -0.5), at(0.17, 0.12)),
+        s * 0.17,
+        color,
+    );
+    let cradle: Vec<Pos2> = (0..=8)
+        .map(|i| {
+            let a = std::f32::consts::PI * i as f32 / 8.0;
+            at(-0.32 * a.cos(), -0.05 + 0.3 * a.sin())
+        })
+        .collect();
+    painter.line(cradle, stroke);
+    painter.line_segment([at(0.0, 0.25), at(0.0, 0.48)], stroke);
+}
+
+/// `n` with commas between each three digits, as Discord shows counts.
+fn thousands(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// Discord's menus: background, edge, and the red of a destructive item,

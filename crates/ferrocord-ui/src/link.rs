@@ -9,7 +9,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ferrocord_core::link::{self, MAX_LINE, PIPE_NAME, ToProxy, ToUi, VERSION};
 
@@ -50,32 +50,70 @@ pub fn clear_ghosts(message_ids: Vec<String>) {
         return;
     };
     std::thread::spawn(move || {
-        let result = (|| -> std::io::Result<()> {
-            let mut pipe = File::options().read(true).write(true).open(PIPE_NAME)?;
-            let hello = link::encode(&ToProxy::Hello { version: VERSION })
-                .map_err(std::io::Error::other)?;
-            pipe.write_all(hello.as_bytes())?;
-            let mut reader = BufReader::new(pipe.try_clone()?);
-            let mut line = String::new();
-            // Its hello, then its backlog; after those it reads requests.
-            read(&mut reader, &mut line)?;
-            read(&mut reader, &mut line)?;
-            let clear = link::encode(&ToProxy::ClearGhosts {
-                message_ids: message_ids.clone(),
-            })
-            .map_err(std::io::Error::other)?;
-            pipe.write_all(clear.as_bytes())?;
-            while !matches!(
-                read(&mut reader, &mut line)?,
-                ToUi::GhostsCleared { message_ids } if message_ids.contains(&last)
-            ) {}
-            Ok(())
-        })();
+        let result = request(
+            &ToProxy::ClearGhosts { message_ids },
+            |reply| matches!(reply, ToUi::GhostsCleared { message_ids } if message_ids.contains(&last)),
+        );
         match result {
             Ok(()) => log!("cleared a deleted message kept on screen"),
             Err(e) => log!("couldn't clear a deleted message kept on screen: {e}"),
         }
     });
+}
+
+/// How long before asking the proxy about the same channel again, while it
+/// hasn't taken it in.
+const VIEWING_RETRY: Duration = Duration::from_secs(3);
+
+/// Tells the proxy which channel is on screen, if it thinks otherwise:
+/// Phoenix shows a channel it has cached without a word to Discord. Like
+/// [`clear_ghosts`], on a short connection and a thread of its own.
+pub fn viewing(channel_id: &str) {
+    static ASKED: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+    let known = with(|history, connected| {
+        !connected || history.channel.as_ref().is_some_and(|c| c.id == channel_id)
+    });
+    if known != Some(false) {
+        return;
+    }
+    let Ok(mut asked) = ASKED.lock() else { return };
+    if asked
+        .as_ref()
+        .is_some_and(|(id, at)| id == channel_id && at.elapsed() < VIEWING_RETRY)
+    {
+        return;
+    }
+    *asked = Some((channel_id.to_owned(), Instant::now()));
+    let channel_id = channel_id.to_owned();
+    std::thread::spawn(move || {
+        let id = channel_id.clone();
+        let result = request(
+            &ToProxy::Viewing { channel_id },
+            |reply| matches!(reply, ToUi::Channel { channel: Some(c) } if c.id == id),
+        );
+        if let Err(e) = result {
+            log!("couldn't tell the proxy which channel is on screen: {e}");
+        }
+    });
+}
+
+/// Sends one request on a short connection of its own, and reads until
+/// `done` says the proxy has answered it, so the proxy isn't cut off
+/// mid-reply.
+fn request(message: &ToProxy, done: impl Fn(&ToUi) -> bool) -> std::io::Result<()> {
+    let mut pipe = File::options().read(true).write(true).open(PIPE_NAME)?;
+    let hello =
+        link::encode(&ToProxy::Hello { version: VERSION }).map_err(std::io::Error::other)?;
+    pipe.write_all(hello.as_bytes())?;
+    let mut reader = BufReader::new(pipe.try_clone()?);
+    let mut line = String::new();
+    // Its hello, then its backlog; after those it reads requests.
+    read(&mut reader, &mut line)?;
+    read(&mut reader, &mut line)?;
+    let request = link::encode(message).map_err(std::io::Error::other)?;
+    pipe.write_all(request.as_bytes())?;
+    while !done(&read(&mut reader, &mut line)?) {}
+    Ok(())
 }
 
 /// Starts the link thread, once.

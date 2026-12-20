@@ -47,15 +47,47 @@ pub struct Handled {
     pub result: Option<LRESULT>,
     /// Send the app a `WM_MOUSELEAVE` first.
     pub app_leave: bool,
+    /// Pass the app this `LPARAM` in place of the message's: the pointer
+    /// moved to where the app drew what's under it (see `shift`).
+    pub lparam: Option<LPARAM>,
 }
 
 impl Handled {
     fn taken(result: isize) -> Self {
         Handled {
             result: Some(LRESULT(result)),
-            app_leave: false,
+            ..Handled::default()
         }
     }
+}
+
+/// The message's `LPARAM` with its pointer position moved to where the app
+/// drew what's shown there, if the window has a part drawn moved (the
+/// member list) and the position is in it.
+fn app_lparam(hwnd: isize, msg: u32, lparam: LPARAM) -> Option<LPARAM> {
+    let shift = crate::shift::current(hwnd)?;
+    let (x, y) = words(lparam);
+    // Wheel, pointer and hit-test messages carry screen coordinates.
+    let screen = matches!(
+        msg,
+        WM_MOUSEWHEEL
+            | WM_MOUSEHWHEEL
+            | WM_POINTERWHEEL
+            | WM_POINTERHWHEEL
+            | WM_POINTERUPDATE
+            | WM_POINTERDOWN
+            | WM_POINTERUP
+            | WM_NCHITTEST
+    );
+    let (cx, cy) = if screen {
+        to_client(hwnd, (x, y))
+    } else {
+        (x, y)
+    };
+    let (ax, ay) = shift.app_point(cx, cy)?;
+    let (nx, ny) = (x + ax - cx, y + ay - cy);
+    let packed = ((ny as u16 as u32) << 16) | nx as u16 as u32;
+    Some(LPARAM(packed as isize))
 }
 
 pub fn handle(hwnd: isize, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Handled {
@@ -85,11 +117,20 @@ pub fn handle(hwnd: isize, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Handled 
             if over_overlay(hwnd, x, y) {
                 return Handled::taken(HTCLIENT as isize);
             }
-            Handled::default()
+            Handled {
+                lparam: app_lparam(hwnd, msg, lparam),
+                ..Handled::default()
+            }
         }
         WM_SETCURSOR => set_cursor(hwnd, lparam),
         _ => match pointer_event(hwnd, msg, wparam, lparam) {
-            Some(event) => route(hwnd, msg, wparam, event),
+            Some(event) => {
+                let mut handled = route(hwnd, msg, wparam, event);
+                if handled.result.is_none() {
+                    handled.lparam = app_lparam(hwnd, msg, lparam);
+                }
+                handled
+            }
             None => Handled::default(),
         },
     }
@@ -258,6 +299,7 @@ fn route(hwnd: isize, msg: u32, wparam: WPARAM, event: Pointer) -> Handled {
     Handled {
         result: (outcome.route == Route::Overlay).then_some(LRESULT(0)),
         app_leave: outcome.app_leave,
+        lparam: None,
     }
 }
 

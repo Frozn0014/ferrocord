@@ -935,6 +935,7 @@ mod probe {
         let _ = guarded("layer app drew", crate::layer::app_drew);
         if let Some(rect) = drew {
             let _ = guarded("tint app drew", || crate::tint::app_drew(rect));
+            let _ = guarded("shift app drew", || crate::shift::app_drew(rect));
         }
         result
     }

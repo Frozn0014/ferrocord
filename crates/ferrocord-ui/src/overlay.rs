@@ -35,11 +35,14 @@ use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::core::{Interface, Result};
 
-use crate::dock::{Dock, Place, edited_mark, inside_right, menu_row, place_left};
+use crate::dock::{
+    Dock, Place, Shift, edited_mark, inside_right, menu_row, place_left, shifted_strip,
+};
 use crate::gui::{Docked, Marks};
 use crate::log::log;
 use crate::recolor::Recolor;
 use crate::render::Renderer;
+use crate::shift::ShiftPass;
 use crate::theme::Rgb;
 use crate::tint::Tint;
 use crate::window;
@@ -82,6 +85,9 @@ struct Target {
     /// Red text for deleted messages kept on screen; only on our layer, and
     /// `None` if it couldn't be made.
     tint: Option<Tint>,
+    /// The member list drawn lower down; only on our layer, and `None` if
+    /// it couldn't be made.
+    shift: Option<ShiftPass>,
 }
 
 /// Holds COM objects that are only touched from the app's render thread, but
@@ -192,7 +198,10 @@ fn match_window(key: usize, width: u32, height: u32) -> Option<(isize, Option<us
 /// Runs the window's UI and draws it on the back buffer. Returns when egui
 /// wants to run again on its own.
 fn draw(target: &mut Target, hwnd: isize) -> Option<Duration> {
-    if !window::visible() {
+    // Whatever this draw does, input follows what it drew.
+    let ready = window::visible() && target.renderer.is_some() && target.buffers.is_some();
+    if !ready {
+        crate::shift::set(hwnd, None);
         return None;
     }
     let (Some(renderer), Some(buffers)) = (target.renderer.as_mut(), target.buffers.as_ref())
@@ -203,9 +212,19 @@ fn draw(target: &mut Target, hwnd: isize) -> Option<Duration> {
     // SAFETY: a plain call; a stale handle gives 0.
     let dpi = unsafe { GetDpiForWindow(HWND(hwnd as _)) };
     let pixels_per_point = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
-    let docks = docked(hwnd, pixels_per_point);
+    let mut docks = docked(hwnd, pixels_per_point);
     let marks = marks(hwnd, pixels_per_point);
-    // Under the overlay's own UI.
+    // Under the overlay's own UI: the member list moved down, and the
+    // counts only where that made room for them.
+    let shifted = member_shift(hwnd, pixels_per_point).filter(|&shift| {
+        target.shift.as_mut().is_some_and(|pass| {
+            pass.draw(&target.device, &target.context, &buffers.view, size, shift)
+        })
+    });
+    crate::shift::set(hwnd, shifted);
+    if shifted.is_none() {
+        docks.retain(|d| d.dock != Dock::MemberStats);
+    }
     if let Some(tint) = target.tint.as_mut() {
         tint.draw(&target.device, &target.context, &buffers.view, size, hwnd);
     }
@@ -259,6 +278,7 @@ fn docked(hwnd: isize, pixels_per_point: f32) -> Vec<Docked> {
                 Place::Beside => place_left(&found, size, size, gap)?,
                 Place::MenuRow => menu_row(&found, size, gap)?,
                 Place::InsideRight => inside_right(&found, size, gap)?,
+                Place::Shifted => shifted_strip(&found, size, gap)?,
             };
             let min = egui::pos2(spot.left as f32, spot.top as f32) / pixels_per_point;
             let max = egui::pos2(spot.right as f32, spot.bottom as f32) / pixels_per_point;
@@ -271,6 +291,31 @@ fn docked(hwnd: isize, pixels_per_point: f32) -> Vec<Docked> {
     // The same order every run, for egui.
     docks.sort_by_key(|d| Dock::ALL.iter().position(|&a| a == d.dock));
     docks
+}
+
+/// The member list moved down to make room for the member counts, in
+/// client pixels: only while the counts are known and no menu is open,
+/// which the app would draw over the list where it falls.
+fn member_shift(hwnd: isize, pixels_per_point: f32) -> Option<Shift> {
+    let known = crate::link::with(|history, connected| connected && history.stats.is_some());
+    if known != Some(true) || crate::anchor::menu_open(hwnd) {
+        return None;
+    }
+    let found = crate::anchor::found(hwnd).remove(&Dock::MemberStats)?;
+    let mut origin = POINT::default();
+    // SAFETY: a plain call with a valid in/out pointer; a stale handle fails.
+    if !unsafe { ClientToScreen(HWND(hwnd as _), &mut origin) }.as_bool() {
+        return None;
+    }
+    let found = found.offset(-origin.x, -origin.y);
+    let (height, inset) = Dock::MemberStats.size_and_gap();
+    let by = (height * pixels_per_point).round() as i32;
+    let inset = (inset * pixels_per_point).round() as i32;
+    shifted_strip(&found, by, inset)?;
+    Some(Shift {
+        area: found.anchor,
+        by,
+    })
 }
 
 /// The pencil by each edited message's "(edited)" label, in points.
@@ -564,6 +609,13 @@ fn create_target(swap_chain: *mut c_void, layer: bool) -> Result<Target> {
                 .ok()
         })
         .flatten();
+    let shift = layer
+        .then(|| {
+            ShiftPass::new(&device)
+                .inspect_err(|e| log!("couldn't set up moving the member list: {e}"))
+                .ok()
+        })
+        .flatten();
     // SAFETY: a plain COM call on the app's live swap chain.
     let premultiplied = unsafe {
         swap_chain
@@ -582,6 +634,7 @@ fn create_target(swap_chain: *mut c_void, layer: bool) -> Result<Target> {
         unmatched_logged: false,
         layer,
         tint,
+        shift,
     })
 }
 

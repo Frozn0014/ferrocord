@@ -125,6 +125,10 @@ pub enum Dock {
     /// it. Sits inside the right end of the message box, by the app's own
     /// buttons (gift, GIF, emoji).
     Typing,
+    /// How many of the server's members are online, in all, and in voice.
+    /// Not a button: a row across the top of the member list, which is
+    /// drawn again lower down to make room for it (see [`Shift`]).
+    MemberStats,
 }
 
 /// How a dock is put next to its anchor.
@@ -136,6 +140,8 @@ pub enum Place {
     MenuRow,
     /// Inside the anchor's right end: [`inside_right`].
     InsideRight,
+    /// Across the anchor's top, which moves down: [`shifted_strip`].
+    Shifted,
 }
 
 /// What the overlay recolours a message's text to.
@@ -160,21 +166,25 @@ pub enum Locate {
     MessageActions,
     /// The menu a right-click on a message opens.
     ContextMenu,
+    /// The member list, which has no `AutomationId`.
+    MemberList,
 }
 
 impl Dock {
-    pub const ALL: [Dock; 5] = [
+    pub const ALL: [Dock; 6] = [
         Dock::Menu,
         Dock::Messages,
         Dock::Clear,
         Dock::MenuClear,
         Dock::Typing,
+        Dock::MemberStats,
     ];
 
     pub fn place(self) -> Place {
         match self {
             Dock::MenuClear => Place::MenuRow,
             Dock::Typing => Place::InsideRight,
+            Dock::MemberStats => Place::Shifted,
             Dock::Menu | Dock::Messages | Dock::Clear => Place::Beside,
         }
     }
@@ -189,6 +199,7 @@ impl Dock {
             Dock::MenuClear => Locate::ContextMenu,
             // The message box.
             Dock::Typing => Locate::Id("chat-composer"),
+            Dock::MemberStats => Locate::MemberList,
         }
     }
 
@@ -198,7 +209,8 @@ impl Dock {
     /// toolbar is 34 tall; the button is a square as tall, just left of it.
     /// For the menu row it's the row's height: one 36-point item with the
     /// menu's 8 points of padding around it.
-    /// In the message box it matches the 32-point buttons there.
+    /// In the message box it matches the 32-point buttons there. The member
+    /// counts take a 34-point strip, centred, at least 16 in from each side.
     pub fn size_and_gap(self) -> (f32, f32) {
         match self {
             Dock::Menu => (24.0, 12.0),
@@ -206,6 +218,7 @@ impl Dock {
             Dock::Clear => (34.0, 4.0),
             Dock::MenuClear => (52.0, 4.0),
             Dock::Typing => (32.0, 4.0),
+            Dock::MemberStats => (34.0, 16.0),
         }
     }
 }
@@ -349,6 +362,40 @@ pub fn ghost_areas(contents: &[Rect], list: Option<Rect>, toolbars: &[Rect]) -> 
     areas
 }
 
+/// A part of the app drawn again `by` pixels lower (`shift`), opening a gap
+/// at its top for the overlay: the member list, moved down to make room
+/// for the member counts. The part's bottom `by` pixels are pushed out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shift {
+    /// Where the app drew the part, in client pixels.
+    pub area: Rect,
+    pub by: i32,
+}
+
+impl Shift {
+    /// Where the app drew what's shown at `x`, `y` (client pixels), for
+    /// the app's pointer input: moved up inside the part, kept below its
+    /// top (the gap is the overlay's, but a drag can cross it). `None`
+    /// outside the part, where nothing moved.
+    pub fn app_point(self, x: i32, y: i32) -> Option<(i32, i32)> {
+        let a = &self.area;
+        (a.left <= x && x < a.right && a.top <= y && y < a.bottom)
+            .then(|| (x, (y - self.by).max(a.top)))
+    }
+}
+
+/// Where [`Dock::MemberStats`] goes when the member list is moved down to
+/// make room: the gap, a `height` strip across the list's whole top, so the
+/// overlay has the pointer there; its text goes `inset` in. `None` for a
+/// list too small to give up the room, or to hold the text.
+pub fn shifted_strip(found: &Found, height: i32, inset: i32) -> Option<Rect> {
+    let anchor = found.anchor;
+    (anchor.width() > 4 * inset && anchor.height() > 4 * height).then(|| Rect {
+        bottom: anchor.top + height,
+        ..anchor
+    })
+}
+
 /// One dock's control as UI Automation last saw it, in screen pixels.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Found {
@@ -431,6 +478,48 @@ mod tests {
             ..found
         };
         assert_eq!(inside_right(&squeezed, 32, 4), None);
+    }
+
+    #[test]
+    fn member_stats_take_a_strip_across_the_moved_list() {
+        // The member list from a dump.
+        let list = Rect::new(2296, 82, 264, 1310);
+        let found = |anchor| Found {
+            anchor,
+            obstacles: Vec::new(),
+            bounds: anchor,
+        };
+        assert_eq!(
+            shifted_strip(&found(list), 28, 16),
+            Some(Rect::new(2296, 82, 264, 28))
+        );
+        // Too short to give up the room, or too narrow.
+        assert_eq!(
+            shifted_strip(&found(Rect::new(0, 0, 264, 100)), 28, 16),
+            None
+        );
+        assert_eq!(
+            shifted_strip(&found(Rect::new(0, 0, 60, 900)), 28, 16),
+            None
+        );
+    }
+
+    #[test]
+    fn pointer_input_follows_the_moved_list() {
+        let shift = Shift {
+            area: Rect::new(100, 50, 200, 400),
+            by: 28,
+        };
+        // A member drawn at y 130 is where the app drew it, at 102.
+        assert_eq!(shift.app_point(150, 130), Some((150, 102)));
+        // In the gap: held to the list's top, for a drag that crosses it.
+        assert_eq!(shift.app_point(150, 60), Some((150, 50)));
+        // The last pixel row inside, and outside on each side.
+        assert_eq!(shift.app_point(299, 449), Some((299, 421)));
+        assert_eq!(shift.app_point(300, 130), None);
+        assert_eq!(shift.app_point(99, 130), None);
+        assert_eq!(shift.app_point(150, 450), None);
+        assert_eq!(shift.app_point(150, 49), None);
     }
 
     #[test]

@@ -16,7 +16,7 @@ pub const PIPE_NAME: &str = r"\\.\pipe\ferrocord-ui";
 
 /// Bumped on a change one side can't read from the other. A side that gets a
 /// hello with another version closes the link.
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 
 /// Longest line either side accepts, so a broken peer can't make the other
 /// buffer without end. A backlog of a thousand long messages fits.
@@ -33,6 +33,13 @@ pub enum ToProxy {
     /// were deleted after all.
     ClearGhosts {
         message_ids: Vec<String>,
+    },
+    /// The channel on screen, as the overlay reads it from the app. Phoenix
+    /// shows a channel it has cached without asking Discord for anything,
+    /// so the proxy can't always tell. It answers with
+    /// [`ToUi::Channel`], even when it already knew.
+    Viewing {
+        channel_id: String,
     },
 }
 
@@ -53,6 +60,9 @@ pub enum ToUi {
         ghosts: Vec<Ghost>,
         #[serde(default)]
         keywords: Vec<KeywordHit>,
+        /// The member counts of the server you're in, if you're in one.
+        #[serde(default)]
+        stats: Option<GuildStats>,
     },
     /// A message was deleted or edited.
     Logged {
@@ -74,6 +84,23 @@ pub enum ToUi {
     Keyword {
         hit: KeywordHit,
     },
+    /// The member counts of the server you're in changed, or you moved to
+    /// another server. `None`: you're not in a server.
+    Stats {
+        stats: Option<GuildStats>,
+    },
+}
+
+/// How many members the server you're in has: online, in all, and in a
+/// voice channel. The overlay shows them at the top of the member list.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct GuildStats {
+    pub guild_id: String,
+    /// `None` until Discord has sent the member list.
+    pub online: Option<u64>,
+    /// `None` until Discord has said.
+    pub members: Option<u64>,
+    pub voice: u64,
 }
 
 /// A deleted message that ReviveDeleted keeps on screen. The overlay draws
@@ -163,6 +190,7 @@ mod tests {
                     message_id: "4".into(),
                     keyword: "rust".into(),
                 }],
+                stats: None,
             },
             ToUi::Logged { entry },
             ToUi::Channel {
@@ -187,13 +215,21 @@ mod tests {
                     keyword: "rust".into(),
                 },
             },
+            ToUi::Stats {
+                stats: Some(GuildStats {
+                    guild_id: "100".into(),
+                    online: Some(12_513),
+                    members: None,
+                    voice: 5,
+                }),
+            },
         ] {
             let line = encode(&message).unwrap();
             assert_eq!(line.matches('\n').count(), 1, "{line}");
             assert_eq!(decode::<ToUi>(&line).unwrap(), message);
         }
         let hello = encode(&ToProxy::Hello { version: VERSION }).unwrap();
-        assert_eq!(hello, "{\"type\":\"hello\",\"version\":4}\n");
+        assert_eq!(hello, "{\"type\":\"hello\",\"version\":5}\n");
         let clear = encode(&ToProxy::ClearGhosts {
             message_ids: vec!["3".into()],
         })
@@ -202,6 +238,11 @@ mod tests {
             decode::<ToProxy>(&clear).unwrap(),
             ToProxy::ClearGhosts { message_ids } if message_ids == ["3"]
         ));
+        let viewing = encode(&ToProxy::Viewing {
+            channel_id: "1".into(),
+        })
+        .unwrap();
+        assert_eq!(viewing, "{\"type\":\"viewing\",\"channel_id\":\"1\"}\n");
     }
 
     #[test]

@@ -7,7 +7,7 @@
 
 use std::collections::VecDeque;
 
-use ferrocord_core::link::{Change, Channel, Ghost, KeywordHit, Logged, ToUi};
+use ferrocord_core::link::{Change, Channel, Ghost, GuildStats, KeywordHit, Logged, ToUi};
 
 /// Keep at most this many, like the proxy.
 const CAP: usize = 1000;
@@ -22,6 +22,8 @@ pub struct History {
     ghosts: VecDeque<Ghost>,
     /// Messages with your keywords, oldest first.
     keywords: VecDeque<KeywordHit>,
+    /// The member counts of the server you're in.
+    pub stats: Option<GuildStats>,
 }
 
 /// Which messages the panel lists.
@@ -41,6 +43,7 @@ impl History {
             channel: None,
             ghosts: VecDeque::new(),
             keywords: VecDeque::new(),
+            stats: None,
         }
     }
 
@@ -52,11 +55,13 @@ impl History {
                 channel,
                 ghosts,
                 keywords,
+                stats,
             } => {
                 self.entries = entries.into();
                 self.channel = channel;
                 self.ghosts = ghosts.into();
                 self.keywords = keywords.into();
+                self.stats = stats;
                 self.trim();
             }
             ToUi::Logged { entry } => {
@@ -75,6 +80,7 @@ impl History {
                 self.keywords.push_back(hit);
                 self.trim();
             }
+            ToUi::Stats { stats } => self.stats = stats,
         }
     }
 
@@ -219,6 +225,7 @@ mod tests {
             channel: None,
             ghosts: Vec::new(),
             keywords: Vec::new(),
+            stats: None,
         });
         h.apply(ToUi::Logged {
             entry: entry("1", "c"),
@@ -259,6 +266,7 @@ mod tests {
                 message_id: "x".into(),
             }],
             keywords: Vec::new(),
+            stats: None,
         });
         assert_eq!(ids(h.select(&Filter::All)), ["x"]);
         // Ghosts come and go with their own messages.

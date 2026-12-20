@@ -418,7 +418,13 @@ unsafe extern "system" fn window_proc(
     }
     let result = match handled.result {
         Some(result) => result,
-        None => call_original(hwnd, original, msg, wparam, lparam),
+        None => call_original(
+            hwnd,
+            original,
+            msg,
+            wparam,
+            handled.lparam.unwrap_or(lparam),
+        ),
     };
     if current().is_none() {
         let _ = guarded("deferred repaint", run_deferred_repaints);

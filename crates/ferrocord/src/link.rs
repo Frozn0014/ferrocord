@@ -6,12 +6,12 @@
 //! server reads it. There's one per process, [`client`], like the gateway's
 //! `SEEN_READY`.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use ferrocord_core::link::{Change, Channel, Ghost, KeywordHit, Logged, ToUi};
+use ferrocord_core::link::{Change, Channel, Ghost, GuildStats, KeywordHit, Logged, ToUi};
 use parking_lot::Mutex;
 use serde_json::Value;
 use tokio::sync::broadcast;
@@ -50,6 +50,24 @@ struct Inner {
     channels: HashMap<String, String>,
     /// Guild names by guild id.
     guilds: HashMap<String, String>,
+    /// The guild each guild channel and thread is in, by channel id.
+    channel_guilds: HashMap<String, String>,
+    /// Member counts by guild id.
+    counts: HashMap<String, Counts>,
+    /// The counts last sent for the guild you're in, so an unchanged one
+    /// isn't sent again.
+    sent_stats: Option<GuildStats>,
+}
+
+/// What the proxy knows of a guild's members.
+#[derive(Default)]
+struct Counts {
+    /// From the member list Discord sends while it's on screen.
+    online: Option<u64>,
+    /// From the guild object, kept up to date by joins and leaves.
+    members: Option<u64>,
+    /// The users in one of its voice channels.
+    voice: HashSet<String>,
 }
 
 impl ClientState {
@@ -126,12 +144,83 @@ impl ClientState {
         let channel = Some(inner.channel(id));
         // No overlay connected is not an error.
         let _ = self.updates.send(ToUi::Channel { channel });
+        self.push_stats(&mut inner);
+    }
+
+    /// The overlay read the channel on screen from the app. Always answered
+    /// with the channel, which the asking connection waits for.
+    pub fn viewing(&self, channel_id: &str) {
+        if !is_snowflake(channel_id) {
+            return;
+        }
+        let mut inner = self.inner.lock();
+        inner.current = Some(channel_id.to_owned());
+        let channel = Some(inner.channel(channel_id));
+        let _ = self.updates.send(ToUi::Channel { channel });
+        self.push_stats(&mut inner);
+    }
+
+    /// Sends the counts of the guild you're in, if they changed.
+    fn push_stats(&self, inner: &mut Inner) {
+        let stats = inner.stats();
+        if stats != inner.sent_stats {
+            inner.sent_stats = stats.clone();
+            let _ = self.updates.send(ToUi::Stats { stats });
+        }
     }
 
     /// A gateway dispatch from Discord, before any plugin sees it: learns the
-    /// names of channels.
+    /// names of channels and the guilds' member counts.
     pub fn on_gateway_event(&self, event: &str, data: &Value) {
         let mut inner = self.inner.lock();
+        match event {
+            "GUILD_MEMBER_LIST_UPDATE" => {
+                let Some(guild) = str_field(data, "guild_id") else {
+                    return;
+                };
+                let counts = inner.counts.entry(guild.to_owned()).or_default();
+                if let Some(online) = data.get("online_count").and_then(Value::as_u64) {
+                    counts.online = Some(online);
+                }
+                // A channel only some can see has a list of its own, which
+                // counts only them; the one everybody sees counts them all.
+                if let Some(members) = data.get("member_count").and_then(Value::as_u64)
+                    && (str_field(data, "id") == Some("everyone") || counts.members.is_none())
+                {
+                    counts.members = Some(members);
+                }
+            }
+            "GUILD_MEMBER_ADD" | "GUILD_MEMBER_REMOVE" => {
+                let Some(guild) = str_field(data, "guild_id") else {
+                    return;
+                };
+                if let Some(members) = inner.counts.get_mut(guild).and_then(|c| c.members.as_mut())
+                {
+                    *members = if event == "GUILD_MEMBER_ADD" {
+                        members.saturating_add(1)
+                    } else {
+                        members.saturating_sub(1)
+                    };
+                }
+            }
+            "VOICE_STATE_UPDATE" => {
+                let Some(guild) = str_field(data, "guild_id") else {
+                    return;
+                };
+                let counts = inner.counts.entry(guild.to_owned()).or_default();
+                voice_state(&mut counts.voice, data);
+            }
+            // Phoenix sends voice states in batches too.
+            "VOICE_STATE_UPDATE_BATCH" => {
+                for state in array(data, "voice_states") {
+                    if let Some(guild) = str_field(state, "guild_id") {
+                        let counts = inner.counts.entry(guild.to_owned()).or_default();
+                        voice_state(&mut counts.voice, state);
+                    }
+                }
+            }
+            _ => {}
+        }
         match event {
             "READY" => {
                 let users: HashMap<&str, &str> = array(data, "users")
@@ -144,16 +233,58 @@ impl ClientState {
                     inner.learn_private(channel, &users);
                 }
             }
-            "GUILD_CREATE" | "GUILD_UPDATE" => inner.learn_guild(data),
+            // Phoenix's READY has guilds without their channels; it sends
+            // INITIAL_GUILD, and GUILD_CREATE or CHANNEL_INFO when you open
+            // one.
+            "GUILD_CREATE" | "GUILD_UPDATE" | "INITIAL_GUILD" => inner.learn_guild(data),
+            "CHANNEL_INFO" => {
+                if let Some(guild) = str_field(data, "guild_id") {
+                    let suffix = inner.guilds.get(guild).cloned();
+                    for channel in array(data, "channels") {
+                        inner.learn_guild_channel(channel, Some(guild), suffix.as_deref());
+                    }
+                }
+            }
+            // These say which guild a channel is in, for one whose guild
+            // the proxy hasn't seen with its channels.
+            "MESSAGE_CREATE" | "TYPING_START" => {
+                if let (Some(channel), Some(guild)) =
+                    (str_field(data, "channel_id"), str_field(data, "guild_id"))
+                    && !inner.channel_guilds.contains_key(channel)
+                {
+                    inner
+                        .channel_guilds
+                        .insert(channel.to_owned(), guild.to_owned());
+                }
+            }
             "CHANNEL_CREATE" | "CHANNEL_UPDATE" | "THREAD_CREATE" | "THREAD_UPDATE" => {
                 if data.get("guild_id").is_some() {
                     let guild = inner.guild_suffix(data);
-                    inner.learn_guild_channel(data, guild.as_deref());
+                    inner.learn_guild_channel(data, None, guild.as_deref());
                 } else {
                     inner.learn_private(data, &HashMap::new());
                 }
             }
             _ => {}
+        }
+        if matches!(
+            event,
+            "READY"
+                | "GUILD_CREATE"
+                | "GUILD_UPDATE"
+                | "INITIAL_GUILD"
+                | "CHANNEL_INFO"
+                | "CHANNEL_CREATE"
+                | "THREAD_CREATE"
+                | "MESSAGE_CREATE"
+                | "TYPING_START"
+                | "GUILD_MEMBER_LIST_UPDATE"
+                | "GUILD_MEMBER_ADD"
+                | "GUILD_MEMBER_REMOVE"
+                | "VOICE_STATE_UPDATE"
+                | "VOICE_STATE_UPDATE_BATCH"
+        ) {
+            self.push_stats(&mut inner);
         }
     }
 
@@ -213,20 +344,53 @@ impl Inner {
             channel: self.current.as_deref().map(|id| self.channel(id)),
             ghosts: self.ghosts.iter().cloned().collect(),
             keywords: self.keywords.iter().cloned().collect(),
+            stats: self.stats(),
         }
+    }
+
+    /// The counts of the guild the channel you're on is in. `None` outside
+    /// guilds, and in channels the proxy hasn't seen a guild for.
+    fn stats(&self) -> Option<GuildStats> {
+        let channel = self.current.as_deref()?;
+        let guild = self.channel_guilds.get(channel)?;
+        let counts = self.counts.get(guild);
+        Some(GuildStats {
+            guild_id: guild.clone(),
+            online: counts.and_then(|c| c.online),
+            members: counts.and_then(|c| c.members),
+            voice: counts.map_or(0, |c| c.voice.len() as u64),
+        })
     }
 
     /// A guild object, from READY or GUILD_CREATE. Phoenix's READY may keep
     /// the guild's own fields under `properties`.
     fn learn_guild(&mut self, guild: &Value) {
-        let name = str_field(guild, "name")
-            .or_else(|| guild.get("properties").and_then(|p| str_field(p, "name")));
-        if let (Some(id), Some(name)) = (str_field(guild, "id"), name) {
+        let field = |name: &str| {
+            guild
+                .get(name)
+                .or_else(|| guild.get("properties").and_then(|p| p.get(name)))
+        };
+        let name = field("name").and_then(Value::as_str);
+        let id = str_field(guild, "id");
+        if let (Some(id), Some(name)) = (id, name) {
             self.guilds.insert(id.to_owned(), name.to_owned());
+        }
+        if let Some(id) = id {
+            let counts = self.counts.entry(id.to_owned()).or_default();
+            if let Some(members) = field("member_count").and_then(Value::as_u64) {
+                counts.members = Some(members);
+            }
+            // GUILD_UPDATE carries no voice states; the others carry them all.
+            if let Some(states) = guild.get("voice_states").and_then(Value::as_array) {
+                counts.voice.clear();
+                for state in states {
+                    voice_state(&mut counts.voice, state);
+                }
+            }
         }
         let suffix = name.map(str::to_owned);
         for channel in array(guild, "channels").chain(array(guild, "threads")) {
-            self.learn_guild_channel(channel, suffix.as_deref());
+            self.learn_guild_channel(channel, id, suffix.as_deref());
         }
     }
 
@@ -236,8 +400,22 @@ impl Inner {
         self.guilds.get(guild).cloned()
     }
 
-    fn learn_guild_channel(&mut self, channel: &Value, guild: Option<&str>) {
-        let (Some(id), Some(name)) = (str_field(channel, "id"), str_field(channel, "name")) else {
+    /// A channel or thread in the guild with id `guild_id` (else the one it
+    /// names) and name `guild`.
+    fn learn_guild_channel(
+        &mut self,
+        channel: &Value,
+        guild_id: Option<&str>,
+        guild: Option<&str>,
+    ) {
+        let Some(id) = str_field(channel, "id") else {
+            return;
+        };
+        if let Some(guild_id) = guild_id.or_else(|| str_field(channel, "guild_id")) {
+            self.channel_guilds
+                .insert(id.to_owned(), guild_id.to_owned());
+        }
+        let Some(name) = str_field(channel, "name") else {
             return;
         };
         let shown = match guild {
@@ -287,6 +465,25 @@ fn viewed_channel<'a>(method: &str, path: &'a str) -> Option<&'a str> {
         _ => false,
     };
     viewing.then_some(id)
+}
+
+/// Applies one voice state to the users in a guild's voice channels: in one
+/// when it names a channel, out when its channel is null.
+fn voice_state(voice: &mut HashSet<String>, state: &Value) {
+    let user = str_field(state, "user_id").or_else(|| {
+        state
+            .get("member")
+            .and_then(|m| m.get("user"))
+            .and_then(|u| str_field(u, "id"))
+    });
+    let Some(user) = user else {
+        return;
+    };
+    if str_field(state, "channel_id").is_some() {
+        voice.insert(user.to_owned());
+    } else {
+        voice.remove(user);
+    }
 }
 
 fn is_snowflake(s: &str) -> bool {
@@ -397,7 +594,9 @@ pub mod pipe {
                     "overlay speaks version {version}, the proxy {VERSION}"
                 )));
             }
-            Ok(ToProxy::ClearGhosts { .. }) => return Err(std::io::Error::other("no hello")),
+            Ok(ToProxy::ClearGhosts { .. } | ToProxy::Viewing { .. }) => {
+                return Err(std::io::Error::other("no hello"));
+            }
             Err(e) => return Err(std::io::Error::other(format!("bad hello: {e}"))),
         }
         tracing::info!("overlay connected");
@@ -435,6 +634,7 @@ pub mod pipe {
                         tracing::info!("overlay cleared {} ghost(s)", ghosts.len());
                         crate::gateway::delete_ghosts(&ghosts);
                     }
+                    Some(Ok(ToProxy::Viewing { channel_id })) => state.viewing(&channel_id),
                     Some(Ok(ToProxy::Hello { .. })) => {}
                 },
                 update = updates.recv() => match update {
@@ -820,6 +1020,83 @@ mod tests {
             })
         );
         assert!(!state.overlay_connected());
+    }
+
+    #[test]
+    fn member_counts_follow_the_guild_you_are_in() {
+        let state = ClientState::new();
+        let mut updates = state.updates.subscribe();
+        state.on_gateway_event(
+            "READY",
+            &json!({
+                "guilds": [{
+                    "id": "100",
+                    "properties": {"name": "Rust"},
+                    "member_count": 50,
+                    "channels": [{"id": "1", "name": "general"}],
+                    "voice_states": [
+                        {"user_id": "7", "channel_id": "3"},
+                        {"user_id": "8", "channel_id": "3"},
+                    ],
+                }],
+            }),
+        );
+        // Not in the guild yet: nothing to show.
+        assert!(updates.try_recv().is_err());
+        state.on_request("GET", "/api/v9/channels/1/messages");
+        let stats = |online, members, voice| {
+            Some(ToUi::Stats {
+                stats: Some(GuildStats {
+                    guild_id: "100".into(),
+                    online,
+                    members,
+                    voice,
+                }),
+            })
+        };
+        assert!(matches!(updates.try_recv(), Ok(ToUi::Channel { .. })));
+        assert_eq!(updates.try_recv().ok(), stats(None, Some(50), 2));
+        state.on_gateway_event(
+            "GUILD_MEMBER_LIST_UPDATE",
+            &json!({"guild_id": "100", "id": "everyone", "online_count": 12, "member_count": 51}),
+        );
+        assert_eq!(updates.try_recv().ok(), stats(Some(12), Some(51), 2));
+        // A list for a private channel counts only who can see it.
+        state.on_gateway_event(
+            "GUILD_MEMBER_LIST_UPDATE",
+            &json!({"guild_id": "100", "id": "123", "online_count": 3, "member_count": 4}),
+        );
+        assert_eq!(updates.try_recv().ok(), stats(Some(3), Some(51), 2));
+        state.on_gateway_event("GUILD_MEMBER_REMOVE", &json!({"guild_id": "100"}));
+        assert_eq!(updates.try_recv().ok(), stats(Some(3), Some(50), 2));
+        state.on_gateway_event(
+            "VOICE_STATE_UPDATE",
+            &json!({"guild_id": "100", "user_id": "7", "channel_id": null}),
+        );
+        assert_eq!(updates.try_recv().ok(), stats(Some(3), Some(50), 1));
+        // Unchanged counts aren't sent again.
+        state.on_gateway_event(
+            "VOICE_STATE_UPDATE",
+            &json!({"guild_id": "100", "user_id": "8", "channel_id": "4"}),
+        );
+        assert!(updates.try_recv().is_err());
+        // A DM is in no guild.
+        state.on_request("GET", "/api/v9/channels/2/messages");
+        assert!(matches!(updates.try_recv(), Ok(ToUi::Channel { .. })));
+        assert_eq!(updates.try_recv().ok(), Some(ToUi::Stats { stats: None }));
+        // Back to a cached channel: no request, but the overlay says so.
+        state.viewing("1");
+        assert!(matches!(
+            updates.try_recv(),
+            Ok(ToUi::Channel { channel: Some(c) }) if c.id == "1"
+        ));
+        assert_eq!(updates.try_recv().ok(), stats(Some(3), Some(50), 1));
+        // Answered even when nothing changed, and junk is ignored.
+        state.viewing("1");
+        assert!(matches!(updates.try_recv(), Ok(ToUi::Channel { .. })));
+        assert!(updates.try_recv().is_err());
+        state.viewing("@me");
+        assert!(updates.try_recv().is_err());
     }
 
     #[test]

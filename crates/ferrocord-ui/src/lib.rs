@@ -23,6 +23,7 @@
 mod anchor;
 mod config;
 mod dock;
+mod font;
 #[cfg(windows)]
 mod guard;
 #[cfg(windows)]
@@ -49,6 +50,8 @@ mod recolor;
 #[cfg(windows)]
 mod render;
 mod routing;
+#[cfg(windows)]
+mod shift;
 mod theme;
 #[cfg(windows)]
 mod tint;
@@ -82,6 +85,7 @@ mod entry {
             crate::link::start();
             crate::recolor::start();
             crate::anchor::start();
+            crate::font::load();
         }
         BOOL(1)
     }

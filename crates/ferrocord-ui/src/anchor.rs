@@ -58,6 +58,10 @@ const MARKS_LOOKED_FOR: usize = 200;
 /// More). shortcut: it's the English name, and names are translated; find
 /// the toolbar by its place in the message instead if that matters.
 const MESSAGE_ACTIONS: &str = "Message Actions";
+/// The name Phoenix gives the member list, which has no `AutomationId`.
+/// shortcut: English, like [`MESSAGE_ACTIONS`]; the group around it is
+/// "Members list for <channel>", if a translation needs telling apart.
+const MEMBERS: &str = "Members";
 
 type Docks = HashMap<Dock, Found>;
 
@@ -87,6 +91,8 @@ struct State {
     /// The deleted message kept on screen that the last right-click was on,
     /// so the menu it opens gets a row that clears it.
     menu_ghost: Option<String>,
+    /// The windows with a menu open, as last seen.
+    menus: BTreeMap<isize, bool>,
 }
 
 static STATE: Mutex<State> = Mutex::new(State {
@@ -94,7 +100,17 @@ static STATE: Mutex<State> = Mutex::new(State {
     found: BTreeMap::new(),
     seen: BTreeMap::new(),
     menu_ghost: None,
+    menus: BTreeMap::new(),
 });
+
+/// Whether the window had a menu open (a right-click's, say) at the last
+/// look. The app draws menus where they fall, so the member list isn't
+/// moved while one is open, or a menu over it would be moved too.
+pub fn menu_open(hwnd: isize) -> bool {
+    STATE
+        .lock()
+        .is_ok_and(|s| s.menus.get(&hwnd).copied().unwrap_or(false))
+}
 
 /// What one look found in a window.
 struct Look {
@@ -102,6 +118,8 @@ struct Look {
     /// `None` while a menu is open, when the tree shows only the menu and
     /// what was last seen still holds.
     seen: Option<Seen>,
+    /// The channel whose messages are on screen, if any are.
+    channel: Option<String>,
 }
 
 /// Called when the app's window got a right-click at `x`, `y` (screen
@@ -190,6 +208,7 @@ pub fn forget(hwnd: isize) {
     if let Ok(mut state) = STATE.lock() {
         state.found.remove(&hwnd);
         state.seen.remove(&hwnd);
+        state.menus.remove(&hwnd);
     }
 }
 
@@ -243,7 +262,11 @@ fn wait() {
 /// If it changed, the window redraws the overlay.
 fn look(client: &Client, hwnd: isize) {
     let menu_for_ghost = STATE.lock().is_ok_and(|s| s.menu_ghost.is_some());
-    let Look { docks, seen } = match client.find(hwnd, menu_for_ghost) {
+    let Look {
+        docks,
+        seen,
+        channel,
+    } = match client.find(hwnd, menu_for_ghost) {
         Ok(found) => found,
         Err(e) => {
             // The window may be closing, or its tree not built yet.
@@ -254,13 +277,19 @@ fn look(client: &Client, hwnd: isize) {
             Look {
                 docks: Docks::new(),
                 seen: Some(Seen::default()),
+                channel: None,
             }
         }
     };
+    if let Some(channel) = channel {
+        crate::link::viewing(&channel);
+    }
     let changed = STATE.lock().is_ok_and(|mut state| {
-        let mut seen_changed = false;
+        // `seen` is held back while a menu is open.
+        let menu = seen.is_none();
+        let mut seen_changed = state.menus.insert(hwnd, menu).unwrap_or(false) != menu;
         if let Some(seen) = seen {
-            seen_changed = state
+            seen_changed |= state
                 .seen
                 .get(&hwnd)
                 .map_or(seen != Seen::default(), |s| *s != seen);
@@ -325,6 +354,10 @@ struct Client {
     actions: IUIAutomationCondition,
     /// Matches an open menu, such as the one a right-click opens.
     menu: IUIAutomationCondition,
+    /// Matches the member list.
+    members: IUIAutomationCondition,
+    /// Matches any list, the messages' among them.
+    lists: IUIAutomationCondition,
     /// Matches the elements of the messages the overlay marks (see
     /// [`Client::marked`]), made again only when which ones changes.
     marks: RefCell<Option<(Vec<String>, IUIAutomationCondition)>>,
@@ -348,6 +381,20 @@ fn message_id(automation_id: &str) -> Option<&str> {
         .rsplit_once('-')
         .map(|(_, message)| message)
 }
+
+/// The channel id in the `AutomationId` Phoenix gives a whole message,
+/// `chat-messages-<channel>-<message>`.
+fn channel_id(automation_id: &str) -> Option<&str> {
+    automation_id
+        .strip_prefix("chat-messages-")?
+        .rsplit_once('-')
+        .map(|(channel, _)| channel)
+        .filter(|c| !c.is_empty() && c.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// How many rows from the bottom of a list to try for a message: the last
+/// may be a divider or the typing line.
+const ROWS_TRIED: usize = 4;
 
 /// The messages to look for, each list newest first.
 #[derive(Default)]
@@ -443,7 +490,10 @@ impl Client {
                 .into_iter()
                 .filter_map(|dock| match dock.locate() {
                     Locate::Id(id) => Some(by_id(id).map(|c| (dock, c))),
-                    Locate::TitleBar | Locate::MessageActions | Locate::ContextMenu => None,
+                    Locate::TitleBar
+                    | Locate::MessageActions
+                    | Locate::ContextMenu
+                    | Locate::MemberList => None,
                 })
                 .collect::<Result<_>>()?;
             let menu = uia.CreatePropertyCondition(
@@ -457,6 +507,17 @@ impl Client {
                     &VARIANT::from(UIA_GroupControlTypeId.0),
                 )?,
             )?;
+            let members = uia.CreateAndCondition(
+                &uia.CreatePropertyCondition(UIA_NamePropertyId, &VARIANT::from(MEMBERS))?,
+                &uia.CreatePropertyCondition(
+                    UIA_ControlTypePropertyId,
+                    &VARIANT::from(UIA_ListControlTypeId.0),
+                )?,
+            )?;
+            let lists = uia.CreatePropertyCondition(
+                UIA_ControlTypePropertyId,
+                &VARIANT::from(UIA_ListControlTypeId.0),
+            )?;
             log!("UI Automation client ready");
             Ok(Client {
                 uia,
@@ -466,6 +527,8 @@ impl Client {
                 conditions,
                 actions,
                 menu,
+                members,
+                lists,
                 marks: RefCell::new(None),
             })
         }
@@ -515,6 +578,10 @@ impl Client {
                     }
                 }
             }
+            // Not worth losing the other docks over.
+            if let Ok(Some(found)) = self.member_list(&root) {
+                docks.insert(Dock::MemberStats, found);
+            }
             // While a menu is open the tree holds only it: the messages are
             // gone from it, but not from the screen.
             if let Ok(menu) =
@@ -546,7 +613,11 @@ impl Client {
                         },
                     );
                 }
-                return Ok(Look { docks, seen: None });
+                return Ok(Look {
+                    docks,
+                    seen: None,
+                    channel: None,
+                });
             }
             // The toolbars over messages, each with its message's bounds, and
             // those over deleted messages kept on screen apart: the Clear
@@ -647,6 +718,7 @@ impl Client {
             Ok(Look {
                 docks,
                 seen: Some(seen),
+                channel: self.channel_on_screen(&root, &walker).ok().flatten(),
             })
         }
     }
@@ -742,6 +814,57 @@ impl Client {
         }
     }
 
+    /// The channel whose messages are on screen, from the `AutomationId` of
+    /// one of the last messages in the window's lists. The message list has
+    /// no `AutomationId` of its own; its rows hold the messages.
+    fn channel_on_screen(
+        &self,
+        root: &IUIAutomationElement,
+        walker: &IUIAutomationTreeWalker,
+    ) -> Result<Option<String>> {
+        // SAFETY: plain COM calls; a stale element fails with an error.
+        unsafe {
+            let Ok(lists) = root.FindAllBuildCache(TreeScope_Descendants, &self.lists, &self.cache)
+            else {
+                return Ok(None);
+            };
+            for i in 0..lists.Length()? {
+                let mut row =
+                    walker.GetLastChildElementBuildCache(&lists.GetElement(i)?, &self.cache);
+                for _ in 0..ROWS_TRIED {
+                    let Ok(this) = row else { break };
+                    if let Ok(message) = walker.GetFirstChildElementBuildCache(&this, &self.cache)
+                        && let Ok(id) = message.CachedAutomationId()
+                        && let Some(channel) = channel_id(&String::from_utf16_lossy(&id))
+                    {
+                        return Ok(Some(channel.to_owned()));
+                    }
+                    row = walker.GetPreviousSiblingElementBuildCache(&this, &self.cache);
+                }
+            }
+            Ok(None)
+        }
+    }
+
+    /// The member list. `None` if there's none on screen.
+    fn member_list(&self, root: &IUIAutomationElement) -> Result<Option<Found>> {
+        // SAFETY: plain COM calls; a stale element fails with an error.
+        unsafe {
+            // Not found comes back as an error too.
+            let Ok(list) =
+                root.FindFirstBuildCache(TreeScope_Descendants, &self.members, &self.cache)
+            else {
+                return Ok(None);
+            };
+            let list = bounds(&list)?;
+            Ok((!list.is_tiny()).then(|| Found {
+                anchor: list,
+                obstacles: Vec::new(),
+                bounds: list,
+            }))
+        }
+    }
+
     /// The title bar's right-hand buttons, from the workspace pane's
     /// children. `None` if there's no workspace or no such buttons.
     fn title_bar(&self, root: &IUIAutomationElement) -> Result<Option<Found>> {
@@ -796,6 +919,12 @@ mod tests {
         );
         assert_eq!(message_id("message-content-1583934312183504939"), None);
         assert_eq!(message_id("chat-messages-"), None);
+        assert_eq!(
+            channel_id("chat-messages-1550649785743315065-1583934312183504939"),
+            Some("1550649785743315065")
+        );
+        assert_eq!(channel_id("message-content-1583934312183504939"), None);
+        assert_eq!(channel_id("chat-messages--1"), None);
     }
 
     #[test]
