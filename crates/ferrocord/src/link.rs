@@ -116,6 +116,7 @@ impl ClientState {
     /// Forgets the ghosts with these message ids and returns them, for the
     /// gateway to delete from the client's screen. The overlay always hears
     /// back, even when none were left, so it isn't left waiting.
+    #[cfg_attr(not(windows), allow(dead_code))] // the overlay link is Windows-only
     pub fn take_ghosts(&self, message_ids: &[String]) -> Vec<Ghost> {
         let mut inner = self.inner.lock();
         let (taken, kept): (Vec<Ghost>, Vec<Ghost>) = std::mem::take(&mut inner.ghosts)
@@ -149,6 +150,7 @@ impl ClientState {
 
     /// The overlay read the channel on screen from the app. Always answered
     /// with the channel, which the asking connection waits for.
+    #[cfg_attr(not(windows), allow(dead_code))] // the overlay link is Windows-only
     pub fn viewing(&self, channel_id: &str) {
         if !is_snowflake(channel_id) {
             return;
@@ -307,6 +309,7 @@ impl ClientState {
 
     /// Everything held now, and the updates that follow it, with nothing lost
     /// between the two.
+    #[cfg_attr(not(windows), allow(dead_code))] // the overlay link is Windows-only
     pub fn subscribe(&self) -> (ToUi, broadcast::Receiver<ToUi>) {
         let inner = self.inner.lock();
         let receiver = self.updates.subscribe();
@@ -314,6 +317,7 @@ impl ClientState {
     }
 
     /// Everything held now, for an overlay that fell behind.
+    #[cfg_attr(not(windows), allow(dead_code))] // the overlay link is Windows-only
     pub fn backlog(&self) -> ToUi {
         self.inner.lock().backlog()
     }
@@ -327,6 +331,7 @@ impl Inner {
         }
     }
 
+    #[cfg_attr(not(windows), allow(dead_code))] // the overlay link is Windows-only
     fn backlog(&self) -> ToUi {
         ToUi::Backlog {
             // Names learned after a message was logged fill in here.

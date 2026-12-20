@@ -135,6 +135,7 @@ fn injector() -> &'static tokio::sync::broadcast::Sender<Injected> {
 /// Takes ghosts (deleted messages ReviveDeleted kept on screen) off every
 /// client's screen, by telling it they were deleted. Sent to every connected
 /// client: one that doesn't have a message ignores its delete.
+#[cfg_attr(not(windows), allow(dead_code))] // the overlay link is Windows-only
 pub fn delete_ghosts(ghosts: &[ferrocord_core::link::Ghost]) {
     if ghosts.is_empty() {
         return;
