@@ -42,8 +42,19 @@ jobs:
           mkdir -p ~/ferrocord "$DATA/discord"
           cp target/debug/ferrocord target/debug/ferrocordw ~/ferrocord/
           echo 'distribution = "phoenix"' > "$DATA/discord/launcher_settings.toml"
-          # Nobody is here to type the password that trusting a certificate asks for.
-          sudo security authorizationdb write com.apple.trust-settings.user allow
+
+      # Trusting it for the user, as install does, waits for a password that nobody
+      # is here to type. Root can trust it for the whole Mac; install then finds it
+      # trusted and moves on. The login keychain gets the copy uninstall removes.
+      - name: Trust the CA in install's place
+        timeout-minutes: 2
+        run: |
+          ~/ferrocord/ferrocord > /dev/null 2>&1 &
+          for _ in $(seq 20); do sleep 1; curl -fsS "$PAC" > /dev/null 2>&1 && break; done
+          kill %1
+          sudo security authorizationdb write com.apple.trust-settings.admin allow
+          sudo security add-trusted-cert -d -r trustRoot -p ssl -k /Library/Keychains/System.keychain "$DATA/ferrocord/ca-cert.pem"
+          security add-certificates -k ~/Library/Keychains/login.keychain-db "$DATA/ferrocord/ca-cert.pem"
 
       - name: Install
         timeout-minutes: 3
