@@ -94,7 +94,9 @@ fi
 
 notes="**Windows:** download \`$name-windows-x64.zip\`, unzip it to a folder you'll keep, and double-click \`ferrocord.exe\`.
 
-**Linux / macOS:** the \`.tar.gz\` builds run the proxy only; there's no automatic install yet (see the README).
+**Linux:** unpack \`$name-linux-x64.tar.gz\` to a folder you'll keep and run \`./ferrocord install\`.
+
+**macOS (Apple silicon):** unpack \`$name-macos-arm64.tar.gz\` to a folder you'll keep, run \`xattr -d com.apple.quarantine ferrocord ferrocordw\` there, then \`./ferrocord install\`.
 
 > Modifying the Discord client or its traffic breaks Discord's Terms of Service and can get your account limited or banned."
 

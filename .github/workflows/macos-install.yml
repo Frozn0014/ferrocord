@@ -1,0 +1,132 @@
+name: macOS install
+
+# Runs the real `ferrocord install` and `uninstall` on a Mac, which the unit tests
+# can't: they change the keychain, the login agents and the network settings.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/macos-install.yml
+      - Cargo.lock
+      - crates/ferrocord/**
+      - crates/ferrocord-core/**
+
+concurrency:
+  group: macos-install-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  install:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      DATA: /Users/runner/Library/Application Support
+      PAC: http://127.0.0.1:47380/proxy.pac
+      AGENT: io.github.frozn0014.ferrocord
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked -p ferrocord
+
+      - name: Set up a Mac with Discord switched to Phoenix
+        run: |
+          mkdir -p ~/ferrocord "$DATA/discord"
+          cp target/debug/ferrocord target/debug/ferrocordw ~/ferrocord/
+          echo 'distribution = "phoenix"' > "$DATA/discord/launcher_settings.toml"
+          # Nobody is here to type the password that trusting a certificate asks for.
+          sudo security authorizationdb write com.apple.trust-settings.user allow
+
+      - name: Install
+        timeout-minutes: 3
+        run: ~/ferrocord/ferrocord install < /dev/null
+
+      - name: Installed
+        run: |
+          set -x
+          launchctl print "gui/$(id -u)/$AGENT" | grep -m1 'state = running'
+          security find-certificate -c Ferrocord ~/Library/Keychains/login.keychain-db > /dev/null
+          networksetup -listallnetworkservices | tail -n +2 | grep -v '^\*' | while read -r service; do
+            networksetup -getautoproxyurl "$service" | tee /dev/stderr | grep -qF "$PAC"
+            networksetup -getautoproxyurl "$service" | grep -q 'Enabled: Yes'
+          done
+          curl -fsS "$PAC" | grep -F discord.com
+
+      # An ordinary Mac program, told nothing about Ferrocord.
+      - name: Discord's hosts go through the proxy and its certificate is accepted
+        timeout-minutes: 3
+        run: |
+          cat > "$RUNNER_TEMP/get.swift" <<'SWIFT'
+          import Foundation
+          let done = DispatchSemaphore(value: 0)
+          var ok = false
+          URLSession.shared.dataTask(with: URL(string: "https://discord.com/api/v9/gateway")!) { _, response, error in
+              print(response ?? "no response", error ?? "no error")
+              ok = response != nil
+              done.signal()
+          }.resume()
+          done.wait()
+          exit(ok ? 0 : 1)
+          SWIFT
+          swift "$RUNNER_TEMP/get.swift"
+          grep -F 'intercept → discord.com' "$DATA/ferrocord/proxy.log"
+
+      - name: The proxy comes back if it stops
+        run: |
+          pkill -x ferrocord
+          for _ in $(seq 30); do sleep 1; curl -fsS "$PAC" > /dev/null 2>&1 && exit 0; done
+          exit 1
+
+      - name: Installing again works
+        timeout-minutes: 3
+        run: ~/ferrocord/ferrocord install < /dev/null
+
+      # Only reports: it depends on Discord's servers and on what they ship today.
+      - name: Real Discord, logged out
+        continue-on-error: true
+        timeout-minutes: 6
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/discord.dmg" 'https://discord.com/api/download/stable?platform=osx'
+          hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/dmg" "$RUNNER_TEMP/discord.dmg"
+          cp -R "$RUNNER_TEMP/dmg/Discord.app" /Applications/
+          before=$(wc -l < "$DATA/ferrocord/proxy.log")
+          open -a /Applications/Discord.app
+          for _ in $(seq 24); do
+            sleep 10
+            pgrep -fl 'phoenix-[0-9.]*/.*MacOS' && break
+          done
+          sleep 20
+          echo '--- processes'; pgrep -fl Discord || true
+          echo '--- files'; ls "$DATA/discord" "$DATA/discord"/phoenix-*/ || true
+          cat "$DATA/discord/launcher_settings.toml"
+          echo '--- proxy log'; tail -n "+$((before + 1))" "$DATA/ferrocord/proxy.log"
+          screencapture -x "$RUNNER_TEMP/screen.png" || true
+          pkill -f Discord.app || true
+          tail -n "+$((before + 1))" "$DATA/ferrocord/proxy.log" | grep -F 'intercept →'
+
+      - name: Uninstall
+        timeout-minutes: 3
+        run: ~/ferrocord/ferrocord uninstall
+
+      - name: Uninstalled
+        run: |
+          set -x
+          ! launchctl print "gui/$(id -u)/$AGENT"
+          test ! -e ~/Library/LaunchAgents/$AGENT.plist
+          ! security find-certificate -c Ferrocord ~/Library/Keychains/login.keychain-db
+          ! pgrep -x ferrocord
+          networksetup -listallnetworkservices | tail -n +2 | grep -v '^\*' | while read -r service; do
+            networksetup -getautoproxyurl "$service" | grep -q 'Enabled: No'
+          done
+
+      - name: Logs
+        if: always()
+        run: cat "$DATA/ferrocord/proxy.log" || true

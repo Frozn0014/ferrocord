@@ -1,17 +1,20 @@
 //! Start a Discord client that routes its traffic through Ferrocord (milestone 7).
 //!
-//! Phoenix (2.0.101493+) ignores proxy env vars; it is routed by the system PAC
-//! that `install` sets, so for it `launch` just makes sure the proxy runs first.
-//! The `HTTPS_PROXY` env we set only helps programs that read it (curl, a custom
-//! `launch -- <cmd>`). An Electron client needs the Chromium `--proxy-server=`
+//! On Windows, Phoenix (2.0.101493+) ignores proxy env vars; it is routed by the
+//! system PAC that `install` sets, so for it `launch` just makes sure the proxy
+//! runs first. The `HTTPS_PROXY` env we set only helps programs that read it
+//! (curl, a custom `launch -- <cmd>`). On Linux, Phoenix does read it, and that is
+//! what routes it. An Electron client needs the Chromium `--proxy-server=`
 //! flag instead; add it to your own `launch -- <cmd>`.
 //!
-//! shortcut: auto-detect is Windows-only. For another OS or a custom install,
+//! For a custom install,
 //! pass the client command: `ferrocord launch -- C:\path\to\Discord.exe`.
 
 use std::process::Command;
 
-use anyhow::{Result, bail};
+use anyhow::Result;
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+use anyhow::bail;
 
 /// Discord channels: (name, folder under `%LOCALAPPDATA%`, launcher stub).
 pub const CLIENTS: [(&str, &str, &str); 3] = [
@@ -400,7 +403,7 @@ fn build_args(args: &[String]) -> Vec<String> {
 /// The Phoenix build the channel's launcher would start: the version its
 /// updater wrote to `install-state\phoenix.toml` (`next`), or failing that
 /// the newest build there is.
-fn phoenix_build(root: &std::path::Path, exe: &str) -> Option<std::path::PathBuf> {
+pub fn phoenix_build(root: &std::path::Path, exe: &str) -> Option<std::path::PathBuf> {
     std::fs::read_to_string(root.join("install-state").join("phoenix.toml"))
         .ok()
         .and_then(|text| text.parse::<toml::Table>().ok())
@@ -433,10 +436,30 @@ fn newest_phoenix_build(root: &std::path::Path, exe: &str) -> Option<std::path::
         .map(|(_, path)| path)
 }
 
-#[cfg(not(windows))]
+/// Whether the launcher that keeps its files in `root` is set to start Phoenix
+/// rather than Electron.
+#[cfg_attr(windows, allow(dead_code))]
+pub fn starts_phoenix(root: &std::path::Path) -> bool {
+    std::fs::read_to_string(root.join("launcher_settings.toml"))
+        .ok()
+        .and_then(|text| text.parse::<toml::Table>().ok())
+        .is_some_and(|t| t.get("distribution").and_then(|d| d.as_str()) == Some("phoenix"))
+}
+
+#[cfg(target_os = "linux")]
+fn detect(channel: Option<&str>, _real_build: bool) -> Result<Command> {
+    crate::linux::detect(channel)
+}
+
+#[cfg(target_os = "macos")]
+fn detect(channel: Option<&str>, _real_build: bool) -> Result<Command> {
+    crate::macos::detect(channel, &format!("http://{}", crate::LISTEN))
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn detect(_channel: Option<&str>, _real_build: bool) -> Result<Command> {
     bail!(
-        "auto-detect is Windows-only; pass the client command: \
+        "auto-detect isn't supported on this system; pass the client command: \
          ferrocord launch -- /path/to/discord"
     )
 }

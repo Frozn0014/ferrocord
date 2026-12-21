@@ -55,6 +55,10 @@ fn main() {
     {
         cmd.stdout(out).stderr(err);
     }
+    // Its own process group, so Ctrl+C or closing the terminal `install` ran in
+    // doesn't stop the proxy.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

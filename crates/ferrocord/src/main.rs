@@ -3,6 +3,10 @@ mod gateway;
 mod install;
 mod launch;
 mod link;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(any(target_os = "macos", test))]
+mod macos;
 mod notify;
 mod owner;
 mod plugins;
@@ -115,6 +119,15 @@ async fn main() -> anyhow::Result<()> {
             );
             #[cfg(windows)]
             cmd.env("FERROCORD_UI_SKIP", if skip { "1" } else { "0" });
+            #[cfg(target_os = "linux")]
+            {
+                cmd.env("SSL_CERT_FILE", linux::ca_bundle()?);
+                // Discord or a package update may have rewritten its desktop
+                // entries. That mustn't keep Discord from opening.
+                if let Err(e) = install::reapply(cfg.channels()) {
+                    tracing::warn!("re-wrapping Discord's desktop entries: {e:#}");
+                }
+            }
             run_proxy(Some(cmd)).await
         }
         Some("background") => {
@@ -134,6 +147,9 @@ async fn main() -> anyhow::Result<()> {
         Some("install") => cmd_install(),
         Some("uninstall") => {
             install::uninstall()?;
+            if cfg!(target_os = "linux") {
+                return Ok(()); // the CA was never in a system store
+            }
             cmd_untrust()
         }
         Some("trust") => cmd_trust(),
@@ -158,11 +174,24 @@ fn cmd_install() -> anyhow::Result<()> {
         println!("Cancelled; nothing was changed.");
         return Ok(());
     };
+    if cfg!(target_os = "linux") {
+        install::install(&channels)?;
+        println!(
+            "\nDone. Fully quit Discord (tray icon → Quit) and open it again from your app menu. \
+             Started any other way, such as by typing `discord` in a terminal, it runs without Ferrocord."
+        );
+        return Ok(());
+    }
     cmd_trust()?;
     install::install(&channels)?;
     println!(
-        "\nDone. Ferrocord starts when you log in. Fully quit Discord (tray icon → Quit) \
-         and open it again so it picks up the new proxy setting."
+        "\nDone. Ferrocord starts when you log in. Fully quit Discord ({}) \
+         and open it again so it picks up the new proxy setting.",
+        if cfg!(target_os = "macos") {
+            "Cmd+Q"
+        } else {
+            "tray icon → Quit"
+        }
     );
     Ok(())
 }
@@ -192,8 +221,8 @@ fn print_usage() {
          ferrocord                 run the proxy on 127.0.0.1:47380\n  \
          ferrocord launch [canary] run the proxy and start Discord through it\n  \
          \x20                      (channel: stable|canary|ptb, or `-- <cmd>`)\n  \
-         ferrocord install         pick apps and plugins, then trust the CA, start at\n  \
-         \x20                      login and route Discord through Ferrocord (Windows)\n  \
+         ferrocord install         pick apps and plugins, then route Discord through\n  \
+         \x20                      Ferrocord whenever you open it\n  \
          ferrocord uninstall       undo `install`\n  \
          ferrocord trust           install the local CA into your trust store\n  \
          ferrocord untrust         remove the local CA from your trust store"
@@ -225,7 +254,12 @@ async fn run_proxy(launch: Option<std::process::Command>) -> anyhow::Result<()> 
             if !owner::ferrocord_listening(LISTEN, 1) {
                 anyhow::bail!(
                     "{LISTEN} is in use by a program that isn't Ferrocord; not starting Discord \
-                     through it. Close that program (netstat -ano | findstr {LISTEN} shows its PID)"
+                     through it. Close that program (`{}` shows its PID)",
+                    if cfg!(windows) {
+                        "netstat -ano | findstr 47380"
+                    } else {
+                        "lsof -i :47380"
+                    }
                 );
             }
             if let Some(cmd) = launch {
@@ -317,9 +351,16 @@ fn start_client(cmd: std::process::Command) -> anyhow::Result<()> {
     if enabled {
         return launch::start(cmd, true, skip);
     }
-    let mut child = tokio::process::Command::from(cmd)
-        .spawn()
-        .context("starting the Discord client")?;
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+    let mut cmd = tokio::process::Command::from(cmd);
+    // Linux Phoenix logs to its output, which from a desktop entry is our
+    // launch.log. Keep Discord's own log out of it.
+    #[cfg(target_os = "linux")]
+    if !std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+        cmd.stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+    }
+    let mut child = cmd.spawn().context("starting the Discord client")?;
     tokio::spawn(async move {
         if let Ok(status) = child.wait().await {
             tracing::info!("client process exited ({status}); proxy still running");
@@ -365,7 +406,10 @@ async fn handle(mut client: TcpStream, shared: Arc<Shared>) -> anyhow::Result<()
     if !is_discord_host(&target) || !(is_gateway_host(host) || is_rest_host(host)) {
         tracing::debug!("passthrough → {target}");
         passthrough(client, &target, leftover).await
-    } else if let Some(channel) = unchosen_client(&client, &shared.config) {
+    } else if let Some(channel) =
+        // Can take a moment: on macOS it runs `lsof`.
+        tokio::task::block_in_place(|| unchosen_client(&client, &shared.config))
+    {
         tracing::info!("passthrough ({channel} not chosen at install) → {target}");
         passthrough(client, &target, leftover).await
     } else {
