@@ -119,10 +119,11 @@ jobs:
       - name: Uninstalled
         run: |
           set -x
-          ! launchctl print "gui/$(id -u)/$AGENT"
+          absent() { if "$@"; then echo "still there: $*"; exit 1; fi; }
+          absent launchctl print "gui/$(id -u)/$AGENT"
           test ! -e ~/Library/LaunchAgents/$AGENT.plist
-          ! security find-certificate -c Ferrocord ~/Library/Keychains/login.keychain-db
-          ! pgrep -x ferrocord
+          absent security find-certificate -c Ferrocord ~/Library/Keychains/login.keychain-db
+          absent pgrep -x ferrocord
           networksetup -listallnetworkservices | tail -n +2 | grep -v '^\*' | while read -r service; do
             networksetup -getautoproxyurl "$service" | grep -q 'Enabled: No'
           done

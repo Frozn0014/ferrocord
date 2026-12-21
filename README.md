@@ -1,14 +1,36 @@
 # Ferrocord
 
-**Iron-clad plugins for Discord Phoenix.** Vencord-style plugins for Discord's new native Rust client, written in Rust.
+**Iron-clad plugins for Discord Phoenix.** Looking for something like Vencord for Discord Phoenix? Ferrocord brings Vencord-style plugins to Discord's new native Rust client: see deleted messages and edit history, hide your typing, block telemetry and more.
 
-## How it works
+<!-- DEMO GIF: save a 10-15 second recording as docs/demo.gif, then replace this comment with:
+![A deleted message turning red, the edit history window and the Ferrocord plugin menu](docs/demo.gif)
+-->
 
-Discord Phoenix is a compiled native app with no JavaScript, DOM or React, so Vencord-style patching can't work on it. Ferrocord works at the network layer instead. It runs as a local HTTPS proxy on `127.0.0.1:47380` between Discord and Discord's servers, decrypts that traffic with a certificate authority created on your PC, and lets plugins pass, change or drop REST requests and gateway events.
+**[Download Ferrocord](https://github.com/Frozn0014/ferrocord/releases)** · [Plugins](#plugins) · [What it changes on your PC](#what-it-changes-on-your-pc) · [Uninstall](#uninstall)
 
-- It works with Phoenix without knowing anything about the client's internals.
-- Its optional UI overlay adds buttons, panels and themes inside Discord Phoenix; network plugins continue to change traffic.
-- Only Discord's own domains are decrypted. The CA is name-constrained to them, so it can't be used to sign certificates for any other site, and all other traffic is never touched.
+## Install
+
+You need **Windows 10/11** and **Discord Phoenix** (currently only available to Nitro users). For Linux and macOS, see [Other platforms](#other-platforms).
+
+1. Download `ferrocord-<version>-windows-x64.zip` from [Releases](https://github.com/Frozn0014/ferrocord/releases). The [UI overlay](#ui-overlay) needs v0.3.0 or later, and is on by default in versions after v0.3.0.
+2. **Unzip it to a folder you'll keep**, e.g. `%LOCALAPPDATA%\Programs\Ferrocord`. Your Discord shortcuts will point at this folder, so don't run it from Downloads. Keep all included files together, including `ferrocord_ui.dll`.
+3. Double-click `ferrocord.exe`, answer the setup questions, then restart Discord. (From a terminal, the same thing is `.\ferrocord.exe install`.)
+
+The exes aren't code-signed, so Windows SmartScreen may warn about an unrecognized app. Click **More info**, then **Run anyway**. To check your download first, compare the output of `Get-FileHash <the zip>` with the SHA-256 shown next to the file on the release page.
+
+> [!IMPORTANT]
+> Discord Phoenix doesn't fall back to a direct connection. **While Ferrocord is installed, Discord stays offline whenever the proxy isn't running.** The login entry and wrapped shortcuts normally keep it running. To go back to plain Discord, run `ferrocord uninstall`.
+
+### From source
+
+If you'd rather not run a prebuilt exe, install [Rust](https://rustup.rs), then run:
+
+```powershell
+cargo install --git https://github.com/Frozn0014/ferrocord ferrocord
+ferrocord install
+```
+
+This installs the proxy and its plugins, without the UI overlay.
 
 ## Plugins
 
@@ -29,42 +51,21 @@ Discord Phoenix is a compiled native app with no JavaScript, DOM or React, so Ve
 | **FriendOnlineNotifier** | Shows a notification when a friend comes online |
 | **IgnoreActivities** | Hides what other people are playing or listening to |
 
-## Requirements
+## What it changes on your PC
 
-- **Windows 10/11**, **Linux** or **macOS** (Apple silicon). The steps below are for Windows; for the others, see [Other platforms](#other-platforms).
-- **Discord Phoenix** (currently only available to Nitro users)
-
-## Install
-
-### From a release
-
-1. Download `ferrocord-<version>-windows-x64.zip` from [Releases](https://github.com/Frozn0014/ferrocord/releases).
-2. **Unzip it to a folder you'll keep**, e.g. `%LOCALAPPDATA%\Programs\Ferrocord`. Your Discord shortcuts will point at this folder, so don't run it from Downloads. Keep all included files together, including `ferrocord_ui.dll`.
-3. Double-click `ferrocord.exe` and answer the setup questions. (From a terminal, the same thing is `.\ferrocord.exe install`.)
-4. Restart Discord.
-
-The exes aren't code-signed, so Windows SmartScreen may warn about an unrecognized app. Click **More info**, then **Run anyway**.
-
-### From source
-
-You need [Rust](https://rustup.rs). Then run:
-
-```powershell
-cargo install --git https://github.com/Frozn0014/ferrocord ferrocord
-ferrocord install
-```
-
-### What `install` does
-
-It asks which Discord apps to route through Ferrocord and which plugins to turn on. Then it:
+Ferrocord decrypts Discord's traffic, so you should know exactly what you're installing. `ferrocord install` asks which Discord apps to route through Ferrocord and which plugins to turn on. Then it:
 
 - creates a local CA and adds it to your user certificate store (you'll see a Windows prompt to confirm),
 - points Windows' proxy auto-config (PAC) at Ferrocord, so only Discord domains go to the proxy,
 - starts the proxy hidden at login,
 - wraps your Discord shortcuts so opening Discord starts the proxy first.
 
-> [!IMPORTANT]
-> Discord Phoenix doesn't fall back to a direct connection. **While Ferrocord is installed, Discord stays offline whenever the proxy isn't running.** The login entry and wrapped shortcuts normally keep it running. To go back to plain Discord, run `ferrocord uninstall`.
+**What limits it:**
+
+- The CA is created on your PC and name-constrained to Discord's domains, so it can't be used to sign certificates for any other site.
+- Ferrocord has no telemetry or update checks. See [Privacy](#privacy).
+- The UI overlay is on by default: when you open Discord Phoenix, Ferrocord loads `ferrocord_ui.dll` into its process. To use only the proxy, [turn the overlay off](#ui-overlay).
+- [`ferrocord uninstall`](#uninstall) reverses all of the steps above.
 
 ## Uninstall
 
@@ -75,6 +76,14 @@ ferrocord uninstall
 This restores your Discord shortcuts, removes the login entry and the proxy setting, stops the proxy, and removes the CA from Windows' trust store. **Run it before deleting `ferrocord.exe` and `ferrocordw.exe`.** Otherwise your Discord shortcuts will point at an exe that no longer exists.
 
 Uninstall keeps your data folder, `%LOCALAPPDATA%\ferrocord`: your config, the CA key, and the message logs (which hold other people's deleted and edited messages). Delete that folder afterwards to remove them too.
+
+## How it works
+
+Discord Phoenix is a compiled native app with no JavaScript, DOM or React, so Vencord-style patching can't work on it. Ferrocord works at the network layer instead. It runs as a local HTTPS proxy on `127.0.0.1:47380` between Discord and Discord's servers, decrypts that traffic with a certificate authority created on your PC, and lets plugins pass, change or drop REST requests and gateway events.
+
+- The network plugins work without knowing anything about the client's internals.
+- Its optional UI overlay adds buttons, panels and themes inside Discord Phoenix; network plugins continue to change traffic.
+- Only Discord's own domains are decrypted. The CA is name-constrained to them, so it can't be used to sign certificates for any other site, and all other traffic is never touched.
 
 ## Configuration
 
@@ -99,13 +108,17 @@ rules = [
 channels = ["canary"]
 
 [ui]
-# Load the in-process overlay when launching Discord. Holding Shift skips it.
-enabled = false
+# On by default. Set to false to start Discord without the overlay.
+enabled = true
 ```
 
 ### UI overlay
 
-With `[ui] enabled = true`, start Discord with `ferrocordw launch canary` (or `stable`/`ptb`). `ferrocordw` runs without a console window, so your terminal stays free. The overlay adds:
+The overlay is on by default on Windows and loads when you open Discord Phoenix from its shortcut, or with `ferrocordw launch canary` (or `stable`/`ptb`). To turn it off, set `enabled = false` under `[ui]` and restart Discord. To skip it once, hold Shift while Discord starts. If the overlay can't load, Discord starts without it and the reason is in `launch.log`.
+
+Discord still updates itself with the overlay on: Phoenix downloads updates while it runs, and Ferrocord starts the new version the next time you open it. If you use the restart button inside Discord to update, the overlay is missing until you close Discord fully and open it again from its shortcut.
+
+The overlay adds:
 
 - **Ferrocord menu** (the Ferrocord logo in the title bar): plugin switches, overlay switches and themes. Ctrl+Shift+F12 also opens it.
 - **Messages panel** (MessageLogger, channel header): deleted and edited messages for the open channel or all channels, plus a button that clears every deleted message kept on screen.
@@ -193,10 +206,10 @@ If a work or school proxy script is already set, install stops without changing 
 
 ## Disclaimer
 
-> **Not affiliated with Discord.** Ferrocord is an independent project, not made, endorsed or supported by Discord Inc.
+> **Not affiliated with Discord.** Ferrocord is an independent project, not made, endorsed or supported by Discord Inc. It isn't affiliated with Vencord either.
 
 > [!WARNING]
-> Modifying the Discord client or its traffic **breaks Discord's Terms of Service** and can get your account limited or banned. You use Ferrocord at your own risk.
+> Modifying the Discord client or its traffic **breaks Discord's Terms of Service** and can get your account limited or banned. However, Discord has not been known to take action against users using client mods. You use Ferrocord at your own risk.
 
 ## Privacy
 

@@ -111,14 +111,22 @@ async fn main() -> anyhow::Result<()> {
             let skip = false;
             // The overlay must go into the build that draws the window, not
             // the launcher stub that starts it and exits.
-            let overlay = cfg.ui_enabled() && !skip;
+            let wanted = cfg.ui_enabled() && !skip;
+            let overlay = wanted && launch::overlay_available();
+            if wanted && !overlay && cfg!(windows) {
+                tracing::warn!(
+                    "ferrocord_ui.dll isn't beside ferrocord.exe; starting without the UI overlay"
+                );
+            }
             let mut cmd = launch::command(&rest, LISTEN, channel.as_deref(), overlay)?;
             cmd.env(
                 "FERROCORD_UI_ENABLED",
-                if cfg.ui_enabled() { "1" } else { "0" },
+                if overlay && launch::is_phoenix(&cmd) {
+                    "1"
+                } else {
+                    "0"
+                },
             );
-            #[cfg(windows)]
-            cmd.env("FERROCORD_UI_SKIP", if skip { "1" } else { "0" });
             #[cfg(target_os = "linux")]
             {
                 cmd.env("SSL_CERT_FILE", linux::ca_bundle()?);
@@ -345,11 +353,18 @@ fn start_client(cmd: std::process::Command) -> anyhow::Result<()> {
     let enabled = cmd
         .get_envs()
         .any(|(k, v)| k == "FERROCORD_UI_ENABLED" && v.is_some_and(|x| x == "1"));
-    let skip = cmd
-        .get_envs()
-        .any(|(k, v)| k == "FERROCORD_UI_SKIP" && v.is_some_and(|x| x == "1"));
+    let mut cmd = cmd;
     if enabled {
-        return launch::start(cmd, true, skip);
+        // A failed load ends the client before it has run, so start it again
+        // plain: an overlay problem mustn't keep Discord from opening.
+        let plain = launch::copy(&cmd);
+        match launch::start(cmd) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                tracing::warn!("loading the UI overlay: {e:#}; starting Discord without it");
+                cmd = plain;
+            }
+        }
     }
     #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
     let mut cmd = tokio::process::Command::from(cmd);
