@@ -43,18 +43,33 @@ jobs:
           cp target/debug/ferrocord target/debug/ferrocordw ~/ferrocord/
           echo 'distribution = "phoenix"' > "$DATA/discord/launcher_settings.toml"
 
-      # Trusting it for the user, as install does, waits for a password that nobody
-      # is here to type. Root can trust it for the whole Mac; install then finds it
-      # trusted and moves on. The login keychain gets the copy uninstall removes.
+      # Trusting a certificate asks for a password, and nobody is here to type it.
+      # Get it trusted some other way first; install then finds it trusted and moves
+      # on. The login keychain gets the copy that uninstall removes.
       - name: Trust the CA in install's place
-        timeout-minutes: 2
+        timeout-minutes: 4
         run: |
           ~/ferrocord/ferrocord > /dev/null 2>&1 &
           for _ in $(seq 20); do sleep 1; curl -fsS "$PAC" > /dev/null 2>&1 && break; done
           kill %1
-          sudo security authorizationdb write com.apple.trust-settings.admin allow
-          sudo security add-trusted-cert -d -r trustRoot -p ssl -k /Library/Keychains/System.keychain "$DATA/ferrocord/ca-cert.pem"
-          security add-certificates -k ~/Library/Keychains/login.keychain-db "$DATA/ferrocord/ca-cert.pem"
+          ca="$DATA/ferrocord/ca-cert.pem"
+          login=~/Library/Keychains/login.keychain-db
+          limit() { perl -e 'alarm shift; exec @ARGV' "$@"; }
+          trusted() { security verify-cert -L -l -p ssl -c "$ca"; }
+          security add-certificates -k "$login" "$ca"
+          echo '--- as root, for the whole Mac'
+          sudo perl -e 'alarm 30; exec @ARGV' security add-trusted-cert -d -r trustRoot -p ssl -k /Library/Keychains/System.keychain "$ca" || echo "failed: $?"
+          if trusted; then exit 0; fi
+          echo '--- as the user'
+          sudo security authorizationdb write com.apple.trust-settings.user allow || true
+          limit 30 security add-trusted-cert -r trustRoot -p ssl -k "$login" "$ca" || echo "failed: $?"
+          if trusted; then exit 0; fi
+          echo '--- why'
+          sw_vers
+          security authorizationdb read com.apple.trust-settings.admin || true
+          security authorizationdb read com.apple.trust-settings.user || true
+          log show --last 3m --style compact --predicate 'process == "authd" OR process == "SecurityAgent"' | tail -60
+          exit 1
 
       - name: Install
         timeout-minutes: 3
