@@ -35,9 +35,17 @@ pub struct Config {
     ui: UiSettings,
 }
 
-#[derive(Deserialize, Default, PartialEq)]
+/// `[ui]`. The overlay keeps its own keys here too, so `enabled` may be absent.
+#[derive(Deserialize, PartialEq)]
+#[serde(default)]
 struct UiSettings {
     enabled: bool,
+}
+
+impl Default for UiSettings {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
 }
 
 /// `[install]`: what `ferrocord install` set up, re-applied at each login.
@@ -95,6 +103,7 @@ impl Config {
         self.install.channels.as_deref()
     }
 
+    /// Whether to load the overlay: on unless `[ui] enabled = false`.
     pub fn ui_enabled(&self) -> bool {
         self.ui.enabled
     }
@@ -161,7 +170,7 @@ fn read(path: &Path) -> anyhow::Result<Config> {
 pub fn load(path: &Path) -> Config {
     read(path).unwrap_or_else(|e| {
         tracing::warn!(
-            "config {}: {e}; using defaults (all plugins on)",
+            "config {}: {e}; using defaults (all plugins and the overlay on)",
             path.display()
         );
         Config::default()
@@ -261,5 +270,15 @@ mod tests {
     #[test]
     fn empty_config_runs_everything() {
         assert!(Config::default().enabled("anything"));
+        assert!(Config::default().ui_enabled());
+    }
+
+    #[test]
+    fn overlay_is_on_unless_turned_off() {
+        let on = |text: &str| toml::from_str::<Config>(text).unwrap().ui_enabled();
+        assert!(on(""));
+        // The overlay's menu writes its own switches without `enabled`.
+        assert!(on("[ui]\nmember_counts = false\n"));
+        assert!(!on("[ui]\nenabled = false\n"));
     }
 }
