@@ -26,10 +26,16 @@ const BANNER: &str = r"
 /// (nothing is changed then).
 pub fn run(cfg_path: &Path, installed: &[&'static str]) -> Result<Option<Vec<String>>> {
     if installed.is_empty() {
-        bail!(
-            "no Phoenix Discord install found under %LOCALAPPDATA% (install is Windows-only); \
+        bail!(if cfg!(target_os = "linux") {
+            "no Discord Phoenix found. Install Discord's .deb or .tar.gz package (Flatpak and Snap \
+             aren't supported), switch to Phoenix in its settings, then rerun this"
+        } else if cfg!(target_os = "macos") {
+            "no Discord Phoenix found. Switch to Phoenix in Discord's settings, then rerun this. If macOS \
+             asked to let your terminal access other apps' data, it has to be allowed"
+        } else {
+            "no Phoenix Discord install found under %LOCALAPPDATA%; \
              use `ferrocord launch -- <cmd>` instead"
-        );
+        });
     }
     let current = config::load(cfg_path);
     let saved: Vec<String> = current
@@ -136,9 +142,17 @@ pub fn run(cfg_path: &Path, installed: &[&'static str]) -> Result<Option<Vec<Str
             }
         );
     }
-    println!(
-        "\nWindows will ask you to trust the Ferrocord certificate; choose Yes so it can read Discord's traffic."
-    );
+    println!();
+    if cfg!(windows) {
+        println!(
+            "Windows will ask you to trust the Ferrocord certificate; choose Yes so it can read Discord's traffic."
+        );
+    }
+    if cfg!(target_os = "macos") {
+        println!(
+            "macOS will ask for your password to trust the Ferrocord certificate, so it can read Discord's traffic."
+        );
+    }
     let Some(true) = ask(Confirm::new("Install with these settings?")
         .with_default(true)
         .prompt())?

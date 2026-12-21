@@ -66,12 +66,81 @@ fn icon_path() -> Option<std::ffi::OsString> {
     Some(path.into_os_string())
 }
 
-#[cfg(not(windows))]
+/// Show a notification through the desktop's `notify-send`. Errors only warn.
+/// shortcut: clicking it doesn't open `url`; that needs a D-Bus connection kept
+/// open until the click.
+#[cfg(target_os = "linux")]
+pub fn toast(title: &str, body: &str, _url: &str) {
+    use std::process::{Command, Stdio};
+    if cfg!(test) {
+        return; // plugin tests must not pop real notifications
+    }
+    let mut cmd = Command::new("notify-send");
+    // `--`: message text can start with a dash.
+    cmd.args(["--app-name=Ferrocord", "--", title, &escape_markup(body)])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    // On a thread, to reap the process without holding up the proxy.
+    std::thread::spawn(move || {
+        if let Err(e) = cmd.status() {
+            tracing::warn!("notification failed (is notify-send installed?): {e}");
+        }
+    });
+}
+
+/// Notification bodies can hold markup; message text must show as typed.
+#[cfg(target_os = "linux")]
+fn escape_markup(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// Show a notification through AppleScript. Errors only warn.
+/// shortcut: clicking it doesn't open `url`; that needs a signed app of our own.
+#[cfg(target_os = "macos")]
+pub fn toast(title: &str, body: &str, _url: &str) {
+    use std::process::{Command, Stdio};
+    if cfg!(test) {
+        return; // plugin tests must not pop real notifications
+    }
+    let mut cmd = Command::new("/usr/bin/osascript");
+    // The text travels as arguments, never as part of the script.
+    cmd.args([
+        "-e",
+        "on run argv",
+        "-e",
+        "display notification (item 2 of argv) with title (item 1 of argv)",
+        "-e",
+        "end run",
+        "--",
+        title,
+        body,
+    ])
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::null());
+    // On a thread, to reap the process without holding up the proxy.
+    std::thread::spawn(move || {
+        if let Err(e) = cmd.status() {
+            tracing::warn!("notification failed: {e}");
+        }
+    });
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn toast(_title: &str, _body: &str, _url: &str) {}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn notification_text_is_not_markup() {
+        assert_eq!(escape_markup("<b>a & b"), "&lt;b&gt;a &amp; b");
+    }
 
     #[test]
     fn links_guild_and_dm_messages() {

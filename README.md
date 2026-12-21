@@ -46,9 +46,9 @@ This installs the proxy and its plugins, without the UI overlay.
 | **EditHistory** | Edited messages show their earlier versions: with the UI overlay, in a window opened by a pencil next to "(edited)"; without it, as small text underneath (needs MessageLogger) |
 | **NoBlockedMessages** | New messages from people you blocked are hidden completely |
 | **HideOthersTyping** | You don't see when others are typing |
-| **KeywordLogger** | Logs messages that contain your keywords and shows a Windows notification. With the UI overlay, those messages get gold text and a gold bar, like a mention |
+| **KeywordLogger** | Logs messages that contain your keywords and shows a notification. With the UI overlay, those messages get gold text and a gold bar, like a mention |
 | **RelationshipNotifier** | Tells you when a friend removes you or you lose a server |
-| **FriendOnlineNotifier** | Shows a Windows notification when a friend comes online |
+| **FriendOnlineNotifier** | Shows a notification when a friend comes online |
 | **IgnoreActivities** | Hides what other people are playing or listening to |
 
 ## What it changes on your PC
@@ -168,7 +168,41 @@ Set `$env:RUST_LOG="debug"` for more detailed logs.
 
 ## Other platforms
 
-[Releases](https://github.com/Frozn0014/ferrocord/releases) also have `ferrocord-<version>-linux-x64.tar.gz` and `ferrocord-<version>-macos-arm64.tar.gz` (Apple silicon). Unpack one, run `ferrocord` to start the proxy, then trust `ca-cert.pem` from your config directory (`~/.config/ferrocord/` on Linux, `~/Library/Application Support/ferrocord/` on macOS) and set your system or client proxy to `http://127.0.0.1:47380`, or to the PAC at `http://127.0.0.1:47380/proxy.pac`. Automatic install isn't supported there yet. The macOS build isn't signed, so macOS blocks it at first; run `xattr -d com.apple.quarantine ferrocord ferrocordw` in the unpacked folder.
+### Linux
+
+You need Discord's own `.deb` or `.tar.gz` package, switched to Phoenix. Flatpak and Snap aren't supported.
+
+1. Download `ferrocord-<version>-linux-x64.tar.gz` from [Releases](https://github.com/Frozn0014/ferrocord/releases) and unpack it to a folder you'll keep. Discord's menu entry will point at it.
+2. Run `./ferrocord install` in that folder and answer the setup questions. Don't use `sudo`.
+3. Fully quit Discord and open it again from your app menu.
+
+Install wraps Discord's menu entry, and its "open at login" entry if there is one, so that opening Discord starts the proxy first. A package's own entry isn't touched: a wrapped copy goes in `~/.local/share/applications`. Ferrocord gives its proxy and CA only to the Discord it starts, so nothing is added to your system's proxy settings or trust store, and there is no login entry. Discord started any other way, such as by typing `discord` in a terminal, runs without Ferrocord.
+
+`./ferrocord uninstall` puts the entries back. Restart Discord afterwards. Settings, logs and the CA stay in `~/.config/ferrocord/`.
+
+- The UI overlay is Windows-only.
+- Notifications need `notify-send`, and clicking one doesn't open the message.
+- A browser that Discord starts by opening a link inherits its proxy setting, so discord.com can show a certificate warning there. Open the browser yourself first to avoid it.
+
+### macOS
+
+You need Discord switched to Phoenix, and a Mac with Apple silicon.
+
+1. Download `ferrocord-<version>-macos-arm64.tar.gz` from [Releases](https://github.com/Frozn0014/ferrocord/releases) and unpack it to a folder you'll keep, such as `~/Applications`. Avoid Downloads, Documents and Desktop, which macOS guards from background programs.
+2. The build isn't signed, so macOS blocks it at first. In that folder, run `xattr -d com.apple.quarantine ferrocord ferrocordw`.
+3. Run `./ferrocord install` and answer the setup questions. Don't use `sudo`; macOS asks for your password when it needs it.
+4. Fully quit Discord (Cmd+Q) and open it again.
+
+Install does three things:
+
+- Trusts Ferrocord's CA in your login keychain. It can only sign for Discord's domains.
+- Adds a login agent (`~/Library/LaunchAgents/io.github.frozn0014.ferrocord.plist`) that keeps the proxy running.
+- Sets the automatic proxy configuration of each network service, such as Wi-Fi, to `http://127.0.0.1:47380/proxy.pac`, which sends only Discord's domains through Ferrocord. This includes Discord in a browser. If you add a network service later, run install again.
+
+If a work or school proxy script is already set, install stops without changing anything. `./ferrocord uninstall` undoes all three. Settings, logs and the CA files stay in `~/Library/Application Support/ferrocord/`.
+
+- The UI overlay is Windows-only.
+- Clicking a notification doesn't open the message.
 
 ## Disclaimer
 
