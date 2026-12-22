@@ -18,6 +18,8 @@ use ferrocord_core::link::Change;
 use crate::config::{self, Switches};
 use crate::dock::Dock;
 use crate::history::{self, Filter, History};
+use crate::log::log;
+use crate::text;
 use crate::theme::{self as palette, Mapping, Rgb};
 
 /// One egui texture, as the renderer needs it.
@@ -50,6 +52,11 @@ pub struct Marks {
     pub edited: Vec<(String, Rect)>,
     /// The whole of each message with one of your keywords.
     pub keywords: Vec<Rect>,
+    /// How many characters are selected and how many there are in the message
+    /// box.
+    pub typed: Option<(usize, usize)>,
+    /// Each mention of someone, with the path of the picture for it.
+    pub mentions: Vec<(Rect, String)>,
 }
 
 /// A docked button and where it goes, in points.
@@ -172,10 +179,12 @@ impl Gui {
         let mut output = self.ctx.run_pass(input, |ctx| {
             keyword_bars(ctx, &marks.keywords);
             edited_marks(ctx, &marks.edited);
-            dock_buttons(ctx, docks);
+            mention_avatars(ctx, &marks.mentions);
+            dock_buttons(ctx, docks, marks.typed);
             menu(ctx);
             messages_panel(ctx);
             edit_history(ctx);
+            idle_prompt(ctx);
         });
         self.cursor = output.platform_output.cursor_icon;
         // Taken out, not moved: the delta checks on drop that it was emptied.
@@ -263,6 +272,8 @@ thread_local! {
     /// The menu starts closed; its title bar button opens it.
     static MENU_OPEN: Cell<bool> = const { Cell::new(false) };
     static MENU_AT: Cell<Option<Pos2>> = const { Cell::new(None) };
+    /// The question whether to go back online was closed without a yes.
+    static IDLE_DISMISSED: Cell<bool> = const { Cell::new(false) };
     static MESSAGES_OPEN: Cell<bool> = const { Cell::new(false) };
     static MESSAGES_AT: Cell<Option<Pos2>> = const { Cell::new(None) };
     /// The message whose edit history is open, and where to put the window
@@ -385,7 +396,7 @@ const PANEL_WIDTH: f32 = 320.0;
 const ICON: Color32 = Color32::from_rgb(0xb5, 0xba, 0xc1);
 const ICON_HOVER: Color32 = Color32::from_rgb(0xdb, 0xde, 0xe1);
 
-fn dock_buttons(ctx: &Context, docks: &[Docked]) {
+fn dock_buttons(ctx: &Context, docks: &[Docked], typed: Option<(usize, usize)>) {
     for docked in docks {
         match docked.dock {
             Dock::Menu => menu_button(ctx, docked.rect),
@@ -394,6 +405,9 @@ fn dock_buttons(ctx: &Context, docks: &[Docked]) {
             Dock::MenuClear => menu_clear_row(ctx, docked.rect),
             Dock::Typing => typing_button(ctx, docked.rect),
             Dock::MemberStats => member_stats(ctx, docked.rect),
+            Dock::Call => call_timer(ctx, docked.rect),
+            Dock::Counter => character_counter(ctx, docked.rect, typed),
+            Dock::MenuEmoji => menu_emoji_row(ctx, docked.rect),
         }
     }
 }
@@ -525,6 +539,209 @@ fn thousands(n: u64) -> String {
         out.push(c);
     }
     out
+}
+
+/// Now, in Unix milliseconds.
+fn unix_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// Discord's yellow and orange, for a message box filling up.
+const YELLOW: Color32 = Color32::from_rgb(0xf0, 0xb2, 0x32);
+const ORANGE: Color32 = Color32::from_rgb(0xf2, 0x7b, 0x3f);
+
+/// A layer that only shows: the pointer goes through it to the app.
+fn passive_painter(ctx: &Context, id: &'static str) -> egui::Painter {
+    ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Background,
+        egui::Id::unique(id),
+    ))
+}
+
+/// How long you've been in the call.
+fn call_timer(ctx: &Context, rect: Rect) {
+    let since = crate::link::with(|history, connected| connected.then_some(history.call).flatten());
+    let Some(since) = since.flatten() else { return };
+    let elapsed = unix_millis().saturating_sub(since);
+    let text = text::call_time(elapsed / 1000, config::features().call_time_human);
+    let painter = passive_painter(ctx, "ferrocord-call-timer");
+    let font = egui::FontId::proportional(12.0);
+    let galley = painter.layout_no_wrap(text, font, ONLINE);
+    let at = Rect::from_min_size(rect.min, Vec2::new(galley.size().x + 8.0, rect.height()));
+    // Legible wherever it lands.
+    painter.rect_filled(at, 4.0, MENU_BACKGROUND.gamma_multiply(0.8));
+    let y = rect.center().y - galley.size().y / 2.0;
+    painter.galley(Pos2::new(rect.left() + 4.0, y), galley, ONLINE);
+    ctx.request_repaint_after(Duration::from_millis(1000 - elapsed % 1000));
+}
+
+/// How many characters the message box holds, and of how many.
+fn character_counter(ctx: &Context, rect: Rect, typed: Option<(usize, usize)>) {
+    let Some((selected, count)) = typed else {
+        return;
+    };
+    let nitro = crate::link::with(|history, _| history.nitro).unwrap_or(false);
+    let limit = text::message_limit(nitro);
+    let Some(text) = text::character_count(selected, count, limit) else {
+        return;
+    };
+    let color = match text::fill(count, limit) {
+        _ if !config::features().counter_colors => MUTED,
+        text::Fill::Fine => MUTED,
+        text::Fill::Half => YELLOW,
+        text::Fill::High => ORANGE,
+        text::Fill::Full => RED,
+    };
+    passive_painter(ctx, "ferrocord-character-counter").text(
+        rect.right_center(),
+        egui::Align2::RIGHT_CENTER,
+        text,
+        egui::FontId::proportional(12.0),
+        color,
+    );
+}
+
+/// "Copy Emoji Markdown", joined to the menu a right-click on an emoji in the
+/// picker opens.
+fn menu_emoji_row(ctx: &Context, rect: Rect) {
+    let Some(emoji) = crate::anchor::menu_emoji() else {
+        return;
+    };
+    egui::Area::new(egui::Id::unique("ferrocord-menu-emoji"))
+        .fixed_pos(rect.min)
+        .order(egui::Order::Foreground)
+        .constrain(false)
+        .show(ctx, |ui| {
+            let (response, painter) = ui.allocate_painter(rect.size(), egui::Sense::click());
+            let rect = response.rect;
+            painter.rect(
+                rect,
+                8.0,
+                MENU_BACKGROUND,
+                egui::Stroke::new(1.0, MENU_EDGE),
+                egui::StrokeKind::Inside,
+            );
+            let item = rect.shrink(8.0);
+            let lit = response.hovered();
+            if lit {
+                painter.rect_filled(item, 4.0, Color32::from_white_alpha(16));
+            }
+            painter.with_clip_rect(item).text(
+                Pos2::new(item.left() + 8.0, item.center().y),
+                egui::Align2::LEFT_CENTER,
+                "Copy Emoji Markdown",
+                egui::FontId::proportional(14.0),
+                if lit { ICON_HOVER } else { ICON },
+            );
+            if response.clicked() {
+                copy_emoji(emoji);
+                crate::window::close_app_menus();
+            }
+        });
+}
+
+/// Copies an emoji's markdown, on a thread of its own: the proxy is asked.
+fn copy_emoji(emoji: ferrocord_core::link::EmojiQuery) {
+    std::thread::spawn(move || {
+        let markdown = crate::link::emoji_markdown(&emoji)
+            .inspect_err(|e| log!("couldn't ask the proxy about an emoji: {e}"))
+            .unwrap_or_default();
+        let copy_unicode = config::features().copy_unicode;
+        let Some(text) = crate::anchor::emoji_text(&emoji, markdown, copy_unicode) else {
+            log!("no markdown known for that emoji");
+            return;
+        };
+        let Some(&hwnd) = crate::window::handles().first() else {
+            return;
+        };
+        if let Err(e) = crate::clipboard::set_text(hwnd, &text) {
+            log!("couldn't copy an emoji: {e}");
+        }
+    });
+}
+
+/// Draws each mention's avatar or role icon over its `@`.
+fn mention_avatars(ctx: &Context, mentions: &[(Rect, String)]) {
+    if mentions.is_empty() {
+        return;
+    }
+    let painter = passive_painter(ctx, "ferrocord-mention-avatars");
+    for (rect, path) in mentions {
+        let Some(texture) = avatar(ctx, path) else {
+            continue;
+        };
+        let side = rect.height().min(16.0);
+        let at = Rect::from_center_size(
+            Pos2::new(rect.left() + 1.0 + side / 2.0, rect.center().y),
+            Vec2::splat(side),
+        );
+        let whole = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+        // Role icons may be see-through; the `@` shouldn't show behind them.
+        painter.circle_filled(at.center(), side / 2.0, MENTION);
+        painter.add(
+            egui::epaint::RectShape::filled(at, side / 2.0, Color32::WHITE)
+                .with_texture(texture, whole),
+        );
+    }
+}
+
+/// A mention's background, as Discord draws it in the dark theme.
+const MENTION: Color32 = Color32::from_rgb(0x3c, 0x42, 0x70);
+
+/// The most avatars kept as textures in each window.
+const AVATARS_CAP: usize = 128;
+
+/// The texture for a picture, once it's been fetched.
+fn avatar(ctx: &Context, path: &str) -> Option<TextureId> {
+    type Avatars = std::sync::Arc<egui::mutex::Mutex<HashMap<String, egui::TextureHandle>>>;
+    // Kept in the window's own context, as textures are.
+    let id = egui::Id::unique("ferrocord-avatars");
+    let avatars = ctx.data_mut(|d| d.get_temp_mut_or_default::<Avatars>(id).clone());
+    let mut avatars = avatars.lock();
+    if let Some(texture) = avatars.get(path) {
+        return Some(texture.id());
+    }
+    let picture = crate::pictures::get(path)?;
+    let size = [picture.width, picture.height];
+    let image = egui::ColorImage::from_rgba_unmultiplied(size, &picture.rgba);
+    let texture = ctx.load_texture(path, image, egui::TextureOptions::LINEAR);
+    if avatars.len() >= AVATARS_CAP {
+        avatars.clear();
+    }
+    let texture = avatars.entry(path.to_owned()).or_insert(texture);
+    Some(texture.id())
+}
+
+/// Asks whether to go back online after CustomIdle made you idle. Closing it
+/// leaves you idle.
+fn idle_prompt(ctx: &Context) {
+    let held = crate::link::with(|history, connected| connected && history.idle).unwrap_or(false);
+    if !held {
+        IDLE_DISMISSED.set(false);
+        return;
+    }
+    if IDLE_DISMISSED.get() {
+        return;
+    }
+    egui::Area::new(egui::Id::unique("ferrocord-idle"))
+        .anchor(egui::Align2::CENTER_TOP, [0.0, 40.0])
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            egui::Frame::window(ui.style()).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Welcome back! You're still shown as idle.");
+                    if ui.button("Exit idle").clicked() {
+                        crate::link::exit_idle();
+                        IDLE_DISMISSED.set(true);
+                    }
+                    if ui.button("Stay idle").clicked() {
+                        IDLE_DISMISSED.set(true);
+                    }
+                });
+            });
+        });
 }
 
 /// Discord's menus: background, edge, and the red of a destructive item,

@@ -55,10 +55,10 @@ impl Switches {
         &self.path
     }
 
-    /// Whether the proxy runs `name`: on unless the file says `false`, as the
-    /// proxy reads it.
+    /// Whether the proxy runs `name`: on unless the file says `false`, or for the
+    /// opt-in ones off unless it says `true`, as the proxy reads it.
     pub fn enabled(&self, name: &str) -> bool {
-        self.listed.get(name).and_then(toml::Value::as_bool) != Some(false)
+        ferrocord_core::plugin_enabled(name, self.listed.get(name).and_then(toml::Value::as_bool))
     }
 
     /// Reads the file again if it changed since the last read, so an edit
@@ -111,6 +111,20 @@ pub struct Features {
     pub member_counts: bool,
     /// `[ui] typing_button`: the SilentTyping switch in the message box.
     pub typing_button: bool,
+    /// AlwaysTrust, for links and for downloads.
+    pub trust_links: bool,
+    pub trust_files: bool,
+    pub call_timer: bool,
+    /// `[CallTimer] format = "human"`: `1h 2m 3s` rather than `01:02:03`.
+    pub call_time_human: bool,
+    pub character_counter: bool,
+    /// `[CharacterCounter] color_effects`
+    pub counter_colors: bool,
+    pub copy_emoji: bool,
+    /// `[CopyEmojiMarkdown] copy_unicode`: standard emojis too.
+    pub copy_unicode: bool,
+    pub gif_paste: bool,
+    pub mention_avatars: bool,
 }
 
 /// The overlay's own switches: `[ui]` key, label and description, in menu
@@ -136,19 +150,31 @@ impl Default for Features {
 
 impl Features {
     fn from_doc(doc: &toml::Table) -> Self {
-        let on = |table: &str, key: &str| {
-            doc.get(table)
-                .and_then(|t| t.get(key))
-                .and_then(toml::Value::as_bool)
-                != Some(false)
+        let said = |table: &str, key: &str| doc.get(table).and_then(|t| t.get(key));
+        let on =
+            |table: &str, key: &str| said(table, key).and_then(toml::Value::as_bool) != Some(false);
+        let plugin = |name: &str| {
+            let listed = said("plugins", name).and_then(toml::Value::as_bool);
+            ferrocord_core::plugin_enabled(name, listed)
         };
         Features {
-            message_logger: on("plugins", "MessageLogger"),
-            revive_deleted: on("plugins", "ReviveDeleted"),
-            edit_history: on("plugins", "EditHistory"),
-            keyword_logger: on("plugins", "KeywordLogger"),
+            message_logger: plugin("MessageLogger"),
+            revive_deleted: plugin("ReviveDeleted"),
+            edit_history: plugin("EditHistory"),
+            keyword_logger: plugin("KeywordLogger"),
             member_counts: on("ui", "member_counts"),
             typing_button: on("ui", "typing_button"),
+            trust_links: plugin("AlwaysTrust") && on("AlwaysTrust", "domain"),
+            trust_files: plugin("AlwaysTrust") && on("AlwaysTrust", "file"),
+            call_timer: plugin("CallTimer"),
+            call_time_human: said("CallTimer", "format").and_then(toml::Value::as_str)
+                == Some("human"),
+            character_counter: plugin("CharacterCounter"),
+            counter_colors: on("CharacterCounter", "color_effects"),
+            copy_emoji: plugin("CopyEmojiMarkdown"),
+            copy_unicode: on("CopyEmojiMarkdown", "copy_unicode"),
+            gif_paste: plugin("GifPaste"),
+            mention_avatars: plugin("MentionAvatars"),
         }
     }
 
@@ -339,6 +365,16 @@ mod tests {
                 keyword_logger: true,
                 member_counts: true,
                 typing_button: true,
+                trust_links: false,
+                trust_files: false,
+                call_timer: true,
+                call_time_human: false,
+                character_counter: true,
+                counter_colors: true,
+                copy_emoji: true,
+                copy_unicode: true,
+                gif_paste: true,
+                mention_avatars: true,
             }
         );
         let doc: toml::Table = toml::from_str(
@@ -354,6 +390,20 @@ mod tests {
         let doc: toml::Table = toml::from_str("[plugins]\nEditHistory = false\n").unwrap();
         let f = Features::from_doc(&doc);
         assert!(f.logged_messages() && !f.edit_pencils() && f.kept_deleted());
+    }
+
+    #[test]
+    fn trusting_is_opted_into_and_has_its_parts() {
+        let doc: toml::Table = toml::from_str(
+            "[plugins]\nAlwaysTrust = true\n[AlwaysTrust]\nfile = false\n[CallTimer]\nformat = \"human\"\n",
+        )
+        .unwrap();
+        let f = Features::from_doc(&doc);
+        assert!(f.trust_links && !f.trust_files && f.call_time_human);
+        let path = temp("opt-in");
+        std::fs::write(&path, "").unwrap();
+        assert!(!Switches::load(path.clone()).enabled("AlwaysTrust"));
+        std::fs::remove_file(&path).ok();
     }
 
     #[test]

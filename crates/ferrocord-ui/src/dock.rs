@@ -139,6 +139,15 @@ pub enum Dock {
     /// Not a button: a row across the top of the member list, which is
     /// drawn again lower down to make room for it (see [`Shift`]).
     MemberStats,
+    /// How long you've been in your call. Not a button: text by the call's
+    /// status ("Voice Connected") above the user panel.
+    Call,
+    /// How many characters the message box holds. Not a button: text above
+    /// its right end.
+    Counter,
+    /// "Copy Emoji Markdown", joined to the menu you get by right-clicking an
+    /// emoji in the emoji picker, like [`Dock::MenuClear`].
+    MenuEmoji,
 }
 
 /// How a dock is put next to its anchor.
@@ -152,6 +161,10 @@ pub enum Place {
     InsideRight,
     /// Across the anchor's top, which moves down: [`shifted_strip`].
     Shifted,
+    /// Right of the anchor: [`after`].
+    After,
+    /// Above the anchor's right end: [`above_right`].
+    AboveRight,
 }
 
 /// What the overlay recolours a message's text to.
@@ -181,20 +194,25 @@ pub enum Locate {
 }
 
 impl Dock {
-    pub const ALL: [Dock; 6] = [
+    pub const ALL: [Dock; 9] = [
         Dock::Menu,
         Dock::Messages,
         Dock::Clear,
         Dock::MenuClear,
         Dock::Typing,
         Dock::MemberStats,
+        Dock::Call,
+        Dock::Counter,
+        Dock::MenuEmoji,
     ];
 
     pub fn place(self) -> Place {
         match self {
-            Dock::MenuClear => Place::MenuRow,
+            Dock::MenuClear | Dock::MenuEmoji => Place::MenuRow,
             Dock::Typing => Place::InsideRight,
             Dock::MemberStats => Place::Shifted,
+            Dock::Call => Place::After,
+            Dock::Counter => Place::AboveRight,
             Dock::Menu | Dock::Messages | Dock::Clear => Place::Beside,
         }
     }
@@ -206,10 +224,12 @@ impl Dock {
             // threads and DMs.
             Dock::Messages => Locate::Id("tb-pins"),
             Dock::Clear => Locate::MessageActions,
-            Dock::MenuClear => Locate::ContextMenu,
+            Dock::MenuClear | Dock::MenuEmoji => Locate::ContextMenu,
             // The message box.
-            Dock::Typing => Locate::Id("chat-composer"),
+            Dock::Typing | Dock::Counter => Locate::Id("chat-composer"),
             Dock::MemberStats => Locate::MemberList,
+            // "Voice Connected" and such.
+            Dock::Call => Locate::Id("rtc-state"),
         }
     }
 
@@ -226,9 +246,19 @@ impl Dock {
             Dock::Menu => (24.0, 12.0),
             Dock::Messages => (32.0, 8.0),
             Dock::Clear => (34.0, 4.0),
-            Dock::MenuClear => (52.0, 4.0),
+            Dock::MenuClear | Dock::MenuEmoji => (52.0, 4.0),
             Dock::Typing => (32.0, 4.0),
             Dock::MemberStats => (34.0, 16.0),
+            Dock::Call => (18.0, 6.0),
+            Dock::Counter => (18.0, 4.0),
+        }
+    }
+
+    /// How wide a dock that's text is, in points.
+    pub fn text_width(self) -> f32 {
+        match self {
+            Dock::Call => 84.0,
+            _ => 120.0,
         }
     }
 }
@@ -267,6 +297,59 @@ pub fn inside_right(found: &Found, size: i32, gap: i32) -> Option<Rect> {
         size,
         size,
     ))
+}
+
+/// Where [`Dock::Call`] goes: right of the anchor on its line, or above its
+/// parent if something's there. `None` for a hidden anchor.
+pub fn after(found: &Found, width: i32, height: i32, gap: i32) -> Option<Rect> {
+    let Found {
+        anchor,
+        obstacles,
+        bounds,
+    } = found;
+    if anchor.is_tiny() {
+        return None;
+    }
+    let top = anchor.top + (anchor.height() - height) / 2;
+    let spot = Rect::new(anchor.right + gap, top, width, height);
+    let free =
+        spot.right <= bounds.right && !obstacles.iter().any(|o| !o.is_tiny() && o.overlaps(&spot));
+    Some(if free {
+        spot
+    } else {
+        Rect::new(bounds.left, bounds.top - gap - height, width, height)
+    })
+}
+
+/// Where [`Dock::Counter`] goes: in the strip above the anchor, at its
+/// parent's right end, or inside the anchor left of [`Dock::Typing`] if
+/// something's there. `None` if neither has room.
+pub fn above_right(found: &Found, width: i32, height: i32, gap: i32) -> Option<Rect> {
+    let Found {
+        anchor,
+        obstacles,
+        bounds,
+    } = found;
+    if anchor.is_tiny() {
+        return None;
+    }
+    let above = Rect::new(
+        bounds.right - 4 * gap - width,
+        anchor.top - gap - height,
+        width,
+        height,
+    );
+    if above.top >= bounds.top && !obstacles.iter().any(|o| !o.is_tiny() && o.overlaps(&above)) {
+        return Some(above);
+    }
+    (anchor.width() > 4 * width).then(|| {
+        Rect::new(
+            anchor.right - 2 * gap - 2 * height - width,
+            anchor.top + (anchor.height() - height) / 2,
+            width,
+            height,
+        )
+    })
 }
 
 /// Where the pencil for an edited message goes: a `size` square `gap` right
@@ -495,6 +578,38 @@ mod tests {
             ..found
         };
         assert_eq!(inside_right(&squeezed, 32, 4), None);
+    }
+
+    #[test]
+    fn the_counter_goes_above_the_message_box_or_inside_it() {
+        // From the same dump as the message box above.
+        let mut found = Found {
+            anchor: Rect::new(743, 1046, 1151, 56),
+            obstacles: vec![Rect::new(1894, 1058, 32, 32)],
+            bounds: Rect::new(671, 1021, 1436, 90),
+        };
+        assert_eq!(
+            above_right(&found, 120, 18, 4),
+            Some(Rect::new(1971, 1024, 120, 18))
+        );
+        // A reply's bar takes the strip.
+        found.obstacles.push(Rect::new(671, 1021, 1436, 24));
+        assert_eq!(
+            above_right(&found, 120, 18, 4),
+            Some(Rect::new(1730, 1065, 120, 18))
+        );
+    }
+
+    #[test]
+    fn the_call_timer_goes_after_the_status_or_above_it() {
+        let mut found = Found {
+            anchor: Rect::new(20, 100, 110, 18),
+            obstacles: vec![Rect::new(20, 100, 110, 18), Rect::new(20, 120, 180, 16)],
+            bounds: Rect::new(20, 98, 220, 40),
+        };
+        assert_eq!(after(&found, 84, 18, 6), Some(Rect::new(136, 100, 84, 18)));
+        found.obstacles.push(Rect::new(180, 98, 24, 24));
+        assert_eq!(after(&found, 84, 18, 6), Some(Rect::new(20, 74, 84, 18)));
     }
 
     #[test]

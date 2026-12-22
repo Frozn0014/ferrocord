@@ -56,4 +56,49 @@ pub const CATALOG: &[(&str, &str)] = &[
         "IgnoreActivities",
         "hide what other people are playing or listening to",
     ),
+    (
+        "AlwaysTrust",
+        "skip the warnings for untrusted links and risky downloads (needs the overlay)",
+    ),
+    (
+        "CallTimer",
+        "show how long you've been in a call (needs the overlay)",
+    ),
+    (
+        "CharacterCounter",
+        "count the characters in the message box (needs the overlay)",
+    ),
+    (
+        "CopyEmojiMarkdown",
+        "copy emojis as markdown from the emoji picker (needs the overlay)",
+    ),
+    (
+        "CustomIdle",
+        "choose when you go idle ([CustomIdle] idle_timeout)",
+    ),
+    (
+        "DontRoundMyTimestamps",
+        "round relative times down: 7.6 years ago is 7, not 8",
+    ),
+    (
+        "GifPaste",
+        "picking a GIF puts its link in the message box (needs the overlay)",
+    ),
+    ("iLoveSpam", "don't hide messages from likely spammers"),
+    (
+        "MentionAvatars",
+        "show avatars and role icons in mentions (needs the overlay)",
+    ),
 ];
+
+/// Plugins that stay off until the config lists them as `true`, unlike the
+/// rest, which run unless listed as `false`. For ones nobody should get just
+/// by updating: AlwaysTrust takes a security warning away, and
+/// DontRoundMyTimestamps changes text in other people's messages.
+pub const OPT_IN: &[&str] = &["AlwaysTrust", "DontRoundMyTimestamps"];
+
+/// Whether a plugin runs, from what the config says about it. Both the proxy
+/// and the overlay ask this, so they agree.
+pub fn plugin_enabled(name: &str, listed: Option<bool>) -> bool {
+    listed.unwrap_or_else(|| !OPT_IN.contains(&name))
+}

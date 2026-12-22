@@ -17,7 +17,9 @@
 //! lock is held during a UI Automation call, so the UI thread, which
 //! answers those calls, never waits on this one.
 
-use std::cell::RefCell;
+mod actions;
+
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex};
@@ -42,9 +44,14 @@ use windows::Win32::UI::HiDpi::{
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 use windows::core::{Interface, Result};
 
+use ferrocord_core::link::EmojiQuery;
+
 use crate::dock::{self, Dock, Found, Locate, Rect, Tone, WORKSPACE_ID};
 use crate::log::log;
 use crate::window;
+
+use actions::{Cells, Finders, GifClick};
+pub use actions::{emoji_text, menu_emoji, take_gif_click};
 
 /// The least time between two looks.
 const MIN_INTERVAL: Duration = Duration::from_millis(200);
@@ -92,6 +99,11 @@ pub struct Seen {
     pub edited: Vec<(String, Rect)>,
     /// The toolbars over messages, which nothing the overlay adds covers.
     pub toolbars: Vec<Rect>,
+    /// How many characters are selected and how many there are in the message
+    /// box (CharacterCounter).
+    pub typed: Option<(usize, usize)>,
+    /// Each mention of someone in a message, with the picture for it.
+    pub mentions: Vec<(Rect, String)>,
 }
 
 struct State {
@@ -107,6 +119,14 @@ struct State {
     menus: BTreeMap<isize, Vec<Rect>>,
     /// Until when to check for menus each frame, after a click.
     menu_watch: Option<Instant>,
+    /// The last click.
+    clicked: Option<Instant>,
+    /// What each window's open emoji or GIF picker shows.
+    cells: BTreeMap<isize, Cells>,
+    /// The emoji the last right-click was on, and when that was.
+    menu_emoji: Option<(EmojiQuery, Instant)>,
+    /// A GIF whose link is to go into the message box.
+    gif_click: Option<GifClick>,
 }
 
 static STATE: Mutex<State> = Mutex::new(State {
@@ -116,6 +136,10 @@ static STATE: Mutex<State> = Mutex::new(State {
     menu_ghost: None,
     menus: BTreeMap::new(),
     menu_watch: None,
+    clicked: None,
+    cells: BTreeMap::new(),
+    menu_emoji: None,
+    gif_click: None,
 });
 
 /// Where the window's open menus (a right-click's and its submenus) or
@@ -147,6 +171,8 @@ struct Look {
     /// Where the open menus are (a submenu is a second one), in screen
     /// pixels; empty if none is open.
     menus: Vec<Rect>,
+    /// What the open picker shows; `None` while a menu hides it.
+    cells: Option<Cells>,
 }
 
 /// Called when the app's window got a right-click at `x`, `y` (screen
@@ -159,6 +185,7 @@ pub fn right_clicked(x: i32, y: i32) {
             .flat_map(|s| &s.ghost_messages)
             .find(|(_, r)| r.left <= x && x < r.right && r.top <= y && y < r.bottom)
             .map(|(id, _)| id.clone());
+        actions::emoji_right_clicked(&mut state, x, y);
     }
     refresh();
 }
@@ -236,6 +263,7 @@ pub fn forget(hwnd: isize) {
         state.found.remove(&hwnd);
         state.seen.remove(&hwnd);
         state.menus.remove(&hwnd);
+        state.cells.remove(&hwnd);
     }
 }
 
@@ -265,6 +293,7 @@ fn run() {
                 }
             }
             let client = client.as_ref().expect("made above");
+            actions::paste_gif(client);
             // Watching, a full look still waits for the app to present and for
             // its interval; otherwise `wait` saw to both.
             let due =
@@ -299,6 +328,7 @@ fn run() {
 pub fn watch_menus() {
     if let Ok(mut state) = STATE.lock() {
         state.menu_watch = Some(Instant::now() + MENU_WATCH);
+        state.clicked = Some(Instant::now());
         WAKE.notify_one();
     }
 }
@@ -335,10 +365,19 @@ fn pause(time: Duration) {
 fn check_menus(client: &Client, hwnd: isize) {
     // SAFETY: a plain COM call; a stale window fails with an error.
     let menus = unsafe { client.uia.ElementFromHandle(HWND(hwnd as _)) }
-        .and_then(|root| client.covers(&root))
+        .and_then(|root| {
+            let covers = client.covers(&root)?;
+            if covers.is_empty() {
+                client.uncovered();
+            } else {
+                client.trust(&root);
+            }
+            Ok(covers)
+        })
         .unwrap_or_default();
     let changed = STATE.lock().is_ok_and(|mut state| {
         let old = if menus.is_empty() {
+            actions::menu_closed(&mut state);
             state.menus.remove(&hwnd)
         } else {
             state.menus.insert(hwnd, menus.clone())
@@ -373,6 +412,7 @@ fn look(client: &Client, hwnd: isize) {
         seen,
         channel,
         menus,
+        cells,
     } = match client.find(hwnd, menu_for_ghost) {
         Ok(found) => found,
         Err(e) => {
@@ -386,6 +426,7 @@ fn look(client: &Client, hwnd: isize) {
                 seen: Some(Seen::default()),
                 channel: None,
                 menus: Vec::new(),
+                cells: Some(Cells::default()),
             }
         }
     };
@@ -393,6 +434,18 @@ fn look(client: &Client, hwnd: isize) {
         crate::link::viewing(&channel);
     }
     let changed = STATE.lock().is_ok_and(|mut state| {
+        match cells {
+            Some(cells) if cells == Cells::default() => {
+                state.cells.remove(&hwnd);
+            }
+            Some(cells) => {
+                state.cells.insert(hwnd, cells);
+            }
+            None => {}
+        }
+        if menus.is_empty() {
+            actions::menu_closed(&mut state);
+        }
         // `seen` is held back while a menu is open.
         let menu_open = !menus.is_empty();
         let old_menus = if menu_open {
@@ -511,6 +564,7 @@ struct Client {
     /// Matches the elements of the messages the overlay marks (see
     /// [`Client::marked`]), made again only when which ones changes.
     marks: RefCell<Option<(Vec<String>, IUIAutomationCondition)>>,
+    finders: Finders,
 }
 
 /// The `AutomationId` Phoenix gives a message's text.
@@ -668,6 +722,7 @@ impl Client {
                 UIA_ControlTypePropertyId,
                 &VARIANT::from(UIA_ListControlTypeId.0),
             )?;
+            let finders = Finders::new(&uia)?;
             log!("UI Automation client ready");
             Ok(Client {
                 uia,
@@ -680,6 +735,7 @@ impl Client {
                 members,
                 lists,
                 marks: RefCell::new(None),
+                finders,
             })
         }
     }
@@ -696,11 +752,33 @@ impl Client {
             let root = self.uia.ElementFromHandle(HWND(hwnd as _))?;
             let walker = self.uia.RawViewWalker()?;
             let mut docks = Docks::new();
+            let features = crate::config::features();
+            let in_call =
+                crate::link::with(|history, connected| connected && history.call.is_some());
+            // Two docks by one control need one search.
+            let mut by_place: Vec<(Locate, Option<Found>)> = Vec::new();
             for (dock, condition) in &self.conditions {
+                // Each search walks the whole tree, so none for nothing.
+                let wanted = match dock {
+                    Dock::Typing => features.typing_button,
+                    Dock::Counter => features.character_counter,
+                    Dock::Call => features.call_timer && in_call == Some(true),
+                    _ => true,
+                };
+                if !wanted {
+                    continue;
+                }
+                if let Some((_, found)) = by_place.iter().find(|(l, _)| *l == dock.locate()) {
+                    if let Some(found) = found {
+                        docks.insert(*dock, found.clone());
+                    }
+                    continue;
+                }
                 // Not found comes back as an error too.
                 let Ok(anchor) =
                     root.FindFirstBuildCache(TreeScope_Descendants, condition, &self.cache)
                 else {
+                    by_place.push((dock.locate(), None));
                     continue;
                 };
                 let parent = walker.GetParentElementBuildCache(&anchor, &self.cache)?;
@@ -710,14 +788,13 @@ impl Client {
                 for i in 0..siblings.Length()? {
                     obstacles.push(bounds(&siblings.GetElement(i)?)?);
                 }
-                docks.insert(
-                    *dock,
-                    Found {
-                        anchor: bounds(&anchor)?,
-                        obstacles,
-                        bounds: bounds(&parent)?,
-                    },
-                );
+                let found = Found {
+                    anchor: bounds(&anchor)?,
+                    obstacles,
+                    bounds: bounds(&parent)?,
+                };
+                by_place.push((dock.locate(), Some(found.clone())));
+                docks.insert(*dock, found);
             }
             if Dock::ALL.iter().any(|d| d.locate() == Locate::TitleBar)
                 && let Some(found) = self.title_bar(&root)?
@@ -737,7 +814,13 @@ impl Client {
             if let Ok(menu) =
                 root.FindFirstBuildCache(TreeScope_Descendants, &self.menu, &self.cache)
             {
-                if menu_for_ghost && self.is_message_menu(&menu)? {
+                let of_message = self.is_message_menu(&menu)?;
+                let row = if of_message {
+                    menu_for_ghost.then_some(Dock::MenuClear)
+                } else {
+                    actions::menu_emoji().map(|_| Dock::MenuEmoji)
+                };
+                if let Some(row) = row {
                     let window = match root.FindFirstBuildCache(
                         TreeScope_Children,
                         &self.workspace,
@@ -755,7 +838,7 @@ impl Client {
                         }
                     };
                     docks.insert(
-                        Dock::MenuClear,
+                        row,
                         Found {
                             anchor: bounds(&menu)?,
                             obstacles: Vec::new(),
@@ -768,6 +851,7 @@ impl Client {
                     seen: None,
                     channel: None,
                     menus: self.menus(&root)?,
+                    cells: None,
                 });
             }
             // Anything else that opens over the app (the inbox, a dialog, a
@@ -775,13 +859,16 @@ impl Client {
             // emptied while it's open.
             let popups = self.covering_popups(&root)?;
             if !popups.is_empty() {
+                self.trust(&root);
                 return Ok(Look {
                     docks,
                     seen: None,
                     channel: None,
                     menus: popups,
+                    cells: Some(self.cells(&root).unwrap_or_default()),
                 });
             }
+            self.uncovered();
             // The toolbars over messages, each with its message's bounds, and
             // those over deleted messages kept on screen apart: the Clear
             // button only docks by those.
@@ -866,6 +953,15 @@ impl Client {
                     seen.tinted.push((area, tone));
                 }
             }
+            if features.mention_avatars {
+                // Not worth losing the rest over.
+                seen.mentions = self
+                    .mentions(&root, &walker, &toolbar_rects)
+                    .unwrap_or_default();
+            }
+            if features.character_counter {
+                seen.typed = self.typed(&root);
+            }
             seen.toolbars = toolbar_rects;
             let mut cursor = POINT::default();
             if GetCursorPos(&mut cursor).is_ok()
@@ -883,6 +979,7 @@ impl Client {
                 seen: Some(seen),
                 channel: self.channel_on_screen(&root, &walker).ok().flatten(),
                 menus: Vec::new(),
+                cells: Some(Cells::default()),
             })
         }
     }

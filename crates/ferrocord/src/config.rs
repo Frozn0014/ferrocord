@@ -29,6 +29,8 @@ pub struct Config {
     keyword_logger: KeywordLoggerSettings,
     #[serde(default, rename = "TextReplace")]
     text_replace: TextReplaceSettings,
+    #[serde(default, rename = "CustomIdle")]
+    custom_idle: CustomIdleSettings,
     #[serde(default)]
     install: InstallSettings,
     #[serde(default)]
@@ -53,6 +55,25 @@ struct KeywordLoggerSettings {
     keywords: Vec<String>,
 }
 
+/// `[CustomIdle]`: when you go idle.
+#[derive(Deserialize, PartialEq)]
+#[serde(default)]
+struct CustomIdleSettings {
+    /// Minutes without using the PC; 0 for never.
+    idle_timeout: u32,
+    /// Stay idle on coming back until you say otherwise.
+    remain_in_idle: bool,
+}
+
+impl Default for CustomIdleSettings {
+    fn default() -> Self {
+        CustomIdleSettings {
+            idle_timeout: 10,
+            remain_in_idle: true,
+        }
+    }
+}
+
 /// `[TextReplace] rules = [{ find = "{{shrug}}", replace = "¯\\_(ツ)_/¯" }]`.
 #[derive(Deserialize, Default, PartialEq)]
 struct TextReplaceSettings {
@@ -69,9 +90,10 @@ pub struct Replacement {
 
 impl Config {
     /// A plugin runs unless the config lists it as `false`, so a missing file
-    /// (or a plugin nobody listed) runs everything.
+    /// (or a plugin nobody listed) runs everything but the opt-in ones
+    /// ([`ferrocord_core::OPT_IN`]).
     pub fn enabled(&self, name: &str) -> bool {
-        self.plugins.get(name).copied().unwrap_or(true)
+        ferrocord_core::plugin_enabled(name, self.plugins.get(name).copied())
     }
 
     /// Whether the config lists the plugin as `true`: the installer's preselection,
@@ -88,6 +110,18 @@ impl Config {
     /// TextReplace's rules, applied in order.
     pub fn replacements(&self) -> &[Replacement] {
         &self.text_replace.rules
+    }
+
+    /// How long the PC goes unused before CustomIdle makes you idle; `None`
+    /// for never.
+    pub fn idle_timeout(&self) -> Option<Duration> {
+        let minutes = self.custom_idle.idle_timeout;
+        (minutes > 0).then(|| Duration::from_secs(u64::from(minutes) * 60))
+    }
+
+    /// Whether CustomIdle keeps you idle until you say otherwise.
+    pub fn remain_in_idle(&self) -> bool {
+        self.custom_idle.remain_in_idle
     }
 
     /// Channels chosen at install (`None` before the first interactive install).
@@ -261,5 +295,23 @@ mod tests {
     #[test]
     fn empty_config_runs_everything() {
         assert!(Config::default().enabled("anything"));
+    }
+
+    #[test]
+    fn opt_in_plugins_wait_to_be_listed() {
+        assert!(!Config::default().enabled("AlwaysTrust"));
+        let cfg: Config = toml::from_str("[plugins]\nAlwaysTrust = true\n").unwrap();
+        assert!(cfg.enabled("AlwaysTrust"));
+    }
+
+    #[test]
+    fn idle_settings_default_to_discords_ten_minutes() {
+        let ten = Some(Duration::from_secs(600));
+        assert_eq!(Config::default().idle_timeout(), ten);
+        assert!(Config::default().remain_in_idle());
+        let cfg: Config = toml::from_str("[CustomIdle]\nremain_in_idle = false\n").unwrap();
+        assert_eq!((cfg.idle_timeout(), cfg.remain_in_idle()), (ten, false));
+        let cfg: Config = toml::from_str("[CustomIdle]\nidle_timeout = 0\n").unwrap();
+        assert_eq!(cfg.idle_timeout(), None);
     }
 }

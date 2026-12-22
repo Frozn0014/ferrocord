@@ -16,7 +16,7 @@ pub const PIPE_NAME: &str = r"\\.\pipe\ferrocord-ui";
 
 /// Bumped on a change one side can't read from the other. A side that gets a
 /// hello with another version closes the link.
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 
 /// Longest line either side accepts, so a broken peer can't make the other
 /// buffer without end. A backlog of a thousand long messages fits.
@@ -41,6 +41,17 @@ pub enum ToProxy {
     Viewing {
         channel_id: String,
     },
+    /// Go back online (CustomIdle). It answers with [`ToUi::Idle`].
+    ExitIdle,
+    /// The markdown of a custom emoji. It answers with [`ToUi::Emoji`].
+    Emoji {
+        emoji: EmojiQuery,
+    },
+    /// An avatar or role icon ([`Mention::image`]). It answers with
+    /// [`ToUi::Image`].
+    Image {
+        path: String,
+    },
 }
 
 /// Proxy → overlay.
@@ -63,6 +74,17 @@ pub enum ToUi {
         /// The member counts of the server you're in, if you're in one.
         #[serde(default)]
         stats: Option<GuildStats>,
+        /// When you joined the call you're in, in Unix milliseconds.
+        #[serde(default)]
+        call: Option<u64>,
+        /// Whether you have full Nitro, which doubles the message length.
+        #[serde(default)]
+        nitro: bool,
+        /// CustomIdle keeps you idle until you say otherwise.
+        #[serde(default)]
+        idle: bool,
+        #[serde(default)]
+        mentions: Vec<Mentions>,
     },
     /// A message was deleted or edited.
     Logged {
@@ -89,6 +111,59 @@ pub enum ToUi {
     Stats {
         stats: Option<GuildStats>,
     },
+    /// You joined, moved between or left (`None`) voice channels.
+    Call {
+        since: Option<u64>,
+    },
+    /// Whether you have full Nitro.
+    Account {
+        nitro: bool,
+    },
+    /// You're back, but CustomIdle keeps you idle until you say otherwise;
+    /// or no longer.
+    Idle {
+        held: bool,
+    },
+    /// A message that mentions users or roles (MentionAvatars).
+    Mentions {
+        message: Mentions,
+    },
+    /// The answer to [`ToProxy::Emoji`]. `None`: the proxy doesn't know it.
+    Emoji {
+        emoji: EmojiQuery,
+        markdown: Option<String>,
+    },
+    /// The answer to [`ToProxy::Image`]: the PNG in hex. `None`: it couldn't
+    /// be fetched.
+    Image {
+        path: String,
+        png: Option<String>,
+    },
+}
+
+/// A custom emoji as the overlay reads it from the emoji picker.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct EmojiQuery {
+    /// `None` if the app doesn't say; the name then has to be unique.
+    pub id: Option<String>,
+    pub name: String,
+}
+
+/// The users and roles one message mentions.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Mentions {
+    pub message_id: String,
+    pub mentions: Vec<Mention>,
+}
+
+/// One mentioned user or role.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Mention {
+    /// What may follow the `@`: a nickname, display name or username.
+    pub names: Vec<String>,
+    /// The picture's path on Discord's CDN, without its extension:
+    /// `avatars/<user>/<hash>`.
+    pub image: String,
 }
 
 /// How many members the server you're in has: online, in all, and in a
@@ -191,6 +266,30 @@ mod tests {
                     keyword: "rust".into(),
                 }],
                 stats: None,
+                call: Some(1_700_000_000_000),
+                nitro: true,
+                idle: false,
+                mentions: vec![Mentions {
+                    message_id: "5".into(),
+                    mentions: vec![Mention {
+                        names: vec!["Ferris".into()],
+                        image: "avatars/9/abc".into(),
+                    }],
+                }],
+            },
+            ToUi::Call { since: None },
+            ToUi::Account { nitro: false },
+            ToUi::Idle { held: true },
+            ToUi::Emoji {
+                emoji: EmojiQuery {
+                    id: None,
+                    name: "crab".into(),
+                },
+                markdown: Some("<:crab:1>".into()),
+            },
+            ToUi::Image {
+                path: "avatars/9/abc".into(),
+                png: Some("89504e47".into()),
             },
             ToUi::Logged { entry },
             ToUi::Channel {
@@ -229,7 +328,7 @@ mod tests {
             assert_eq!(decode::<ToUi>(&line).unwrap(), message);
         }
         let hello = encode(&ToProxy::Hello { version: VERSION }).unwrap();
-        assert_eq!(hello, "{\"type\":\"hello\",\"version\":5}\n");
+        assert_eq!(hello, "{\"type\":\"hello\",\"version\":6}\n");
         let clear = encode(&ToProxy::ClearGhosts {
             message_ids: vec!["3".into()],
         })

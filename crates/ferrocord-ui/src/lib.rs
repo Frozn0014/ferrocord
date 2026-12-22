@@ -21,6 +21,8 @@
 
 #[cfg(windows)]
 mod anchor;
+#[cfg(windows)]
+mod clipboard;
 mod config;
 mod dock;
 mod font;
@@ -46,12 +48,15 @@ mod mirror;
 #[cfg(windows)]
 mod overlay;
 #[cfg(windows)]
+mod pictures;
+#[cfg(windows)]
 mod recolor;
 #[cfg(windows)]
 mod render;
 mod routing;
 #[cfg(windows)]
 mod shift;
+mod text;
 mod theme;
 #[cfg(windows)]
 mod tint;

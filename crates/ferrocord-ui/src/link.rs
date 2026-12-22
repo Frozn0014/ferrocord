@@ -11,7 +11,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use ferrocord_core::link::{self, MAX_LINE, PIPE_NAME, ToProxy, ToUi, VERSION};
+use ferrocord_core::link::{self, EmojiQuery, MAX_LINE, PIPE_NAME, ToProxy, ToUi, VERSION};
 
 use crate::history::History;
 use crate::log::log;
@@ -97,10 +97,71 @@ pub fn viewing(channel_id: &str) {
     });
 }
 
+/// Goes back online, for CustomIdle's "Exit idle".
+pub fn exit_idle() {
+    std::thread::spawn(|| {
+        if let Err(e) = request(&ToProxy::ExitIdle, |reply| {
+            matches!(reply, ToUi::Idle { .. })
+        }) {
+            log!("couldn't go back online: {e}");
+        }
+    });
+}
+
+/// A custom emoji's markdown, if the proxy knows it. Waits for the answer.
+pub fn emoji_markdown(emoji: &EmojiQuery) -> std::io::Result<Option<String>> {
+    let mut answer = None;
+    request(
+        &ToProxy::Emoji {
+            emoji: emoji.clone(),
+        },
+        |reply| match reply {
+            ToUi::Emoji { emoji: e, markdown } if e == emoji => {
+                answer = markdown.clone();
+                true
+            }
+            _ => false,
+        },
+    )?;
+    Ok(answer)
+}
+
+/// The PNG at `path` on Discord's CDN, fetched by the proxy. Waits for it.
+pub fn image(path: &str) -> Option<Vec<u8>> {
+    let mut answer = None;
+    let result = request(
+        &ToProxy::Image {
+            path: path.to_owned(),
+        },
+        |reply| match reply {
+            ToUi::Image { path: p, png } if p == path => {
+                answer = png.as_deref().and_then(from_hex);
+                true
+            }
+            _ => false,
+        },
+    );
+    if let Err(e) = result {
+        log!("couldn't get an avatar: {e}");
+    }
+    answer
+}
+
+fn from_hex(hex: &str) -> Option<Vec<u8>> {
+    let digit = |b: u8| (b as char).to_digit(16);
+    hex.as_bytes()
+        .chunks(2)
+        .map(|pair| {
+            let [high, low] = pair else { return None };
+            Some((digit(*high)? * 16 + digit(*low)?) as u8)
+        })
+        .collect()
+}
+
 /// Sends one request on a short connection of its own, and reads until
 /// `done` says the proxy has answered it, so the proxy isn't cut off
 /// mid-reply.
-fn request(message: &ToProxy, done: impl Fn(&ToUi) -> bool) -> std::io::Result<()> {
+fn request(message: &ToProxy, mut done: impl FnMut(&ToUi) -> bool) -> std::io::Result<()> {
     let mut pipe = File::options().read(true).write(true).open(PIPE_NAME)?;
     let hello =
         link::encode(&ToProxy::Hello { version: VERSION }).map_err(std::io::Error::other)?;
@@ -200,4 +261,16 @@ fn set_connected(connected: bool) {
         linked.connected = connected;
     }
     crate::window::wake_all();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hex_reads_back() {
+        assert_eq!(from_hex("89504e47"), Some(vec![0x89, 0x50, 0x4e, 0x47]));
+        assert_eq!(from_hex("895"), None);
+        assert_eq!(from_hex("zz"), None);
+    }
 }

@@ -36,7 +36,8 @@ use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::core::{Interface, Result};
 
 use crate::dock::{
-    Dock, MAX_HOLES, Place, Shift, edited_mark, inside_right, menu_row, place_left, shifted_strip,
+    Dock, MAX_HOLES, Place, Shift, above_right, after, edited_mark, inside_right, menu_row,
+    place_left, shifted_strip,
 };
 use crate::gui::{Docked, Marks};
 use crate::log::log;
@@ -221,6 +222,9 @@ fn draw(target: &mut Target, hwnd: isize) -> Option<Duration> {
         Dock::Clear | Dock::MenuClear => features.kept_deleted(),
         Dock::Typing => features.typing_button,
         Dock::MemberStats => features.member_counts,
+        Dock::Call => features.call_timer,
+        Dock::Counter => features.character_counter,
+        Dock::MenuEmoji => features.copy_emoji,
     });
     let mut marks = marks(hwnd, pixels_per_point);
     if !features.edit_pencils() {
@@ -228,6 +232,9 @@ fn draw(target: &mut Target, hwnd: isize) -> Option<Duration> {
     }
     if !features.keyword_logger {
         marks.keywords.clear();
+    }
+    if !features.mention_avatars {
+        marks.mentions.clear();
     }
     // Under the overlay's own UI: the member list moved down, and the
     // counts only where that made room for them.
@@ -296,12 +303,15 @@ fn docked(hwnd: isize, pixels_per_point: f32) -> Vec<Docked> {
             let (size, gap) = dock.size_and_gap();
             let size = (size * pixels_per_point).round() as i32;
             let gap = (gap * pixels_per_point).round() as i32;
+            let width = (dock.text_width() * pixels_per_point).round() as i32;
             let found = found.offset(-origin.x, -origin.y);
             let spot = match dock.place() {
                 Place::Beside => place_left(&found, size, size, gap)?,
                 Place::MenuRow => menu_row(&found, size, gap)?,
                 Place::InsideRight => inside_right(&found, size, gap)?,
                 Place::Shifted => shifted_strip(&found, size, gap)?,
+                Place::After => after(&found, width, size, gap)?,
+                Place::AboveRight => above_right(&found, width, size, gap)?,
             };
             if crate::anchor::covered(&covers, &spot) {
                 return None;
@@ -389,6 +399,13 @@ fn marks(hwnd: isize, pixels_per_point: f32) -> Marks {
             .iter()
             .filter(|r| shown(r))
             .map(|r| points(*r))
+            .collect(),
+        typed: seen.typed,
+        mentions: seen
+            .mentions
+            .iter()
+            .filter(|(r, _)| shown(r))
+            .map(|(r, image)| (points(*r), image.clone()))
             .collect(),
     }
 }

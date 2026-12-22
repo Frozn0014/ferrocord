@@ -1,5 +1,7 @@
+mod cdn;
 mod config;
 mod gateway;
+mod idle;
 mod install;
 mod launch;
 mod link;
@@ -278,7 +280,7 @@ async fn run_proxy(launch: Option<std::process::Command>) -> anyhow::Result<()> 
 
     // The overlay inside Discord talks to the proxy over a named pipe.
     #[cfg(windows)]
-    tokio::spawn(link::pipe::serve(link::client()));
+    tokio::spawn(link::pipe::serve(link::client(), shared.upstream.clone()));
 
     tracing::info!("ferrocord listening on {LISTEN} (Ctrl+C to stop)");
 

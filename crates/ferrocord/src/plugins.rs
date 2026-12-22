@@ -44,6 +44,17 @@ pub fn all(dir: &Path, revive: bool, config: Arc<RwLock<Config>>) -> Result<Vec<
         Box::new(ClearUrls),
         Box::new(NoBlockedMessages::default()),
         Box::new(HideOthersTyping::default()),
+        // Only reads, so before MessageLogger, which rewrites messages.
+        Box::new(MentionAvatars),
+        Box::new(ILoveSpam),
+        Box::new(DontRoundMyTimestamps::default()),
+        Box::new(crate::idle::CustomIdle::new(config.clone())),
+        // These work inside the app; the proxy only knows their names.
+        Box::new(InOverlay("AlwaysTrust")),
+        Box::new(InOverlay("CallTimer")),
+        Box::new(InOverlay("CharacterCounter")),
+        Box::new(InOverlay("CopyEmojiMarkdown")),
+        Box::new(InOverlay("GifPaste")),
         Box::new(KeywordLogger::open(
             &dir.join("keywords.log"),
             config.clone(),
@@ -1128,6 +1139,289 @@ fn strip_activities(v: &mut Value) {
     }
 }
 
+/// A plugin the overlay carries out (`ferrocord-ui`), which reads the same
+/// config. What it needs from Discord comes over the link.
+struct InOverlay(&'static str);
+
+impl Plugin for InOverlay {
+    fn name(&self) -> &'static str {
+        self.0
+    }
+}
+
+/// Whether a REST response holds messages: a channel's, a search's or pins.
+fn lists_messages(method: &str, path: &str) -> bool {
+    method == "GET"
+        && (path.ends_with("/messages")
+            || path.ends_with("/messages/search")
+            || path.ends_with("/pins"))
+}
+
+/// Tells the overlay who each message mentions, so it can draw their avatars.
+struct MentionAvatars;
+
+impl MentionAvatars {
+    /// Messages may be nested: search results come in lists of lists.
+    fn read(value: &Value) {
+        match value {
+            Value::Array(items) => items.iter().for_each(Self::read),
+            Value::Object(fields) if fields.contains_key("mentions") => {
+                crate::link::client().mentions(value);
+            }
+            Value::Object(fields) => ["messages", "items", "message"]
+                .iter()
+                .filter_map(|f| fields.get(*f))
+                .for_each(Self::read),
+            _ => {}
+        }
+    }
+}
+
+impl Plugin for MentionAvatars {
+    fn name(&self) -> &'static str {
+        "MentionAvatars"
+    }
+
+    fn on_gateway_event(&self, event: &str, data: &Value) -> Action {
+        if matches!(event, "MESSAGE_CREATE" | "MESSAGE_UPDATE") {
+            Self::read(data);
+        }
+        Action::Pass
+    }
+
+    fn wants_response(&self, method: &str, path: &str) -> bool {
+        lists_messages(method, path)
+    }
+
+    fn on_response_body(&self, _method: &str, _path: &str, _query: &str, body: &mut Value) {
+        Self::read(body);
+    }
+}
+
+/// Takes the "likely spammer" flag off everyone, so the client doesn't fold
+/// their messages away.
+struct ILoveSpam;
+
+/// The user flag Discord sets on accounts it takes for spammers.
+const SPAMMER: u64 = 1 << 20;
+
+/// Clears [`SPAMMER`] on every user in `value`. Messages, channels and
+/// members have a `flags` too, with other meanings; only users have a
+/// `username`.
+fn clear_spammers(value: &mut Value) -> bool {
+    let mut changed = false;
+    match value {
+        Value::Array(items) => {
+            for item in items {
+                changed |= clear_spammers(item);
+            }
+        }
+        Value::Object(fields) => {
+            if fields.contains_key("username") {
+                for name in ["flags", "public_flags"] {
+                    if let Some(flags) = fields.get_mut(name)
+                        && let Some(bits) = flags.as_u64().filter(|b| b & SPAMMER != 0)
+                    {
+                        *flags = (bits & !SPAMMER).into();
+                        changed = true;
+                    }
+                }
+            }
+            for field in fields.values_mut() {
+                changed |= clear_spammers(field);
+            }
+        }
+        _ => {}
+    }
+    changed
+}
+
+impl Plugin for ILoveSpam {
+    fn name(&self) -> &'static str {
+        "iLoveSpam"
+    }
+
+    fn on_gateway_data(&self, _event: &str, data: &mut Value) -> bool {
+        clear_spammers(data)
+    }
+
+    fn wants_response(&self, method: &str, path: &str) -> bool {
+        lists_messages(method, path)
+    }
+
+    fn on_response_body(&self, _method: &str, _path: &str, _query: &str, body: &mut Value) {
+        clear_spammers(body);
+    }
+}
+
+/// Rounds the relative times in messages (`<t:…:R>`) down: 7.6 years ago is
+/// "7 years ago", not "8 years ago".
+///
+/// The client rounds and words these itself, so one it would round up is
+/// replaced by the right words. That loses its hover date and it no longer
+/// counts on, so only those are replaced, and only from a day up, where the
+/// words stay right for hours. The words are English. Your own messages are
+/// left alone, or the words would end up in them when you edit one.
+#[derive(Default)]
+struct DontRoundMyTimestamps {
+    self_id: Mutex<Option<String>>,
+}
+
+/// How the client words a stretch of time, with moment.js's steps and a
+/// choice of rounding, and whether it's a day or more.
+fn time_in_words(seconds: u64, round: fn(f64) -> f64) -> (String, bool) {
+    let seconds = seconds as f64;
+    let days = seconds / 86_400.0;
+    // The average month and year of the Gregorian calendar.
+    let (d, mo, y) = (
+        round(days),
+        round(days / 30.436_875),
+        round(days / 365.242_5),
+    );
+    let (m, h) = (round(seconds / 60.0), round(seconds / 3600.0));
+    let long = h >= 22.0;
+    let words = if seconds < 45.0 {
+        "a few seconds".to_owned()
+    } else if m <= 1.0 {
+        "a minute".to_owned()
+    } else if m < 45.0 {
+        format!("{m} minutes")
+    } else if h <= 1.0 {
+        "an hour".to_owned()
+    } else if h < 22.0 {
+        format!("{h} hours")
+    } else if d <= 1.0 {
+        "a day".to_owned()
+    } else if d < 26.0 {
+        format!("{d} days")
+    } else if mo <= 1.0 {
+        "a month".to_owned()
+    } else if mo < 11.0 {
+        format!("{mo} months")
+    } else if y <= 1.0 {
+        "a year".to_owned()
+    } else {
+        format!("{y} years")
+    };
+    (words, long)
+}
+
+/// `at` as words rounded down, if the client would round it up. Both are Unix
+/// seconds.
+fn rounded_down(at: i64, now: i64) -> Option<String> {
+    let apart = at.abs_diff(now);
+    let (down, long) = time_in_words(apart, f64::floor);
+    let (nearest, _) = time_in_words(apart, f64::round);
+    (long && down != nearest).then(|| {
+        if at > now {
+            format!("in {down}")
+        } else {
+            format!("{down} ago")
+        }
+    })
+}
+
+/// `text` with its relative times rounded down; `None` if none change. Code
+/// shows timestamps as they're written, so it's left alone.
+fn round_down_times(text: &str, now: i64) -> Option<String> {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    let mut ticks = 0;
+    let mut changed = false;
+    while let Some((before, after)) = rest.split_once("<t:") {
+        out.push_str(before);
+        ticks += before.matches('`').count();
+        let words = after.split_once('>').and_then(|(tag, tail)| {
+            let at = tag.strip_suffix(":R")?.parse().ok()?;
+            Some((rounded_down(at, now)?, tail))
+        });
+        match words {
+            Some((words, tail)) if ticks % 2 == 0 => {
+                out.push_str(&words);
+                rest = tail;
+                changed = true;
+            }
+            _ => {
+                out.push_str("<t:");
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    changed.then_some(out)
+}
+
+impl DontRoundMyTimestamps {
+    /// Edits the messages in `value`, leaving yours alone.
+    fn edit(&self, value: &mut Value) -> bool {
+        // Without knowing who you are, any message could be yours.
+        let Some(me) = self.self_id.lock().clone() else {
+            return false;
+        };
+        let now = i64::try_from(unix_millis() / 1000).unwrap_or(i64::MAX);
+        edit_messages(value, &me, now)
+    }
+}
+
+fn edit_messages(value: &mut Value, me: &str, now: i64) -> bool {
+    let mut changed = false;
+    match value {
+        Value::Array(items) => {
+            for item in items {
+                changed |= edit_messages(item, me, now);
+            }
+        }
+        Value::Object(fields) => {
+            let author = fields.get("author").and_then(|a| str_field(a, "id"));
+            if author.is_some_and(|id| id != me)
+                && let Some(Value::String(text)) = fields.get_mut("content")
+                && let Some(new) = round_down_times(text, now)
+            {
+                *text = new;
+                changed = true;
+            }
+            // A reply's original, search results and pins.
+            for name in ["referenced_message", "messages", "items", "message"] {
+                if let Some(inner) = fields.get_mut(name) {
+                    changed |= edit_messages(inner, me, now);
+                }
+            }
+        }
+        _ => {}
+    }
+    changed
+}
+
+impl Plugin for DontRoundMyTimestamps {
+    fn name(&self) -> &'static str {
+        "DontRoundMyTimestamps"
+    }
+
+    fn on_gateway_event(&self, event: &str, data: &Value) -> Action {
+        if event == "READY" {
+            // Without the English words this has nothing right to say.
+            let english = data
+                .get("user")
+                .and_then(|user| str_field(user, "locale"))
+                .is_none_or(|locale| locale.starts_with("en"));
+            *self.self_id.lock() = ready_user_id(data).filter(|_| english);
+        }
+        Action::Pass
+    }
+
+    fn on_gateway_data(&self, event: &str, data: &mut Value) -> bool {
+        matches!(event, "MESSAGE_CREATE" | "MESSAGE_UPDATE") && self.edit(data)
+    }
+
+    fn wants_response(&self, method: &str, path: &str) -> bool {
+        lists_messages(method, path)
+    }
+
+    fn on_response_body(&self, _method: &str, _path: &str, _query: &str, body: &mut Value) {
+        self.edit(body);
+    }
+}
+
 /// Our own user id, from a `READY` payload.
 fn ready_user_id(data: &Value) -> Option<String> {
     data.get("user")
@@ -1837,6 +2131,87 @@ mod tests {
             IgnoreActivities.on_gateway_event("MESSAGE_CREATE", &presence),
             Action::Pass
         ));
+    }
+
+    #[test]
+    fn spammer_flag_goes_from_users_only() {
+        let bit = SPAMMER;
+        let mut message = json(&format!(
+            r#"{{"id":"1","flags":{bit},
+                "author":{{"username":"a","public_flags":{},"flags":{bit}}},
+                "mentions":[{{"username":"b","public_flags":64}}]}}"#,
+            bit | 64
+        ));
+        assert!(ILoveSpam.on_gateway_data("MESSAGE_CREATE", &mut message));
+        assert_eq!(message["author"]["public_flags"], 64);
+        assert_eq!(message["author"]["flags"], 0);
+        assert_eq!(message["flags"], bit); // a message's flags mean other things
+        assert!(!ILoveSpam.on_gateway_data("MESSAGE_CREATE", &mut message));
+    }
+
+    #[test]
+    fn long_times_round_down() {
+        const DAY: i64 = 86_400;
+        const YEAR: i64 = 31_556_952;
+        let now = 2_000_000_000;
+        let ago = |s: i64| rounded_down(now - s, now);
+        assert_eq!(ago(YEAR * 76 / 10).as_deref(), Some("7 years ago"));
+        assert_eq!(ago(DAY * 19 / 10).as_deref(), Some("a day ago"));
+        assert_eq!(
+            rounded_down(now + DAY * 36 / 10, now).as_deref(),
+            Some("in 3 days")
+        );
+        // Right already, so the client may word it and count on.
+        assert_eq!(ago(YEAR * 72 / 10), None);
+        assert_eq!(ago(DAY * 3), None);
+        // Too short to stay right for long.
+        assert_eq!(ago(3600 * 27 / 10), None);
+        // The whole range is fine: anyone can write any number.
+        assert!(rounded_down(i64::MIN, i64::MAX).is_some());
+    }
+
+    #[test]
+    fn only_rounded_up_times_in_text_change() {
+        let now = 2_000_000_000;
+        let old = now - 86_400 * 19 / 10;
+        let text = format!("é <t:{old}:R> <t:{old}:D> <t:{now}:R> `<t:{old}:R>` <t:x:R> <t:");
+        assert_eq!(
+            round_down_times(&text, now).as_deref(),
+            Some(format!("é a day ago <t:{old}:D> <t:{now}:R> `<t:{old}:R>` <t:x:R> <t:").as_str())
+        );
+        assert_eq!(round_down_times("plain", now), None);
+    }
+
+    #[test]
+    fn your_own_timestamps_stay() {
+        let old = 1_000_000_000 + 86_400 * 200;
+        let now = 1_000_000_000 + 86_400 * (200 + 365 * 7 + 220);
+        let list = json(&format!(
+            r#"[{{"author":{{"id":"me"}},"content":"<t:{old}:R>",
+                "referenced_message":{{"author":{{"id":"x"}},"content":"<t:{old}:R>"}}}}]"#
+        ));
+        let mut edited = list.clone();
+        assert!(edit_messages(&mut edited, "me", now));
+        assert_eq!(edited[0]["content"], list[0]["content"]);
+        assert_eq!(edited[0]["referenced_message"]["content"], "7 years ago");
+        // Before READY nobody is known to be you.
+        let mut early = list.clone();
+        DontRoundMyTimestamps::default().on_response_body("GET", "", "", &mut early);
+        assert_eq!(early, list);
+        // Nor is anything reworded in a client that isn't in English.
+        for (locale, changes) in [("de", false), ("en-GB", true)] {
+            let plugin = DontRoundMyTimestamps::default();
+            let ready = format!(r#"{{"user":{{"id":"me","locale":"{locale}"}}}}"#);
+            plugin.on_gateway_event("READY", &json(&ready));
+            let old = unix_millis() / 1000 - 86_400 * 19 / 10;
+            let mut message = json(&format!(
+                r#"{{"author":{{"id":"x"}},"content":"<t:{old}:R>"}}"#
+            ));
+            assert_eq!(
+                plugin.on_gateway_data("MESSAGE_CREATE", &mut message),
+                changes
+            );
+        }
     }
 
     /// The installer saves on/off under CATALOG's names; a plugin missing from

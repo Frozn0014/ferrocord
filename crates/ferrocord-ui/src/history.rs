@@ -5,9 +5,11 @@
 // Only the Windows panel uses this; the tests use it everywhere.
 #![cfg_attr(not(windows), allow(dead_code))]
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
-use ferrocord_core::link::{Change, Channel, Ghost, GuildStats, KeywordHit, Logged, ToUi};
+use ferrocord_core::link::{
+    Change, Channel, Ghost, GuildStats, KeywordHit, Logged, Mentions, ToUi,
+};
 
 /// Keep at most this many, like the proxy.
 const CAP: usize = 1000;
@@ -24,6 +26,14 @@ pub struct History {
     keywords: VecDeque<KeywordHit>,
     /// The member counts of the server you're in.
     pub stats: Option<GuildStats>,
+    /// When you joined the call you're in, in Unix milliseconds.
+    pub call: Option<u64>,
+    /// Whether you have full Nitro.
+    pub nitro: bool,
+    /// CustomIdle keeps you idle until you say otherwise.
+    pub idle: bool,
+    /// Messages that mention someone, oldest first.
+    mentions: VecDeque<Mentions>,
 }
 
 /// Which messages the panel lists.
@@ -44,6 +54,10 @@ impl History {
             ghosts: VecDeque::new(),
             keywords: VecDeque::new(),
             stats: None,
+            call: None,
+            nitro: false,
+            idle: false,
+            mentions: VecDeque::new(),
         }
     }
 
@@ -56,12 +70,20 @@ impl History {
                 ghosts,
                 keywords,
                 stats,
+                call,
+                nitro,
+                idle,
+                mentions,
             } => {
                 self.entries = entries.into();
                 self.channel = channel;
                 self.ghosts = ghosts.into();
                 self.keywords = keywords.into();
                 self.stats = stats;
+                self.call = call;
+                self.nitro = nitro;
+                self.idle = idle;
+                self.mentions = mentions.into();
                 self.trim();
             }
             ToUi::Logged { entry } => {
@@ -81,6 +103,16 @@ impl History {
                 self.trim();
             }
             ToUi::Stats { stats } => self.stats = stats,
+            ToUi::Call { since } => self.call = since,
+            ToUi::Account { nitro } => self.nitro = nitro,
+            ToUi::Idle { held } => self.idle = held,
+            ToUi::Mentions { message } => {
+                self.mentions.retain(|m| m.message_id != message.message_id);
+                self.mentions.push_back(message);
+                self.trim();
+            }
+            // Answers to requests, which read them on their own connection.
+            ToUi::Emoji { .. } | ToUi::Image { .. } => {}
         }
     }
 
@@ -94,6 +126,17 @@ impl History {
         while self.keywords.len() > CAP {
             self.keywords.pop_front();
         }
+        while self.mentions.len() > CAP {
+            self.mentions.pop_front();
+        }
+    }
+
+    /// The messages that mention someone, by id.
+    pub fn mentions(&self) -> HashMap<String, Mentions> {
+        self.mentions
+            .iter()
+            .map(|m| (m.message_id.clone(), m.clone()))
+            .collect()
     }
 
     /// The ids of the deleted messages kept on screen, newest first.
@@ -226,6 +269,10 @@ mod tests {
             ghosts: Vec::new(),
             keywords: Vec::new(),
             stats: None,
+            call: None,
+            nitro: false,
+            idle: false,
+            mentions: Vec::new(),
         });
         h.apply(ToUi::Logged {
             entry: entry("1", "c"),
@@ -267,6 +314,10 @@ mod tests {
             }],
             keywords: Vec::new(),
             stats: None,
+            call: None,
+            nitro: false,
+            idle: false,
+            mentions: Vec::new(),
         });
         assert_eq!(ids(h.select(&Filter::All)), ["x"]);
         // Ghosts come and go with their own messages.
