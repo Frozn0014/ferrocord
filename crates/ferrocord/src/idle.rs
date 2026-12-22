@@ -4,7 +4,8 @@
 //! The client tells Discord your status in presence messages (op 3), so the
 //! proxy can hold back the client's own "idle", and send one of its own when
 //! the PC hasn't been used for as long as you set. How long that is comes
-//! from Windows, so on other systems the plugin does nothing.
+//! from Windows, or on Linux the X server or GNOME. On macOS and other Wayland
+//! desktops the plugin does nothing.
 //!
 //! Only the switch between online and idle is touched: Do Not Disturb,
 //! Invisible and an Idle you picked yourself go through as they are. The
@@ -98,6 +99,15 @@ impl Presence {
             return;
         };
         let since = data.get("since").and_then(Value::as_u64).unwrap_or(0);
+        tracing::debug!("CustomIdle: the client says {status}, since {since}");
+        // The client only goes idle by itself while you're online, so Do Not
+        // Disturb or Invisible has ended. With you away, it doesn't say so.
+        if status == "idle"
+            && since > 0
+            && matches!(self.chosen.as_deref(), Some("dnd" | "invisible"))
+        {
+            self.chosen = Some("online".to_owned());
+        }
         let looks_automatic = status == "idle" && (since > 0 || unused >= AWAY);
         let automatic = looks_automatic && self.chosen.as_deref() != Some("idle");
         let mut last = data.clone();
@@ -221,7 +231,14 @@ impl ClientSession for Session {
                     .map(str::to_owned);
                 self.learn_status(data.get("sessions"));
             }
-            "SESSIONS_REPLACE" => self.learn_status(Some(data)),
+            "SESSIONS_REPLACE" => {
+                for session in data.as_array().into_iter().flatten() {
+                    if session.get("session_id").and_then(Value::as_str) == self.id.as_deref() {
+                        tracing::debug!("CustomIdle: Discord has you as {}", session["status"]);
+                    }
+                }
+                self.learn_status(Some(data));
+            }
             _ => {}
         }
     }
@@ -280,6 +297,7 @@ impl ClientSession for Session {
             return None;
         }
         self.presence.write(&mut presence, &now);
+        tracing::debug!("CustomIdle: telling Discord {}", presence["status"]);
         Some((PRESENCE, presence))
     }
 }
@@ -315,9 +333,87 @@ fn unused_for() -> Option<Duration> {
     }
 }
 
-#[cfg(not(windows))]
+/// How long the mouse and keyboard have gone unused, as of a second ago. A
+/// thread of its own asks, so nobody waits for the answer.
+#[cfg(target_os = "linux")]
+fn unused_for() -> Option<Duration> {
+    static UNUSED: Mutex<Option<Duration>> = Mutex::new(None);
+    static ASKING: std::sync::Once = std::sync::Once::new();
+    ASKING.call_once(|| {
+        std::thread::spawn(|| {
+            let Some(ask) = desktop::idle_clock() else {
+                return;
+            };
+            loop {
+                *UNUSED.lock() = ask();
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        });
+    });
+    *UNUSED.lock()
+}
+
+#[cfg(target_os = "macos")]
 fn unused_for() -> Option<Duration> {
     None
+}
+
+/// Who knows how long the PC has gone unused.
+#[cfg(target_os = "linux")]
+mod desktop {
+    use std::time::Duration;
+
+    use x11rb::connection::Connection;
+    use x11rb::protocol::screensaver::ConnectionExt;
+
+    type Ask = Box<dyn Fn() -> Option<Duration>>;
+
+    /// On X11 the X server. On Wayland that only sees X11 programs, so there
+    /// it's GNOME. shortcut: other Wayland desktops have no such question;
+    /// `ext-idle-notify-v1` would cover them.
+    pub fn idle_clock() -> Option<Ask> {
+        let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|d| !d.is_empty());
+        let (clock, from) = if wayland {
+            (gnome(), "GNOME")
+        } else {
+            (x_server(), "the X server")
+        };
+        match &clock {
+            Some(_) => tracing::debug!("CustomIdle: asking {from} how long the PC is unused"),
+            None => tracing::warn!(
+                "CustomIdle does nothing: this desktop doesn't say how long the PC is unused"
+            ),
+        }
+        clock
+    }
+
+    fn x_server() -> Option<Ask> {
+        let (connection, screen) = x11rb::connect(None).ok()?;
+        let root = connection.setup().roots.get(screen)?.root;
+        let ask = move || {
+            let info = connection.screensaver_query_info(root).ok()?.reply().ok()?;
+            Some(Duration::from_millis(info.ms_since_user_input.into()))
+        };
+        ask()?;
+        Some(Box::new(ask))
+    }
+
+    fn gnome() -> Option<Ask> {
+        let bus = zbus::block_on(zbus::Connection::session()).ok()?;
+        let ask = move || {
+            let reply = zbus::block_on(bus.call_method(
+                Some("org.gnome.Mutter.IdleMonitor"),
+                "/org/gnome/Mutter/IdleMonitor/Core",
+                Some("org.gnome.Mutter.IdleMonitor"),
+                "GetIdletime",
+                &(),
+            ));
+            let ms: u64 = reply.ok()?.body().deserialize().ok()?;
+            Some(Duration::from_millis(ms))
+        };
+        ask()?;
+        Some(Box::new(ask))
+    }
 }
 
 #[cfg(test)]
@@ -412,6 +508,16 @@ mod tests {
             // And stay so once you're away.
             let away = presence(status, 9);
             assert_eq!(sent(&mut p, away.clone(), &now(20, Some(30), true)), away);
+        }
+    }
+
+    #[test]
+    fn going_from_do_not_disturb_straight_to_the_clients_idle() {
+        for status in ["dnd", "invisible"] {
+            let mut p = online();
+            p.note(&presence(status, 0), Duration::ZERO);
+            let out = sent(&mut p, presence("idle", 5), &now(0, Some(30), true));
+            assert_eq!(out, presence("online", 0), "{status}");
         }
     }
 

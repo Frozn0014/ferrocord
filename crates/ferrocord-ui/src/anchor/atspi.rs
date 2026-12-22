@@ -14,32 +14,51 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
+use ferrocord_core::link::Mentions;
 use futures_util::future::{join, join_all};
 use zbus::{OwnedObjectPath, OwnedVariant};
 
+use super::actions::{
+    COMPOSER, GIF_COPY_LINK, MENTION_LINE, STEP_POLL, just_clicked, mention_image, named_emoji,
+    wait_for,
+};
 use super::{
-    Cells, Docks, Look, MEMBERS, MESSAGE_ACTIONS, Mark, ROWS_TRIED, Seen, Wanted, channel_id,
-    log_popups, message_id, wanted,
+    Cells, Docks, GifClick, Look, MEMBERS, MESSAGE_ACTIONS, Mark, ROWS_TRIED, Seen, Wanted,
+    channel_id, log_popups, menu_emoji, message_id, wanted,
 };
 use crate::dock::{self, Dock, Found, Locate, Rect, Tone, WORKSPACE_ID};
-use crate::linux::x11;
+use crate::linux::{clipboard, x11};
 use crate::log::log;
+use crate::window;
 
 type Result<T> = std::result::Result<T, zbus::Error>;
 
 const ACCESSIBLE: &str = "org.a11y.atspi.Accessible";
 const COMPONENT: &str = "org.a11y.atspi.Component";
+const ACTION: &str = "org.a11y.atspi.Action";
+const TEXT: &str = "org.a11y.atspi.Text";
 const REGISTRY: &str = "org.a11y.atspi.Registry";
 const ROOT: &str = "/org/a11y/atspi/accessible/root";
 /// `GetExtents` relative to the window.
 const WINDOW_COORDS: u32 = 1;
 /// How long one question may wait for the app.
 const TIMEOUT: Duration = Duration::from_secs(1);
+/// The grid of the emoji picker, and the panel of the GIF picker. What's in
+/// them has no ids.
+const EMOJI_GRID: &str = "emoji-picker-grid";
+const GIF_RESULTS: &str = "gif-results";
+/// Discord's warnings about an untrusted link and a risky download: the
+/// dialog's title, and the button that goes on.
+const LINK_WARNING: (&str, &str) = ("Leaving Discord", "Visit Site");
+const DOWNLOAD_WARNING: (&str, &str) = ("Potentially Dangerous Download", "Continue to download");
+/// The start of the id of a message's text.
+const MESSAGE_TEXT: &str = "message-content-";
 /// Controls remembered before starting over.
 const REMEMBERED: usize = 20_000;
 
 /// The roles that matter here, as AT-SPI numbers them.
 mod role {
+    pub const DIALOG: u32 = 16;
     pub const IMAGE: u32 = 27;
     pub const LABEL: u32 = 29;
     pub const LIST: u32 = 31;
@@ -47,6 +66,7 @@ mod role {
     pub const MENU_ITEM: u32 = 35;
     pub const PANEL: u32 = 39;
     pub const BUTTON: u32 = 43;
+    pub const TABLE_CELL: u32 = 56;
     pub const TITLE_BAR: u32 = 104;
     pub const GROUPING: u32 = 98;
 }
@@ -61,7 +81,12 @@ struct Fixed {
 
 #[derive(Debug, Default)]
 struct Node {
+    path: OwnedObjectPath,
     fixed: Fixed,
+    /// For what's told apart by a name that can change: an emoji in the
+    /// picker, whose cells are used again as it scrolls, a mention, and a
+    /// dialog and its buttons.
+    name: String,
     rect: Rect,
     parent: Option<usize>,
     children: Vec<usize>,
@@ -81,6 +106,8 @@ pub struct Client {
     /// Whether the app itself has been up, past its loading and login
     /// screens. Those look like popups over it: there's no pane yet.
     been_up: Cell<bool>,
+    /// The warning on screen was already answered.
+    answered: Cell<bool>,
 }
 
 impl Client {
@@ -97,6 +124,7 @@ impl Client {
                 app: RefCell::new(None),
                 fixed: RefCell::new(HashMap::new()),
                 been_up: Cell::new(false),
+                answered: Cell::new(false),
             })
         })
     }
@@ -117,7 +145,16 @@ impl Client {
                 cells: Some(Cells::default()),
             });
         }
-        Ok(tree.look(&wanted(), menu_for_ghost, x11::pointer()))
+        self.trust(&tree);
+        let mut look = tree.look(&wanted(), menu_for_ghost, x11::pointer());
+        if crate::config::features().character_counter
+            && let Some(seen) = &mut look.seen
+        {
+            seen.typed = tree
+                .by_id(COMPOSER)
+                .and_then(|at| zbus::block_on(self.typed(&tree.nodes[at].path)).ok());
+        }
+        Ok(look)
     }
 
     /// Where the menus and popups open in the window are.
@@ -125,7 +162,126 @@ impl Client {
         if !self.been_up.get() {
             return Ok(Vec::new());
         }
-        Ok(zbus::block_on(self.tree(hwnd, false))?.covers())
+        let covers = zbus::block_on(self.tree(hwnd, false))?.covers();
+        if covers.is_empty() {
+            self.answered.set(false);
+        } else if self.trusting() {
+            self.trust(&zbus::block_on(self.tree(hwnd, true))?);
+        }
+        Ok(covers)
+    }
+
+    /// Whether a warning on screen now would be answered.
+    fn trusting(&self) -> bool {
+        let features = crate::config::features();
+        (features.trust_links || features.trust_files) && just_clicked()
+    }
+
+    /// Answers the warning about an untrusted link or download that a click
+    /// just brought up, once.
+    fn trust(&self, tree: &Tree) {
+        if !self.trusting() {
+            return;
+        }
+        let features = crate::config::features();
+        let button = [
+            (LINK_WARNING, features.trust_links),
+            (DOWNLOAD_WARNING, features.trust_files),
+        ]
+        .into_iter()
+        .find_map(|(warning, on)| tree.warning(warning).filter(|_| on));
+        match button {
+            None => self.answered.set(false),
+            Some(_) if self.answered.replace(true) => {}
+            Some(button) => match zbus::block_on(self.press(&tree.nodes[button].path)) {
+                Ok(()) => log!("answered a warning about a link or download"),
+                Err(e) => log!("couldn't answer a warning: {e}"),
+            },
+        }
+    }
+
+    /// Presses a button, as far as the app can tell.
+    async fn press(&self, path: &OwnedObjectPath) -> Result<()> {
+        let app = self.app().await?;
+        let pressed: bool = self.call(&app, path, ACTION, "DoAction", &0i32).await?;
+        if pressed {
+            Ok(())
+        } else {
+            Err(zbus::Error::Failure("it can't be pressed".into()))
+        }
+    }
+
+    /// How many characters are selected and how many there are in the message
+    /// box, as Discord counts them (UTF-16 units). The text itself isn't kept.
+    async fn typed(&self, composer: &OwnedObjectPath) -> Result<(usize, usize)> {
+        let app = self.app().await?;
+        let units = |text: String| text.encode_utf16().count();
+        let read = async |from: i32, to: i32| {
+            self.call::<_, String>(&app, composer, TEXT, "GetText", &(from, to))
+                .await
+                .map(units)
+        };
+        let count = read(0, -1).await?;
+        let mut selected = 0;
+        if count > 0 {
+            // Without a selection it gives an empty one, or an error.
+            let (from, to): (i32, i32) = self
+                .call(&app, composer, TEXT, "GetSelection", &0i32)
+                .await
+                .unwrap_or_default();
+            if from < to {
+                selected = read(from, to).await.unwrap_or(0);
+            }
+        }
+        Ok((selected, count))
+    }
+
+    /// Copies the GIF's link through the app's own menu, which the click
+    /// opened (see `x11`), closes the picker and pastes the link into the
+    /// message box. What the clipboard said before is put back.
+    pub(super) fn paste_gif(&self, GifClick { hwnd }: GifClick) -> std::result::Result<(), String> {
+        let before = clipboard::text();
+        // So the link shows even if it's what was copied last.
+        clipboard::set_text(hwnd, "").map_err(|e| format!("clipboard: {e}"))?;
+        let result = self.copy_and_paste(hwnd);
+        // The app reads the clipboard once it gets to the key press.
+        std::thread::sleep(Duration::from_millis(300));
+        let ours = clipboard::text().is_none_or(|now| now.is_empty() || now.starts_with("http"));
+        if let Some(before) = before.filter(|_| ours) {
+            let _ = clipboard::set_text(hwnd, &before);
+        }
+        result
+    }
+
+    fn copy_and_paste(&self, hwnd: isize) -> std::result::Result<(), String> {
+        let tree = || zbus::block_on(self.tree(hwnd, true)).ok();
+        let copy = wait_for(|| {
+            let tree = tree()?;
+            let at = tree.all(|f| f.id.ends_with(GIF_COPY_LINK)).next()?;
+            Some(tree.nodes[at].path.clone())
+        })
+        .ok_or("the GIF has no Copy Link")?;
+        zbus::block_on(self.press(&copy)).map_err(|e| format!("Copy Link: {e}"))?;
+        let link = wait_for(|| {
+            clipboard::text()
+                .map(|text| text.trim().to_owned())
+                .filter(|text| text.starts_with("https://") && !text.contains(char::is_whitespace))
+        })
+        .ok_or("Copy Link copied no link")?;
+        // The message box gets the keyboard back once the picker is gone.
+        wait_for(|| {
+            if tree()?.covers().is_empty() {
+                return Some(());
+            }
+            window::close_app_menus();
+            std::thread::sleep(4 * STEP_POLL);
+            None
+        })
+        .ok_or("the picker didn't close")?;
+        clipboard::set_text(hwnd, &format!("{link} ")).map_err(|e| format!("clipboard: {e}"))?;
+        std::thread::sleep(STEP_POLL);
+        x11::press_paste(hwnd);
+        Ok(())
     }
 
     async fn call<B, R>(
@@ -193,8 +349,9 @@ impl Client {
     }
 
     /// The window's tree: the `whole` of it, or only its top and the menus
-    /// there, which is all it takes to see what covers the app. shortcut: with several windows open, all are
-    /// read as one; Phoenix has one main window.
+    /// there, which is all it takes to see what covers the app.
+    /// shortcut: with several windows open, all are read as one; Phoenix has
+    /// one main window.
     async fn tree(&self, _hwnd: isize, whole: bool) -> Result<Tree> {
         let app = self.app().await?;
         let windows = match self.children(&app, ROOT).await {
@@ -212,17 +369,23 @@ impl Client {
         let mut level: Vec<(Option<usize>, OwnedObjectPath)> =
             windows.into_iter().map(|(_, path)| (None, path)).collect();
         while !level.is_empty() {
-            let read = join_all(level.iter().map(|(_, path)| self.node(&app, path))).await;
+            let read = join_all(level.iter().map(|(parent, path)| {
+                let parent = parent.map(|at: usize| &tree.nodes[at].fixed);
+                self.node(&app, path, parent)
+            }))
+            .await;
             let mut next = Vec::new();
-            for ((parent, _), read) in level.into_iter().zip(read) {
+            for ((parent, path), read) in level.into_iter().zip(read) {
                 // Gone since its parent was read.
-                let Ok((fixed, rect, children)) = read else {
+                let Ok((fixed, name, rect, children)) = read else {
                     continue;
                 };
                 let at = tree.nodes.len();
                 let role = fixed.role;
                 tree.nodes.push(Node {
+                    path,
                     fixed,
+                    name,
                     rect,
                     parent,
                     children: Vec::new(),
@@ -255,11 +418,7 @@ impl Client {
         // Names are only told apart for these, and hold message text
         // elsewhere.
         let name = if matches!(role, role::LIST | role::PANEL | role::GROUPING) {
-            self.property(app, path, ACCESSIBLE, "Name")
-                .await
-                .ok()
-                .and_then(|v| String::try_from(v).ok())
-                .unwrap_or_default()
+            self.name(app, path).await
         } else {
             String::new()
         };
@@ -270,11 +429,20 @@ impl Client {
         Ok(fixed)
     }
 
+    async fn name(&self, app: &str, path: &OwnedObjectPath) -> String {
+        self.property(app, path, ACCESSIBLE, "Name")
+            .await
+            .ok()
+            .and_then(|v| String::try_from(v).ok())
+            .unwrap_or_default()
+    }
+
     async fn node(
         &self,
         app: &str,
         path: &OwnedObjectPath,
-    ) -> Result<(Fixed, Rect, Vec<(String, OwnedObjectPath)>)> {
+        parent: Option<&Fixed>,
+    ) -> Result<(Fixed, String, Rect, Vec<(String, OwnedObjectPath)>)> {
         // Text and pictures, half of the tree, hold nothing.
         let leaf = self
             .fixed
@@ -296,10 +464,19 @@ impl Client {
             &WINDOW_COORDS,
         );
         let ((fixed, rect), children) = join(join(fixed, rect), children).await;
+        let fixed = fixed?;
+        let named =
+            parent.is_some_and(|p| p.id.starts_with(MESSAGE_TEXT) || p.role == role::DIALOG);
+        let name = match fixed.role {
+            role::BUTTON if named => self.name(app, path).await,
+            role::TABLE_CELL | role::DIALOG => self.name(app, path).await,
+            _ => String::new(),
+        };
         // One without a place on screen says so with an error or -1s.
         let (x, y, width, height) = rect.unwrap_or_default();
         Ok((
-            fixed?,
+            fixed,
+            name,
             Rect::new(x, y, width.max(0), height.max(0)),
             children?,
         ))
@@ -350,6 +527,22 @@ impl Tree {
             .collect()
     }
 
+    /// The button that goes on, in a warning that's open: a dialog's title
+    /// and that button's name. Its id isn't in the tree. Both have to match,
+    /// so no other dialog is ever answered.
+    fn warning(&self, (title, button): (&str, &str)) -> Option<usize> {
+        let named = |i: usize, role: u32, name: &str| {
+            let node = &self.nodes[i];
+            node.fixed.role == role && node.name == name
+        };
+        let dialog = self.over_app().find(|&i| named(i, role::DIALOG, title))?;
+        let children = &self.nodes[dialog].children;
+        children
+            .iter()
+            .copied()
+            .find(|&i| named(i, role::BUTTON, button))
+    }
+
     /// What's open over the app: menus, dialogs, profile cards. They sit at
     /// the top of the tree, beside the pane holding the app and the window's
     /// own buttons. (On Windows the app's own controls leave the tree
@@ -359,6 +552,22 @@ impl Tree {
             let fixed = &self.nodes[i].fixed;
             fixed.id != WORKSPACE_ID && fixed.role != role::BUTTON && fixed.role != role::TITLE_BAR
         })
+    }
+
+    /// The buttons of the bars Discord puts over the messages, such as "5 new
+    /// messages". They're among the window's own buttons.
+    fn bars(&self) -> impl Iterator<Item = Rect> {
+        let list = self
+            .nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| n.fixed.id.starts_with(MESSAGE_TEXT))
+            .find_map(|(i, _)| self.message_list(self.parent(i)?));
+        self.top()
+            .into_iter()
+            .filter(|&i| self.nodes[i].fixed.role == role::BUTTON)
+            .map(|i| self.rect(i))
+            .filter(move |r| !r.is_tiny() && list.is_some_and(|l| l.overlaps(r)))
     }
 
     /// Where those are, the biggest first: only so many are left out of the
@@ -468,17 +677,21 @@ impl Tree {
         let menu = self
             .over_app()
             .find(|&i| self.nodes[i].fixed.role == role::MENU);
-        if menu_for_ghost
-            && let Some(menu) = menu
-            && self.is_message_menu(menu)
-        {
+        let row = menu.and_then(|menu| {
+            if self.is_message_menu(menu) {
+                menu_for_ghost.then_some(Dock::MenuClear)
+            } else {
+                menu_emoji().map(|_| Dock::MenuEmoji)
+            }
+        });
+        if let (Some(menu), Some(row)) = (menu, row) {
             let bounds = self
                 .by_id(WORKSPACE_ID)
                 .map(|w| self.rect(w))
                 .filter(|r| !r.is_tiny())
                 .unwrap_or_else(|| self.window());
             docks.insert(
-                Dock::MenuClear,
+                row,
                 Found {
                     anchor: self.rect(menu),
                     obstacles: Vec::new(),
@@ -492,9 +705,85 @@ impl Tree {
             seen: Some(seen),
             channel: self.channel(),
             menus: self.covers(),
-            // shortcut: the pickers aren't read here yet.
-            cells: Some(Cells::default()),
+            cells: Some(self.cells()),
         }
+    }
+
+    /// What the open emoji or GIF picker shows, for the plugins that are on.
+    fn cells(&self) -> Cells {
+        let features = crate::config::features();
+        let mut cells = Cells::default();
+        if features.copy_emoji
+            && let Some(grid) = self.by_id(EMOJI_GRID)
+        {
+            let shown = self.rect(grid);
+            for i in self.all(|f| f.role == role::TABLE_CELL) {
+                // It has more rows than show.
+                if let Some(rect) = self.rect(i).intersect(&shown)
+                    && let Some(emoji) = named_emoji(&self.nodes[i].name)
+                {
+                    cells.emojis.push((emoji, rect));
+                }
+            }
+        }
+        if features.gif_paste
+            && let Some(results) = self.by_id(GIF_RESULTS)
+        {
+            let shown = self.rect(results);
+            let clip = |i: usize| self.rect(i).intersect(&shown);
+            for &gif in &self.nodes[results].children {
+                // A GIF has a star on it. A category, which only opens, hasn't.
+                let stars = &self.nodes[gif].children;
+                let star = stars
+                    .iter()
+                    .find(|&&s| self.nodes[s].fixed.role == role::BUTTON);
+                if let Some(&star) = star {
+                    cells.gifs.extend(clip(gif));
+                    cells.stars.extend(clip(star));
+                }
+            }
+        }
+        cells
+    }
+
+    /// Where the mentions on screen are, each with its picture.
+    fn mentions(&self, toolbars: &[Rect]) -> Vec<(Rect, String)> {
+        let known: HashMap<String, Mentions> =
+            crate::link::with(|history, _| history.mentions()).unwrap_or_default();
+        self.mentions_of(&known, toolbars)
+    }
+
+    fn mentions_of(
+        &self,
+        known: &HashMap<String, Mentions>,
+        toolbars: &[Rect],
+    ) -> Vec<(Rect, String)> {
+        // One that wraps is taller, and its `@` isn't at its left edge.
+        let tallest = (MENTION_LINE as f32 * x11::scale()) as i32;
+        let mut out = Vec::new();
+        for (text, node) in self.nodes.iter().enumerate() {
+            let Some(mentions) = node
+                .fixed
+                .id
+                .strip_prefix(MESSAGE_TEXT)
+                .and_then(|id| known.get(id))
+            else {
+                continue;
+            };
+            let list = self.parent(text).and_then(|m| self.message_list(m));
+            for &i in &node.children {
+                let rect = self.rect(i);
+                if !rect.is_tiny()
+                    && rect.height() <= tallest
+                    && let Some(image) = mention_image(&self.nodes[i].name, mentions)
+                    && list.is_none_or(|l| l.intersect(&rect) == Some(rect))
+                    && !toolbars.iter().any(|t| t.overlaps(&rect))
+                {
+                    out.push((rect, image.to_owned()));
+                }
+            }
+        }
+        out
     }
 
     /// Whether a menu is the one a right-click on a message opens.
@@ -529,6 +818,7 @@ impl Tree {
             }
             seen.toolbars.push(rect);
         }
+        seen.toolbars.extend(self.bars());
         let marked: Vec<_> = self
             .nodes
             .iter()
@@ -574,6 +864,9 @@ impl Tree {
                 seen.tinted.push((area, tone));
             }
         }
+        if crate::config::features().mention_avatars {
+            seen.mentions = self.mentions(&seen.toolbars);
+        }
         if let Some(found) = dock::message_actions(&ghost_toolbars, list, pointer) {
             seen.toolbar_ghost = ghost_toolbars
                 .iter()
@@ -597,6 +890,7 @@ mod tests {
         let mut tree = Tree::default();
         for (i, &(parent, role, id, name, [x, y, w, h])) in nodes.iter().enumerate() {
             tree.nodes.push(Node {
+                name: name.into(),
                 fixed: Fixed {
                     role,
                     id: id.into(),
@@ -604,7 +898,7 @@ mod tests {
                 },
                 rect: Rect::new(x, y, w, h),
                 parent,
-                children: Vec::new(),
+                ..Node::default()
             });
             if let Some(parent) = parent {
                 tree.nodes[parent].children.push(i);
@@ -683,5 +977,99 @@ mod tests {
     fn a_popup_covers_the_app() {
         let tree = phoenix(&[(Some(0), 16, "", "", [555, 36, 560, 461])]);
         assert_eq!(tree.covers(), [Rect::new(555, 36, 560, 461)]);
+    }
+
+    #[test]
+    fn pickers_are_read_where_they_show() {
+        let tree = phoenix(&[
+            (Some(0), 16, "", "", [485, 160, 498, 486]),
+            (Some(9), 55, EMOJI_GRID, "", [534, 272, 448, 325]),
+            (
+                Some(10),
+                role::TABLE_CELL,
+                "",
+                ":skull: :skeleton:",
+                [542, 304, 48, 48],
+            ),
+            // Scrolled half out, and all the way.
+            (Some(10), role::TABLE_CELL, "", ":tea:", [542, 580, 48, 48]),
+            (Some(10), role::TABLE_CELL, "", ":sob:", [542, 628, 48, 48]),
+            (Some(9), role::PANEL, GIF_RESULTS, "", [486, 272, 496, 373]),
+            (Some(14), role::BUTTON, "", "", [498, 284, 230, 230]),
+            (Some(15), role::BUTTON, "", "", [692, 288, 32, 32]),
+            // A category.
+            (Some(14), role::BUTTON, "", "", [740, 284, 230, 110]),
+        ]);
+        let cells = tree.cells();
+        let names: Vec<_> = cells
+            .emojis
+            .iter()
+            .map(|(e, r)| (e.name.as_str(), r.height()))
+            .collect();
+        assert_eq!(names, [("skull", 48), ("tea", 17)]);
+        assert_eq!(cells.gifs, [Rect::new(498, 284, 230, 230)]);
+        assert_eq!(cells.stars, [Rect::new(692, 288, 32, 32)]);
+    }
+
+    #[test]
+    fn only_the_two_warnings_are_answered() {
+        let dialog = |title: &'static str, button: &'static str| {
+            phoenix(&[
+                (Some(0), role::DIALOG, "", title, [400, 222, 480, 276]),
+                (Some(9), role::BUTTON, "", "Go Back", [425, 433, 211, 40]),
+                (Some(9), role::BUTTON, "", button, [644, 433, 211, 40]),
+            ])
+        };
+        let link = dialog("Leaving Discord", "Visit Site");
+        assert_eq!(link.warning(LINK_WARNING), Some(11));
+        assert_eq!(link.warning(DOWNLOAD_WARNING), None);
+        let file = dialog("Potentially Dangerous Download", "Continue to download");
+        assert_eq!(file.warning(DOWNLOAD_WARNING), Some(11));
+        for (title, button) in [
+            ("Leave 'Leaving Discord'", "Visit Site"),
+            ("Leaving Discord", "Leave Server"),
+        ] {
+            assert_eq!(dialog(title, button).warning(LINK_WARNING), None);
+        }
+    }
+
+    #[test]
+    fn marks_stay_off_the_bar_over_the_messages() {
+        let bar = [400, 83, 457, 32];
+        let tree = phoenix(&[(
+            Some(0),
+            role::BUTTON,
+            "",
+            "Jump to first unread message",
+            bar,
+        )]);
+        let bars: Vec<Rect> = tree.bars().collect();
+        assert_eq!(bars, [Rect::new(400, 83, 457, 32)]);
+    }
+
+    #[test]
+    fn mentions_get_their_pictures() {
+        let tree = phoenix(&[
+            (Some(6), role::BUTTON, "", "@ferris", [537, 606, 58, 21]),
+            // Someone the message doesn't mention, and one that wraps.
+            (Some(6), role::BUTTON, "", "@crab", [600, 606, 58, 21]),
+            (Some(6), role::BUTTON, "", "@ferris", [447, 606, 528, 44]),
+        ]);
+        let known = HashMap::from([(
+            "34".to_owned(),
+            Mentions {
+                message_id: "34".into(),
+                mentions: vec![ferrocord_core::link::Mention {
+                    names: vec!["ferris".into()],
+                    image: "avatars/9/h".into(),
+                }],
+            },
+        )]);
+        let at = Rect::new(537, 606, 58, 21);
+        assert_eq!(
+            tree.mentions_of(&known, &[]),
+            [(at, "avatars/9/h".to_owned())]
+        );
+        assert!(tree.mentions_of(&known, &[at]).is_empty());
     }
 }

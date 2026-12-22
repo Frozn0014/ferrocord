@@ -24,6 +24,8 @@
 mod anchor;
 #[cfg(windows)]
 mod clipboard;
+#[cfg(target_os = "linux")]
+use linux::clipboard;
 mod config;
 mod dock;
 mod font;

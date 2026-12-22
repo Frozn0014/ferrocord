@@ -670,13 +670,9 @@ fn copy_emoji(emoji: ferrocord_core::link::EmojiQuery) {
         let Some(&hwnd) = crate::window::handles().first() else {
             return;
         };
-        #[cfg(windows)]
         if let Err(e) = crate::clipboard::set_text(hwnd, &text) {
             log!("couldn't copy an emoji: {e}");
         }
-        // shortcut: the row that gets here never shows on Linux yet.
-        #[cfg(not(windows))]
-        let _ = (hwnd, text);
     });
 }
 

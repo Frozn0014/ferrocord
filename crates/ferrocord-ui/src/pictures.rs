@@ -1,5 +1,5 @@
 //! The avatars and role icons MentionAvatars draws. The proxy fetches them
-//! from Discord's CDN; Windows decodes them.
+//! from Discord's CDN; Windows decodes them, or the `png` crate on Linux.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -20,7 +20,6 @@ use crate::log::log;
 
 /// The most pictures kept; more than one screen of messages mentions.
 const CAP: usize = 256;
-#[cfg(windows)]
 /// The widest and tallest picture taken; the proxy asks for 64.
 const MAX_SIDE: u32 = 512;
 
@@ -66,10 +65,31 @@ pub fn get(path: &str) -> Option<Picture> {
     None
 }
 
-/// shortcut: nothing asks for pictures on Linux until mentions are read there.
-#[cfg(not(windows))]
-fn decode(_png: &[u8]) -> Result<Picture, &'static str> {
-    Err("no decoder on this system yet")
+#[cfg(target_os = "linux")]
+fn decode(png: &[u8]) -> Result<Picture, png::DecodingError> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
+    decoder.set_transformations(png::Transformations::ALPHA | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info()?;
+    let (width, height) = reader.info().size();
+    if width > MAX_SIDE || height > MAX_SIDE {
+        return Err(png::DecodingError::LimitsExceeded);
+    }
+    let size = reader
+        .output_buffer_size()
+        .ok_or(png::DecodingError::LimitsExceeded)?;
+    let mut pixels = vec![0; size];
+    let frame = reader.next_frame(&mut pixels)?;
+    pixels.truncate(frame.buffer_size());
+    // With an alpha channel asked for, it's one of these.
+    if frame.color_type == png::ColorType::GrayscaleAlpha {
+        let gray = pixels.as_chunks::<2>().0;
+        pixels = gray.iter().flat_map(|&[l, a]| [l, l, l, a]).collect();
+    }
+    Ok(Picture {
+        width: width as usize,
+        height: height as usize,
+        rgba: pixels,
+    })
 }
 
 #[cfg(windows)]
@@ -105,7 +125,7 @@ fn decode(png: &[u8]) -> Result<Picture> {
     }
 }
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

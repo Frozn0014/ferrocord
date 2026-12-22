@@ -69,12 +69,10 @@ use crate::dock::{Dock, Found, Locate, Rect, Tone};
 use crate::log::log;
 use crate::window;
 
-use actions::Cells;
 #[cfg(windows)]
-pub use actions::take_gif_click;
-#[cfg(windows)]
-use actions::{Finders, GifClick};
-pub use actions::{emoji_text, menu_emoji};
+use actions::Finders;
+use actions::{Cells, GifClick};
+pub use actions::{emoji_text, menu_emoji, take_gif_click};
 
 /// The least time between two looks.
 const MIN_INTERVAL: Duration = Duration::from_millis(200);
@@ -150,7 +148,6 @@ struct State {
     /// The emoji the last right-click was on, and when that was.
     menu_emoji: Option<(EmojiQuery, Instant)>,
     /// A GIF whose link is to go into the message box.
-    #[cfg(windows)]
     gif_click: Option<GifClick>,
 }
 
@@ -164,7 +161,6 @@ static STATE: Mutex<State> = Mutex::new(State {
     clicked: None,
     cells: BTreeMap::new(),
     menu_emoji: None,
-    #[cfg(windows)]
     gif_click: None,
 });
 
@@ -325,7 +321,6 @@ fn run() {
                 }
             }
             let client = client.as_ref().expect("made above");
-            #[cfg(windows)]
             actions::paste_gif(client);
             // Watching, a full look still waits for the app to present and for
             // its interval; otherwise `wait` saw to both.

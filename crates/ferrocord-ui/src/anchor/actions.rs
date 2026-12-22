@@ -5,12 +5,8 @@
 //! All of it goes by the `AutomationId`s Phoenix gives its controls. One
 //! that isn't there means that plugin does nothing.
 //!
-//! shortcut: on Linux none of this is read or pressed yet, so those plugins do
-//! nothing there; `atspi` would have to.
+//! The Linux half is in `atspi`.
 
-#![cfg_attr(target_os = "linux", allow(dead_code))]
-
-#[cfg(windows)]
 use std::sync::atomic::AtomicBool;
 
 use ferrocord_core::link::{EmojiQuery, Mentions};
@@ -39,16 +35,22 @@ use super::*;
 use crate::clipboard;
 
 /// The button that goes on to an untrusted link, in the dialog that asks.
+#[cfg(windows)]
 const LINK_CONFIRM: &str = "masked-link-confirm";
 /// The button that downloads a file Discord can't vouch for.
+#[cfg(windows)]
 const DOWNLOAD_CONFIRM: &str = "suspicious-download-continue";
+#[cfg(windows)]
 const EMOJI_CELL: &str = "emoji-cell-";
+#[cfg(windows)]
 const GIF_PICKER: &str = "gif-picker-";
+#[cfg(windows)]
 const GIF_RESULT: &str = "gif-picker-result-";
 /// The star on a GIF, which keeps it as a favourite.
+#[cfg(windows)]
 const GIF_STAR: &str = "gif-picker-fav-";
-const GIF_COPY_LINK: &str = "gif-picker-copy-link";
-const COMPOSER: &str = "chat-composer";
+pub(super) const GIF_COPY_LINK: &str = "gif-picker-copy-link";
+pub(super) const COMPOSER: &str = "chat-composer";
 
 /// How soon after a click a warning has to open to be taken as its doing.
 const CLICK_LEADS: Duration = Duration::from_secs(5);
@@ -57,17 +59,17 @@ const MENU_OPENS: Duration = Duration::from_secs(1);
 /// How long each step of pasting a GIF's link may take.
 const STEP: Duration = Duration::from_millis(1000);
 /// How often a step looks whether it's done.
-const STEP_POLL: Duration = Duration::from_millis(30);
+pub(super) const STEP_POLL: Duration = Duration::from_millis(30);
 /// The tallest a mention on one line is, in pixels per 96 DPI: one that
 /// wraps is taller, and its `@` isn't at its left edge.
-const MENTION_LINE: i32 = 40;
+pub(super) const MENTION_LINE: i32 = 40;
 
 /// What's in the emoji or GIF picker, in screen pixels.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Cells {
-    emojis: Vec<(EmojiQuery, Rect)>,
-    gifs: Vec<Rect>,
-    stars: Vec<Rect>,
+    pub(super) emojis: Vec<(EmojiQuery, Rect)>,
+    pub(super) gifs: Vec<Rect>,
+    pub(super) stars: Vec<Rect>,
 }
 
 impl Cells {
@@ -88,7 +90,19 @@ fn holds(r: &Rect, x: i32, y: i32) -> bool {
     r.left <= x && x < r.right && r.top <= y && y < r.bottom
 }
 
+/// The emoji a picker cell shows, from a name like `:skull: :skeleton:`,
+/// which lists each name it goes by.
+#[cfg(target_os = "linux")]
+pub(super) fn named_emoji(names: &str) -> Option<EmojiQuery> {
+    let name = names.split_whitespace().next()?.trim_matches(':');
+    (!name.is_empty()).then(|| EmojiQuery {
+        id: None,
+        name: name.to_owned(),
+    })
+}
+
 /// The emoji a picker cell shows, from its `AutomationId` and name.
+#[cfg(windows)]
 fn emoji_query(automation_id: &str, name: &str) -> Option<EmojiQuery> {
     let rest = automation_id.strip_prefix(EMOJI_CELL)?;
     if rest == "menu" {
@@ -122,7 +136,7 @@ pub fn emoji_text(
 }
 
 /// The picture for a mention that reads `text`, such as `@Ferris`.
-fn mention_image<'a>(text: &str, message: &'a Mentions) -> Option<&'a str> {
+pub(super) fn mention_image<'a>(text: &str, message: &'a Mentions) -> Option<&'a str> {
     let name = text.trim().strip_prefix('@')?;
     message
         .mentions
@@ -159,32 +173,40 @@ pub(super) fn menu_closed(state: &mut State) {
     }
 }
 
-#[cfg(windows)]
+/// Whether a warning opening now is a click's doing.
+pub(super) fn just_clicked() -> bool {
+    STATE
+        .lock()
+        .is_ok_and(|s| s.clicked.is_some_and(|at| at.elapsed() < CLICK_LEADS))
+}
+
 /// A click on a GIF in the picker, in screen pixels.
 #[derive(Clone, Copy)]
 pub(super) struct GifClick {
-    hwnd: isize,
+    pub(super) hwnd: isize,
+    #[cfg(windows)]
     x: i32,
+    #[cfg(windows)]
     y: i32,
 }
 
 #[cfg(windows)]
 /// The next click goes to the app: it's one of ours.
 static PASS_CLICK: AtomicBool = AtomicBool::new(false);
-#[cfg(windows)]
 /// Pasting a GIF's link didn't work once, so clicks go to the app from then
 /// on. Otherwise a change in Phoenix would leave no way to send a GIF.
 static GIFS_FAILED: AtomicBool = AtomicBool::new(false);
 
-#[cfg(windows)]
 /// Called with each left press at `x`, `y` (screen pixels). Takes one on a
 /// GIF, whose link then goes into the message box in place of the GIF being
-/// sent; the press isn't for the app then.
+/// sent; the press isn't for the app then. (On Linux it is, but as a right
+/// press, which opens the menu with the link.)
 pub fn take_gif_click(hwnd: isize, x: i32, y: i32) -> bool {
-    if PASS_CLICK.swap(false, Ordering::Relaxed)
-        || GIFS_FAILED.load(Ordering::Relaxed)
-        || !crate::config::features().gif_paste
-    {
+    #[cfg(windows)]
+    if PASS_CLICK.swap(false, Ordering::Relaxed) {
+        return false;
+    }
+    if GIFS_FAILED.load(Ordering::Relaxed) || !crate::config::features().gif_paste {
         return false;
     }
     let Ok(mut state) = STATE.lock() else {
@@ -192,17 +214,21 @@ pub fn take_gif_click(hwnd: isize, x: i32, y: i32) -> bool {
     };
     let hit = state.cells.get(&hwnd).is_some_and(|c| c.gif_at(x, y));
     if hit {
-        state.gif_click = Some(GifClick { hwnd, x, y });
+        state.gif_click = Some(GifClick {
+            hwnd,
+            #[cfg(windows)]
+            x,
+            #[cfg(windows)]
+            y,
+        });
     }
     hit
 }
 
-#[cfg(windows)]
 fn take_click() -> Option<GifClick> {
     STATE.lock().ok()?.gif_click.take()
 }
 
-#[cfg(windows)]
 /// Puts the link of a GIF that was clicked into the message box.
 pub(super) fn paste_gif(client: &Client) {
     let Some(click) = take_click() else { return };
@@ -254,9 +280,8 @@ fn press_paste() -> bool {
     unsafe { SendInput(&keys, size_of::<INPUT>() as i32) as usize == keys.len() }
 }
 
-#[cfg(windows)]
 /// Tries `step` until it gives something, for at most [`STEP`].
-fn wait_for<R>(mut step: impl FnMut() -> Option<R>) -> Option<R> {
+pub(super) fn wait_for<R>(mut step: impl FnMut() -> Option<R>) -> Option<R> {
     let end = Instant::now() + STEP;
     loop {
         if let Some(done) = step() {
@@ -344,10 +369,7 @@ impl Client {
         if !features.trust_links && !features.trust_files {
             return;
         }
-        let just_clicked = STATE
-            .lock()
-            .is_ok_and(|s| s.clicked.is_some_and(|at| at.elapsed() < CLICK_LEADS));
-        if !just_clicked {
+        if !just_clicked() {
             return;
         }
         let finders = &self.finders;
@@ -595,6 +617,17 @@ mod tests {
     use super::*;
     use ferrocord_core::link::Mention;
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_emoji_goes_by_its_first_name() {
+        let name = |names| named_emoji(names).map(|e| e.name);
+        assert_eq!(name(":skull: :skeleton:").as_deref(), Some("skull"));
+        assert_eq!(name(":crab~1:").as_deref(), Some("crab~1"));
+        assert_eq!(name(" "), None);
+        assert_eq!(name("::"), None);
+    }
+
+    #[cfg(windows)]
     #[test]
     fn emoji_cells_give_an_id_or_a_name() {
         let query = |id: Option<&str>, name: &str| {

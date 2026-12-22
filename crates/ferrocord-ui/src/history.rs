@@ -132,7 +132,6 @@ impl History {
     }
 
     /// The messages that mention someone, by id.
-    #[cfg_attr(target_os = "linux", allow(dead_code))]
     pub fn mentions(&self) -> HashMap<String, Mentions> {
         self.mentions
             .iter()

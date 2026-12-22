@@ -137,7 +137,7 @@ impl ClientState {
     }
 
     /// "Exit idle" was clicked. The overlay always hears back.
-    #[cfg_attr(not(windows), allow(dead_code))] // the overlay link is Windows-only
+    #[cfg_attr(target_os = "macos", allow(dead_code))] // no overlay there
     pub fn exit_idle(&self) {
         self.idle_exits.fetch_add(1, Ordering::Relaxed);
         self.set_idle_held(false);
@@ -166,14 +166,14 @@ impl ClientState {
     }
 
     /// Answers with a custom emoji's markdown, if it's known.
-    #[cfg_attr(not(windows), allow(dead_code))] // the overlay link is Windows-only
+    #[cfg_attr(target_os = "macos", allow(dead_code))] // no overlay there
     pub fn emoji(&self, emoji: EmojiQuery) {
         let markdown = self.inner.lock().emoji_markdown(&emoji);
         let _ = self.updates.send(ToUi::Emoji { emoji, markdown });
     }
 
     /// Answers with a picture from Discord's CDN, as fetched.
-    #[cfg_attr(not(windows), allow(dead_code))] // the overlay link is Windows-only
+    #[cfg_attr(target_os = "macos", allow(dead_code))] // no overlay there
     pub fn image(&self, path: String, png: Option<&[u8]>) {
         use std::fmt::Write;
         let png = png.map(|bytes| {

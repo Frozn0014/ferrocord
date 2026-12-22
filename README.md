@@ -54,7 +54,7 @@ This installs the proxy and its plugins, without the UI overlay.
 | **CallTimer** | Shows how long you've been in a call. Needs the UI overlay |
 | **CharacterCounter** | Counts the characters in the message box, and how many are selected. Needs the UI overlay |
 | **CopyEmojiMarkdown** | Adds "Copy Emoji Markdown" to an emoji's right-click menu in the emoji picker. Needs the UI overlay |
-| **CustomIdle** | You choose when you go idle, and stay idle until you say you're back (Windows only) |
+| **CustomIdle** | You choose when you go idle, and stay idle until you say you're back. Windows and Linux; on Wayland, GNOME only |
 | **DontRoundMyTimestamps** | Relative times in messages round down: 7.6 years ago is "7 years ago", not "8". **Off unless you turn it on**, since it replaces those times with plain English text |
 | **GifPaste** | Picking a GIF puts its link in the message box instead of sending it. Needs the UI overlay |
 | **iLoveSpam** | Messages from "likely spammers" aren't hidden |
@@ -217,6 +217,7 @@ Install wraps Discord's menu entry, and its "open at login" entry if there is on
 - Keep `libferrocord_ui.so` beside `ferrocord`; it's the [UI overlay](#ui-overlay). It can't load from a folder with a space or colon in its path.
 - The overlay runs Discord on X11. On a Wayland desktop that means XWayland, where Discord can look blurry at fractional scaling. Turn the overlay off to have Discord on Wayland.
 - The overlay needs Vulkan. If Discord falls back to OpenGL, it runs without the overlay.
+- AlwaysTrust needs Discord in English.
 - Accents typed with dead keys or an input method don't reach the overlay's search box.
 - If something goes wrong, the overlay's log is `~/.config/ferrocord/ui.log`.
 - Notifications need `notify-send`, and clicking one doesn't open the message.

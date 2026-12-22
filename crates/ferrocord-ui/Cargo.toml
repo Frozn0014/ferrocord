@@ -46,6 +46,7 @@ egui = { version = "0.38.1", default-features = false, features = [
 futures-util = "0.3.34"
 libc = "0.2"
 naga = { version = "31.0.1", features = ["wgsl-in", "spv-out"] }
+png = "0.18.1"
 x11rb = { version = "0.13", features = ["cursor", "resource_manager"] }
 xkeysym = "0.2"
 serde = "1.0.230"

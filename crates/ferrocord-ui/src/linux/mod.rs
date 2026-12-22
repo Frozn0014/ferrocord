@@ -20,6 +20,7 @@
 
 mod bus;
 pub use bus::accessibility_bus;
+pub mod clipboard;
 mod draw;
 pub mod got;
 mod vulkan;

@@ -88,13 +88,14 @@ fn docked(hwnd: isize, pixels_per_point: f32, origin: (i32, i32)) -> Vec<Docked>
             let found = found.offset(-origin.0, -origin.1);
             let spot = match dock.place() {
                 Place::Beside => place_left(&found, size, size, gap)?,
-                Place::MenuRow => menu_row(&found, size, gap)?,
+                Place::MenuRow => menu_row(&found, width, size, gap)?,
                 Place::InsideRight => inside_right(&found, size, gap)?,
                 Place::Shifted => shifted_strip(&found, size, gap)?,
                 Place::After => after(&found, width, size, gap)?,
                 Place::AboveRight => above_right(&found, width, size, gap)?,
             };
-            if crate::anchor::covered(&covers, &spot) {
+            // The emoji's menu is over the picker, which is a popup too.
+            if dock != Dock::MenuEmoji && crate::anchor::covered(&covers, &spot) {
                 return None;
             }
             let min = egui::pos2(spot.left as f32, spot.top as f32) / pixels_per_point;
