@@ -45,8 +45,8 @@ ferrocord.exe (proxy + launcher) ──named pipe── ferrocord_ui.dll (inside
                                                   UiPlugin registry
 ```
 
-- `crates/ferrocord-ui`: a `cdylib`. Windows-only code; on other targets it
-  builds to an empty library so the workspace still checks everywhere.
+- `crates/ferrocord-ui`: a `cdylib` for Windows and Linux; on other targets
+  it builds to an empty library so the workspace still checks everywhere.
 - `tools/gpui-testbed`: a small GPUI app, outside the workspace, used as the
   development target so the hooks are built and tested without Discord.
 - UI plugins get their own trait, next to the network `Plugin`:
@@ -176,6 +176,31 @@ ferrocord.exe (proxy + launcher) ──named pipe── ferrocord_ui.dll (inside
 7. **Ship.** `ferrocord launch` loads the DLL when `[ui] enabled = true`;
    holding Shift while launching skips it. Install and uninstall cover it,
    the README's "can't add UI" line changes, and CI builds the crate.
+
+## Linux
+
+The panels, anchoring rules, tinting and proxy protocol are shared. What
+Windows does through D3D11, the window procedure and UI Automation lives in
+`crates/ferrocord-ui/src/linux/` and `anchor/atspi.rs`:
+
+- **Loading.** The launcher puts `libferrocord_ui.so` in `LD_PRELOAD`. It
+  wakes only in `discord-phoenix`, takes itself out of the environment, and
+  replaces that executable's own `dlsym` and `getenv` imports.
+- **Drawing.** Phoenix finds Vulkan through `dlsym`, so `vkQueuePresentKHR` is
+  ours: each frame is copied, then redrawn with the tints and the overlay.
+  Phoenix presents nothing while its own picture stays the same, so to redraw
+  on its own the overlay sends the window an `Expose` event, takes it back on
+  the drawing thread, and presents the copied frame again itself.
+- **Input.** The two libxcb calls that hand over events. Phoenix gets keys and
+  the pointer as XInput 2 events. Pointer moves over the overlay reach the app
+  at a point outside the window, so its hover ends and its wheel stays in
+  step. `WAYLAND_DISPLAY` is hidden from it, which keeps it on X11.
+- **Controls.** AT-SPI, with the same ids as UI Automation. Phoenix only
+  registers while the desktop's accessibility switch is on. That switch is
+  desktop-wide and saved, so the overlay doesn't touch it. A relay in the
+  process (`linux/bus.rs`) answers that one question for Discord alone.
+- **Proxy link.** A Unix socket, `$XDG_RUNTIME_DIR/ferrocord-ui.sock`, for the
+  user's own programs only.
 
 ## Risks
 

@@ -16,14 +16,20 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
+#[cfg(windows)]
 use windows::Win32::Graphics::Direct3D::D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+#[cfg(windows)]
 use windows::Win32::Graphics::Direct3D11::*;
+#[cfg(windows)]
 use windows::core::{Result, s};
 
 use crate::config;
 use crate::log::log;
+#[cfg(windows)]
 use crate::render::{blob, compile, context_state};
-use crate::theme::{EPSILON, LINE_SIZE, MAX_LINES, TUBE, Theme};
+use crate::theme::Theme;
+#[cfg(windows)]
+use crate::theme::{EPSILON, LINE_SIZE, MAX_LINES, TUBE};
 
 /// How often the watcher looks at the file and saves edits.
 const WATCH: Duration = Duration::from_millis(500);
@@ -181,7 +187,9 @@ fn watch() {
 
 /// `theme::Field::map`, step for step; a change to one needs the same change
 /// to the other. The theme's tests check the Rust side against a copy of this
-/// loop reading the packed buffer.
+/// loop reading the packed buffer. Linux has the same shader in
+/// `linux/shaders.wgsl`.
+#[cfg(windows)]
 const SHADER: &str = r"
 cbuffer Theme : register(b0) {
     uint count;
@@ -239,6 +247,7 @@ float4 ps(float4 pos : SV_POSITION) : SV_TARGET {
 ";
 
 /// The recolour pass for one swap chain's device.
+#[cfg(windows)]
 pub struct Recolor {
     state: ID3DDeviceContextState,
     vertex_shader: ID3D11VertexShader,
@@ -249,6 +258,7 @@ pub struct Recolor {
 }
 
 /// The shader with the theme's constants filled in.
+#[cfg(windows)]
 fn source() -> String {
     format!(
         "#define MAX_LINES {MAX_LINES}\n#define LINE_SIZE {LINE_SIZE}\n\
@@ -256,6 +266,7 @@ fn source() -> String {
     )
 }
 
+#[cfg(windows)]
 impl Recolor {
     pub fn new(device: &ID3D11Device) -> Result<Self> {
         let source = source();
@@ -350,7 +361,7 @@ impl Recolor {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
 
