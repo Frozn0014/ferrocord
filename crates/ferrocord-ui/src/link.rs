@@ -5,16 +5,33 @@
 //! changes. While the proxy isn't running it tries again every two seconds,
 //! so starting or restarting the proxy needs nothing from the overlay.
 
-use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use ferrocord_core::link::{self, EmojiQuery, MAX_LINE, PIPE_NAME, ToProxy, ToUi, VERSION};
+use ferrocord_core::link::{self, EmojiQuery, MAX_LINE, ToProxy, ToUi, VERSION};
 
 use crate::history::History;
 use crate::log::log;
+
+/// The connection: a named pipe on Windows, a socket elsewhere.
+#[cfg(windows)]
+type Pipe = std::fs::File;
+#[cfg(unix)]
+type Pipe = std::os::unix::net::UnixStream;
+
+#[cfg(windows)]
+fn connect() -> std::io::Result<Pipe> {
+    Pipe::options().read(true).write(true).open(link::PIPE_NAME)
+}
+
+#[cfg(unix)]
+fn connect() -> std::io::Result<Pipe> {
+    let path = link::socket_path()
+        .ok_or_else(|| std::io::Error::other("no folder for the proxy's socket"))?;
+    Pipe::connect(path)
+}
 
 /// How long to wait before trying the pipe again.
 const RETRY: Duration = Duration::from_secs(2);
@@ -162,7 +179,7 @@ fn from_hex(hex: &str) -> Option<Vec<u8>> {
 /// `done` says the proxy has answered it, so the proxy isn't cut off
 /// mid-reply.
 fn request(message: &ToProxy, mut done: impl FnMut(&ToUi) -> bool) -> std::io::Result<()> {
-    let mut pipe = File::options().read(true).write(true).open(PIPE_NAME)?;
+    let mut pipe = connect()?;
     let hello =
         link::encode(&ToProxy::Hello { version: VERSION }).map_err(std::io::Error::other)?;
     pipe.write_all(hello.as_bytes())?;
@@ -189,7 +206,7 @@ fn run() {
     // Logged only when it changes, not on every retry.
     let mut last_error = String::new();
     loop {
-        match File::options().read(true).write(true).open(PIPE_NAME) {
+        match connect() {
             Ok(pipe) => {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| talk(pipe)));
                 set_connected(false);
@@ -216,7 +233,7 @@ fn run() {
 }
 
 /// One connection, until the proxy goes away.
-fn talk(mut pipe: File) -> std::io::Result<()> {
+fn talk(mut pipe: Pipe) -> std::io::Result<()> {
     let hello =
         link::encode(&ToProxy::Hello { version: VERSION }).map_err(std::io::Error::other)?;
     pipe.write_all(hello.as_bytes())?;
@@ -244,7 +261,7 @@ fn talk(mut pipe: File) -> std::io::Result<()> {
 
 /// Reads one message. A line that doesn't parse is an error: the two ends
 /// share their types, so it means a broken peer.
-fn read(reader: &mut BufReader<File>, line: &mut String) -> std::io::Result<ToUi> {
+fn read(reader: &mut BufReader<Pipe>, line: &mut String) -> std::io::Result<ToUi> {
     line.clear();
     let n = reader.by_ref().take(MAX_LINE as u64).read_line(line)?;
     if n == 0 {

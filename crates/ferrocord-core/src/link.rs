@@ -1,5 +1,5 @@
 //! The link between the proxy and the in-process overlay (`ferrocord-ui`): a
-//! named pipe carrying one JSON object per line.
+//! named pipe (a socket on Linux) carrying one JSON object per line.
 //!
 //! The overlay connects and sends [`ToProxy::Hello`]. The proxy answers with
 //! its own hello, then a [`ToUi::Backlog`] of what it already holds and the
@@ -13,6 +13,21 @@ use serde::{Deserialize, Serialize};
 
 /// The pipe's name. Only the user who runs the proxy can open it.
 pub const PIPE_NAME: &str = r"\\.\pipe\ferrocord-ui";
+
+/// The socket that does the pipe's job outside Windows. In the user's runtime
+/// folder, which only they can open, or beside the config without one.
+#[cfg(unix)]
+pub fn socket_path() -> Option<std::path::PathBuf> {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(std::path::PathBuf::from)
+        .filter(|dir| dir.is_absolute());
+    match runtime {
+        Some(dir) => Some(dir.join("ferrocord-ui.sock")),
+        None => crate::ca::current_ca_dir()
+            .ok()
+            .map(|dir| dir.join("ui.sock")),
+    }
+}
 
 /// Bumped on a change one side can't read from the other. A side that gets a
 /// hello with another version closes the link.

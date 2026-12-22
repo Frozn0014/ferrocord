@@ -4,19 +4,23 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+#[cfg(windows)]
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_WICPixelFormat32bppRGBA, IWICImagingFactory,
     WICConvertBitmapSource, WICDecodeMetadataCacheOnDemand,
 };
+#[cfg(windows)]
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
 };
+#[cfg(windows)]
 use windows::core::Result;
 
 use crate::log::log;
 
 /// The most pictures kept; more than one screen of messages mentions.
 const CAP: usize = 256;
+#[cfg(windows)]
 /// The widest and tallest picture taken; the proxy asks for 64.
 const MAX_SIDE: u32 = 512;
 
@@ -62,6 +66,13 @@ pub fn get(path: &str) -> Option<Picture> {
     None
 }
 
+/// shortcut: nothing asks for pictures on Linux until mentions are read there.
+#[cfg(not(windows))]
+fn decode(_png: &[u8]) -> Result<Picture, &'static str> {
+    Err("no decoder on this system yet")
+}
+
+#[cfg(windows)]
 fn decode(png: &[u8]) -> Result<Picture> {
     // SAFETY: plain COM calls on a thread that joins the multithreaded
     // apartment; `png` outlives the stream reading it, and the pixels fit
@@ -94,7 +105,7 @@ fn decode(png: &[u8]) -> Result<Picture> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
 

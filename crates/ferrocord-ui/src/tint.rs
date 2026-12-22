@@ -24,7 +24,7 @@ use windows::Win32::Graphics::Dxgi::IDXGIKeyedMutex;
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::core::{Interface, Result, s};
 
-use crate::dock::{Rect, Tone};
+use crate::dock::{MESSAGE_BACKGROUND, MESSAGE_TEXT, Rect, Tone};
 use crate::log::log;
 use crate::mirror::{self, Shared};
 use crate::render::{blob, compile, context_state};
@@ -33,16 +33,6 @@ use crate::render::{blob, compile, context_state};
 const MAX_RECTS: usize = 64;
 /// How long a repaint waits for the app to finish copying into the mirror.
 const OVERLAY_WAIT_MS: u32 = 4;
-
-/// The colour each [`Tone`] turns text: Discord's own red for danger, and
-/// the gold it marks mentions of you with.
-fn color(tone: Tone) -> [f32; 3] {
-    let [r, g, b] = match tone {
-        Tone::Deleted => [0xf2, 0x3f, 0x43],
-        Tone::Keyword => [0xf0, 0xb2, 0x32],
-    };
-    [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0]
-}
 
 const SHADER: &str = r"
 cbuffer Rects : register(b0) {
@@ -100,11 +90,6 @@ float4 ps(float4 pos : SV_POSITION) : SV_TARGET {
 }
 ";
 
-/// Discord's dark theme: message text and the chat's background. Darker
-/// backgrounds (a hovered message, code blocks) count as background too.
-const TEXT: [u8; 3] = [0xdb, 0xde, 0xe1];
-const BACKGROUND: [u8; 3] = [0x31, 0x33, 0x38];
-
 fn source() -> String {
     let float3 = |c: [u8; 3]| {
         format!(
@@ -116,8 +101,8 @@ fn source() -> String {
     };
     format!(
         "#define MAX_RECTS {MAX_RECTS}\n#define TEXT {}\n#define BACKGROUND {}\n{SHADER}",
-        float3(TEXT),
-        float3(BACKGROUND)
+        float3(MESSAGE_TEXT),
+        float3(MESSAGE_BACKGROUND)
     )
 }
 
@@ -208,7 +193,7 @@ impl Tint {
         let (places, colors) = constants[1..].split_at_mut(MAX_RECTS);
         for ((place, color_slot), (r, tone)) in places.iter_mut().zip(colors).zip(&rects) {
             *place = [r.left, r.top, r.right, r.bottom];
-            let [red, green, blue] = color(*tone);
+            let [red, green, blue] = tone.color();
             *color_slot = [
                 red.to_bits() as i32,
                 green.to_bits() as i32,

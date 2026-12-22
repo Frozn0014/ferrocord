@@ -73,7 +73,7 @@ Ferrocord decrypts Discord's traffic, so you should know exactly what you're ins
 
 - The CA is created on your PC and name-constrained to Discord's domains, so it can't be used to sign certificates for any other site.
 - Ferrocord has no telemetry or update checks. See [Privacy](#privacy).
-- The UI overlay is on by default: when you open Discord Phoenix, Ferrocord loads `ferrocord_ui.dll` into its process. To use only the proxy, [turn the overlay off](#ui-overlay).
+- The UI overlay is on by default: when you open Discord Phoenix, Ferrocord loads `ferrocord_ui.dll` (`libferrocord_ui.so` on Linux) into its process. To use only the proxy, [turn the overlay off](#ui-overlay).
 - [`ferrocord uninstall`](#uninstall) reverses all of the steps above.
 
 ## Uninstall
@@ -141,7 +141,7 @@ enabled = true
 
 ### UI overlay
 
-The overlay is on by default on Windows and loads when you open Discord Phoenix from its shortcut, or with `ferrocordw launch canary` (or `stable`/`ptb`). To turn it off, set `enabled = false` under `[ui]` and restart Discord. To skip it once, hold Shift while Discord starts. If the overlay can't load, Discord starts without it and the reason is in `launch.log`.
+The overlay is on by default on Windows and Linux and loads when you open Discord Phoenix from its shortcut or menu entry, or with `ferrocordw launch canary` (or `stable`/`ptb`). To turn it off, set `enabled = false` under `[ui]` and restart Discord. To skip it once on Windows, hold Shift while Discord starts. [Linux](#linux) has some limits of its own. If the overlay can't load, Discord starts without it and the reason is in `launch.log`.
 
 Discord still updates itself with the overlay on: Phoenix downloads updates while it runs, and Ferrocord starts the new version the next time you open it. If you use the restart button inside Discord to update, the overlay is missing until you close Discord fully and open it again from its shortcut.
 
@@ -214,7 +214,11 @@ Install wraps Discord's menu entry, and its "open at login" entry if there is on
 
 `./ferrocord uninstall` puts the entries back. Restart Discord afterwards. Settings, logs and the CA stay in `~/.config/ferrocord/`.
 
-- The UI overlay is Windows-only.
+- Keep `libferrocord_ui.so` beside `ferrocord`; it's the [UI overlay](#ui-overlay). It can't load from a folder with a space or colon in its path.
+- The overlay runs Discord on X11. On a Wayland desktop that means XWayland, where Discord can look blurry at fractional scaling. Turn the overlay off to have Discord on Wayland.
+- The overlay needs Vulkan. If Discord falls back to OpenGL, it runs without the overlay.
+- Accents typed with dead keys or an input method don't reach the overlay's search box.
+- If something goes wrong, the overlay's log is `~/.config/ferrocord/ui.log`.
 - Notifications need `notify-send`, and clicking one doesn't open the message.
 - A browser that Discord starts by opening a link inherits its proxy setting, so discord.com can show a certificate warning there. Open the browser yourself first to avoid it.
 
@@ -235,7 +239,7 @@ Install does three things:
 
 If a work or school proxy script is already set, install stops without changing anything. `./ferrocord uninstall` undoes all three. Settings, logs and the CA files stay in `~/Library/Application Support/ferrocord/`.
 
-- The UI overlay is Windows-only.
+- There's no UI overlay on macOS.
 - Clicking a notification doesn't open the message.
 
 ## Disclaimer

@@ -3,8 +3,8 @@
 //! `anchor` finds the controls through UI Automation and `gui` draws the
 //! buttons where [`place_left`] puts them.
 
-// Only Windows code uses this; the tests use it everywhere.
-#![cfg_attr(not(windows), allow(dead_code))]
+// Only the overlay uses this; the tests use it everywhere.
+#![cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 
 /// A rectangle in pixels, right and bottom exclusive.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -175,6 +175,23 @@ pub enum Tone {
     /// Gold: a message with one of your keywords.
     Keyword,
 }
+
+impl Tone {
+    /// The colour text turns: Discord's own red for danger, and the gold it
+    /// marks mentions of you with.
+    pub fn color(self) -> [f32; 3] {
+        let [r, g, b] = match self {
+            Tone::Deleted => [0xf2, 0x3f, 0x43],
+            Tone::Keyword => [0xf0, 0xb2, 0x32],
+        };
+        [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0]
+    }
+}
+
+/// Discord's dark theme: message text and the chat's background. Darker
+/// backgrounds (a hovered message, code blocks) count as background too.
+pub const MESSAGE_TEXT: [u8; 3] = [0xdb, 0xde, 0xe1];
+pub const MESSAGE_BACKGROUND: [u8; 3] = [0x31, 0x33, 0x38];
 
 /// How `anchor` finds a dock's control.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

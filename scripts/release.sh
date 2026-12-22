@@ -64,7 +64,7 @@ if [[ $os == windows ]]; then step "cargo fmt --check"; cargo fmt --check; fi
 step "cargo clippy";          cargo clippy --all-targets --locked -- -D warnings
 step "cargo test";            cargo test --locked
 step "cargo build --release"; cargo build --release --locked -p ferrocord
-if [[ $os == windows ]]; then
+if [[ $os != macos ]]; then
     step "cargo build UI overlay"; cargo build --release --locked -p ferrocord-ui
 fi
 
@@ -79,6 +79,7 @@ if [[ $os == windows ]]; then
     # Git Bash has no `zip`; Windows' own tar (bsdtar) writes one, picked by the .zip name.
     (cd dist && /c/Windows/System32/tar.exe -a -c -f "$archive" "$name")
 else
+    if [[ $os == linux ]]; then cp target/release/libferrocord_ui.so "dist/$name/"; fi
     archive="$name-$os-$arch.tar.gz"
     (cd dist && tar -czf "$archive" "$name")
 fi

@@ -2,8 +2,8 @@
 //! channel you're on, as the panel shows them. No Windows calls, so it's
 //! tested on any platform.
 
-// Only the Windows panel uses this; the tests use it everywhere.
-#![cfg_attr(not(windows), allow(dead_code))]
+// Only the overlay's panel uses this; the tests use it everywhere.
+#![cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 
 use std::collections::{HashMap, VecDeque};
 
@@ -132,6 +132,7 @@ impl History {
     }
 
     /// The messages that mention someone, by id.
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     pub fn mentions(&self) -> HashMap<String, Mentions> {
         self.mentions
             .iter()

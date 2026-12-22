@@ -4,26 +4,38 @@
 //!
 //! All of it goes by the `AutomationId`s Phoenix gives its controls. One
 //! that isn't there means that plugin does nothing.
+//!
+//! shortcut: on Linux none of this is read or pressed yet, so those plugins do
+//! nothing there; `atspi` would have to.
 
+#![cfg_attr(target_os = "linux", allow(dead_code))]
+
+#[cfg(windows)]
 use std::sync::atomic::AtomicBool;
 
 use ferrocord_core::link::{EmojiQuery, Mentions};
+#[cfg(windows)]
 use windows::Win32::Foundation::{LPARAM, WPARAM};
+#[cfg(windows)]
 use windows::Win32::Graphics::Gdi::ScreenToClient;
+#[cfg(windows)]
 use windows::Win32::UI::Accessibility::{
     IUIAutomationInvokePattern, IUIAutomationTextPattern, IUIAutomationValuePattern,
     PropertyConditionFlags_MatchSubstring, UIA_EditControlTypeId, UIA_InvokePatternId,
     UIA_TextPatternId, UIA_ValuePatternId,
 };
+#[cfg(windows)]
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
     VIRTUAL_KEY, VK_CONTROL, VK_V,
 };
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, PostMessageW, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_RBUTTONDOWN, WM_RBUTTONUP,
 };
 
 use super::*;
+#[cfg(windows)]
 use crate::clipboard;
 
 /// The button that goes on to an untrusted link, in the dialog that asks.
@@ -147,6 +159,7 @@ pub(super) fn menu_closed(state: &mut State) {
     }
 }
 
+#[cfg(windows)]
 /// A click on a GIF in the picker, in screen pixels.
 #[derive(Clone, Copy)]
 pub(super) struct GifClick {
@@ -155,12 +168,15 @@ pub(super) struct GifClick {
     y: i32,
 }
 
+#[cfg(windows)]
 /// The next click goes to the app: it's one of ours.
 static PASS_CLICK: AtomicBool = AtomicBool::new(false);
+#[cfg(windows)]
 /// Pasting a GIF's link didn't work once, so clicks go to the app from then
 /// on. Otherwise a change in Phoenix would leave no way to send a GIF.
 static GIFS_FAILED: AtomicBool = AtomicBool::new(false);
 
+#[cfg(windows)]
 /// Called with each left press at `x`, `y` (screen pixels). Takes one on a
 /// GIF, whose link then goes into the message box in place of the GIF being
 /// sent; the press isn't for the app then.
@@ -181,10 +197,12 @@ pub fn take_gif_click(hwnd: isize, x: i32, y: i32) -> bool {
     hit
 }
 
+#[cfg(windows)]
 fn take_click() -> Option<GifClick> {
     STATE.lock().ok()?.gif_click.take()
 }
 
+#[cfg(windows)]
 /// Puts the link of a GIF that was clicked into the message box.
 pub(super) fn paste_gif(client: &Client) {
     let Some(click) = take_click() else { return };
@@ -196,6 +214,7 @@ pub(super) fn paste_gif(client: &Client) {
     take_click();
 }
 
+#[cfg(windows)]
 /// Presses and releases a mouse button at a screen position, for the app
 /// alone: the pointer stays where it is.
 fn post_click(hwnd: isize, x: i32, y: i32, (down, up): (u32, u32), held: usize) {
@@ -212,6 +231,7 @@ fn post_click(hwnd: isize, x: i32, y: i32, (down, up): (u32, u32), held: usize) 
     }
 }
 
+#[cfg(windows)]
 fn press_paste() -> bool {
     let key = |key: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS| INPUT {
         r#type: INPUT_KEYBOARD,
@@ -234,6 +254,7 @@ fn press_paste() -> bool {
     unsafe { SendInput(&keys, size_of::<INPUT>() as i32) as usize == keys.len() }
 }
 
+#[cfg(windows)]
 /// Tries `step` until it gives something, for at most [`STEP`].
 fn wait_for<R>(mut step: impl FnMut() -> Option<R>) -> Option<R> {
     let end = Instant::now() + STEP;
@@ -248,6 +269,7 @@ fn wait_for<R>(mut step: impl FnMut() -> Option<R>) -> Option<R> {
     }
 }
 
+#[cfg(windows)]
 /// The conditions and state this module's searches need.
 pub(super) struct Finders {
     /// Also fetches names, which the other searches have no use for.
@@ -265,6 +287,7 @@ pub(super) struct Finders {
     answered: Cell<bool>,
 }
 
+#[cfg(windows)]
 impl Finders {
     pub(super) fn new(uia: &IUIAutomation) -> Result<Finders> {
         // SAFETY: plain COM calls building conditions.
@@ -302,6 +325,7 @@ impl Finders {
     }
 }
 
+#[cfg(windows)]
 fn invoke(element: &IUIAutomationElement) -> Result<()> {
     // SAFETY: plain COM calls; a stale element fails with an error.
     unsafe {
@@ -311,6 +335,7 @@ fn invoke(element: &IUIAutomationElement) -> Result<()> {
     }
 }
 
+#[cfg(windows)]
 impl Client {
     /// Answers the warning about an untrusted link or download that a click
     /// just brought up, once. Called while something covers the app.

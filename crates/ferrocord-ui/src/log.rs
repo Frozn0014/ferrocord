@@ -1,4 +1,5 @@
-//! A small append-only log at `%LOCALAPPDATA%\ferrocord\ui.log`. The host app
+//! A small append-only log at `%LOCALAPPDATA%\ferrocord\ui.log`, or
+//! `~/.config/ferrocord/ui.log` on Linux. The host app
 //! has no console, and the proxy link that would carry logs comes later.
 
 use std::fs::{File, OpenOptions};
@@ -8,13 +9,25 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 static FILE: Mutex<Option<File>> = Mutex::new(None);
 
+#[cfg(windows)]
+fn dir() -> Option<std::path::PathBuf> {
+    let local = std::env::var_os("LOCALAPPDATA")?;
+    Some(std::path::Path::new(&local).join("ferrocord"))
+}
+
+#[cfg(not(windows))]
+fn dir() -> Option<std::path::PathBuf> {
+    ferrocord_core::ca::current_ca_dir().ok()
+}
+
 pub fn write(message: &str) {
+    // The tests would write in the real one.
+    if cfg!(test) {
+        return;
+    }
     let Ok(mut file) = FILE.lock() else { return };
     if file.is_none() {
-        let Some(dir) = std::env::var_os("LOCALAPPDATA") else {
-            return;
-        };
-        let dir = std::path::Path::new(&dir).join("ferrocord");
+        let Some(dir) = dir() else { return };
         let _ = std::fs::create_dir_all(&dir);
         *file = OpenOptions::new()
             .create(true)

@@ -11,13 +11,13 @@
 //! once, on its own thread; until it's done, or if Discord stops building in
 //! gg sans, egui's own fonts are used.
 
-// Only Windows code loads the font; the tests use the parsing everywhere.
-#![cfg_attr(not(windows), allow(dead_code))]
+// Only the overlay loads the font; the tests use the parsing everywhere.
+#![cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use std::sync::OnceLock;
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 use crate::log::log;
 
 /// The family looked for, as its name table gives it.
@@ -36,17 +36,17 @@ pub struct Face {
     pub italic: bool,
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 static FOUND: OnceLock<Option<&'static [u8]>> = OnceLock::new();
 
 /// The font to use, once the search is done and if it found one.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub fn discord() -> Option<&'static [u8]> {
     FOUND.get().copied().flatten()
 }
 
 /// Starts looking for the font, once.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub fn load() {
     static STARTED: OnceLock<()> = OnceLock::new();
     if STARTED.set(()).is_err() {
@@ -65,7 +65,7 @@ pub fn load() {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 fn search() -> Option<&'static [u8]> {
     let started = std::time::Instant::now();
     let mut faces = Vec::new();
@@ -129,6 +129,12 @@ fn image_sections() -> Vec<&'static [u8]> {
             })
             .collect()
     }
+}
+
+/// The same on Linux: the executable's read-only data.
+#[cfg(target_os = "linux")]
+fn image_sections() -> Vec<&'static [u8]> {
+    crate::linux::got::executable_data()
 }
 
 /// The OpenType fonts in `bytes`, by their headers: a version, a table

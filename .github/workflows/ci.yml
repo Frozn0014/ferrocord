@@ -33,5 +33,5 @@ jobs:
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
       - run: cargo build --release --locked -p ferrocord
-      - if: runner.os == 'Windows'
+      - if: runner.os != 'macOS'
         run: cargo build --release --locked -p ferrocord-ui

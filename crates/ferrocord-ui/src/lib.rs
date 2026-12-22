@@ -16,19 +16,20 @@
 //! drew (`mirror`, `tint`). See
 //! `docs/ui-overlay-plan.md`.
 //!
-//! Everything is Windows-only. On other targets this builds to an empty
-//! library, so the workspace still checks there.
+//! That's Windows. On Linux, where Phoenix draws with Vulkan, `linux` does
+//! the same job in its own way and shares the rest. On other targets this
+//! builds to an empty library, so the workspace still checks there.
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod anchor;
 #[cfg(windows)]
 mod clipboard;
 mod config;
 mod dock;
 mod font;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod guard;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod gui;
 mod history;
 #[cfg(windows)]
@@ -39,22 +40,26 @@ mod imports;
 mod input;
 #[cfg(windows)]
 mod layer;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
+mod layout;
+#[cfg(any(windows, target_os = "linux"))]
 mod link;
-#[cfg(windows)]
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(any(windows, target_os = "linux"))]
 mod log;
 #[cfg(windows)]
 mod mirror;
 #[cfg(windows)]
 mod overlay;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod pictures;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod recolor;
 #[cfg(windows)]
 mod render;
 mod routing;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 mod shift;
 mod text;
 mod theme;
@@ -62,6 +67,8 @@ mod theme;
 mod tint;
 #[cfg(windows)]
 mod window;
+#[cfg(target_os = "linux")]
+use linux::window;
 
 #[cfg(windows)]
 mod entry {
