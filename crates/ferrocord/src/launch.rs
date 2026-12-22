@@ -65,19 +65,66 @@ pub fn command(
     Ok(cmd)
 }
 
-/// The overlay DLL, which ships beside `ferrocord.exe` on Windows. `cargo install`
+/// The overlay's file name, if there's an overlay for this system.
+pub const OVERLAY: Option<&str> = if cfg!(windows) {
+    Some("ferrocord_ui.dll")
+} else if cfg!(target_os = "linux") {
+    Some("libferrocord_ui.so")
+} else {
+    None
+};
+
+/// The overlay library, which ships beside the executable. `cargo install`
 /// doesn't build it, so it can be missing.
-fn overlay_dll() -> Result<std::path::PathBuf> {
-    Ok(std::env::current_exe()?.with_file_name("ferrocord_ui.dll"))
+fn overlay_library() -> Result<std::path::PathBuf> {
+    use anyhow::Context;
+    let name = OVERLAY.context("no overlay for this system")?;
+    Ok(std::env::current_exe()?.with_file_name(name))
 }
 
-/// Whether the overlay can be loaded at all: Windows, with the DLL in place.
+/// Whether the overlay can be loaded at all: its library is in place.
 pub fn overlay_available() -> bool {
-    cfg!(windows) && overlay_dll().is_ok_and(|dll| dll.is_file())
+    overlay_library().is_ok_and(|library| library.is_file())
+}
+
+/// Has the dynamic linker load the overlay into the client, and into whatever
+/// starts it: the overlay does nothing in any program but Phoenix itself.
+#[cfg(target_os = "linux")]
+pub fn preload_overlay(cmd: &mut Command) -> Result<()> {
+    let library = overlay_library()?;
+    let preload = preload_list(&library, std::env::var_os("LD_PRELOAD").as_deref())?;
+    cmd.env("LD_PRELOAD", preload);
+    Ok(())
+}
+
+/// `LD_PRELOAD` with our library added to what's already there.
+#[cfg(target_os = "linux")]
+fn preload_list(
+    library: &std::path::Path,
+    already: Option<&std::ffi::OsStr>,
+) -> Result<std::ffi::OsString> {
+    use std::os::unix::ffi::OsStrExt;
+    // The list has no way to quote these.
+    anyhow::ensure!(
+        !library
+            .as_os_str()
+            .as_bytes()
+            .iter()
+            .any(|b| b" :".contains(b)),
+        "the overlay can't be loaded from a folder with a space or colon in its name ({})",
+        library.display()
+    );
+    let mut list = library.as_os_str().to_owned();
+    if let Some(already) = already.filter(|a| !a.is_empty()) {
+        list.push(":");
+        list.push(already);
+    }
+    Ok(list)
 }
 
 /// Whether `cmd` runs a Phoenix build (`phoenix-<version>\<exe>`), the only
 /// program the overlay belongs in: `launch -- <cmd>` can start anything.
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub fn is_phoenix(cmd: &Command) -> bool {
     std::path::Path::new(cmd.get_program())
         .parent()
@@ -192,7 +239,7 @@ fn inject(pid: u32) -> Result<()> {
             },
         },
     };
-    let dll = overlay_dll()?;
+    let dll = overlay_library()?;
     if !dll.is_file() {
         anyhow::bail!(
             "UI is enabled but {} is missing; install ferrocord_ui.dll beside ferrocord.exe",
@@ -495,6 +542,21 @@ fn detect(_channel: Option<&str>, _real_build: bool) -> Result<Command> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_overlay_joins_what_is_preloaded_already() {
+        let library = std::path::Path::new("/opt/f/libferrocord_ui.so");
+        assert_eq!(
+            preload_list(library, None).unwrap(),
+            "/opt/f/libferrocord_ui.so"
+        );
+        assert_eq!(
+            preload_list(library, Some("/a.so:/b.so".as_ref())).unwrap(),
+            "/opt/f/libferrocord_ui.so:/a.so:/b.so"
+        );
+        assert!(preload_list(std::path::Path::new("/my apps/x.so"), None).is_err());
+    }
 
     #[test]
     fn explicit_command_sets_proxy_env_and_no_bogus_flag() {

@@ -16,8 +16,8 @@
 //! Each side is told when the pointer leaves it for the other, so neither
 //! keeps a hover state for something the pointer is no longer over.
 
-// Only `input` uses this, and it's Windows-only; the tests use it everywhere.
-#![cfg_attr(not(windows), allow(dead_code))]
+// Only the overlay's input code uses this; the tests use it everywhere.
+#![cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {
@@ -117,6 +117,7 @@ pub struct Router {
 
 impl Router {
     /// Who the press in progress belongs to, if one is.
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     pub fn owner(&self) -> Option<Route> {
         self.owner
     }

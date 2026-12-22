@@ -19,23 +19,34 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+#[cfg(windows)]
 use windows::Win32::Foundation::{HANDLE, RECT};
+#[cfg(windows)]
 use windows::Win32::Graphics::Direct3D::D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+#[cfg(windows)]
 use windows::Win32::Graphics::Direct3D11::*;
+#[cfg(windows)]
 use windows::Win32::Graphics::Dxgi::IDXGIKeyedMutex;
+#[cfg(windows)]
 use windows::core::{Interface, Result, s};
 
-use crate::dock::{MAX_HOLES, Rect, Shift};
+use crate::dock::Shift;
+#[cfg(windows)]
+use crate::dock::{MAX_HOLES, Rect};
 use crate::log::log;
+#[cfg(windows)]
 use crate::mirror::{self, Shared};
+#[cfg(windows)]
 use crate::render::{blob, compile, context_state};
 
 /// How long a repaint waits for the app to finish copying into the mirror.
 /// Longer than `tint`'s: without this pass the list would jump back up.
+#[cfg(windows)]
 const OVERLAY_WAIT_MS: u32 = 16;
 /// How far inside the list's left edge and top its background is read.
-const BACKGROUND_INSET: i32 = 2;
+pub const BACKGROUND_INSET: i32 = 2;
 
+#[cfg(windows)]
 const SHADER: &str = r"
 cbuffer Shift : register(b0) {
     int4 area;
@@ -104,6 +115,7 @@ pub fn set(hwnd: isize, shift: Option<Shift>) {
 
 /// Called after the app drew `drawn` (client pixels): if that's in a moved
 /// part, the overlay draws the part again from the new pixels.
+#[cfg(windows)]
 pub fn app_drew(drawn: RECT) {
     let drawn = Rect {
         left: drawn.left,
@@ -129,6 +141,7 @@ pub fn app_drew(drawn: RECT) {
 }
 
 /// The copy of the app's drawing, opened on our device.
+#[cfg(windows)]
 struct Opened {
     shared: Shared,
     view: ID3D11ShaderResourceView,
@@ -136,6 +149,7 @@ struct Opened {
 }
 
 /// The pass, for our layer's device.
+#[cfg(windows)]
 pub struct ShiftPass {
     state: ID3DDeviceContextState,
     vertex_shader: ID3D11VertexShader,
@@ -144,6 +158,7 @@ pub struct ShiftPass {
     opened: Option<Opened>,
 }
 
+#[cfg(windows)]
 impl ShiftPass {
     pub fn new(device: &ID3D11Device) -> Result<Self> {
         // SAFETY: plain COM calls creating objects on our live device; every
@@ -263,6 +278,7 @@ impl ShiftPass {
     }
 }
 
+#[cfg(windows)]
 fn open(device: &ID3D11Device, shared: Shared) -> Result<Opened> {
     // SAFETY: plain COM calls on our live device; the handle is the app's
     // shared copy, which stays alive while the app holds it.
@@ -281,7 +297,7 @@ fn open(device: &ID3D11Device, shared: Shared) -> Result<Opened> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
 

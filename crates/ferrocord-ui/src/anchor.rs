@@ -16,18 +16,27 @@
 //! look, and when it changes the window is asked to redraw the overlay. No
 //! lock is held during a UI Automation call, so the UI thread, which
 //! answers those calls, never waits on this one.
+//!
+//! On Linux the same tree comes over AT-SPI instead (`atspi`), where an
+//! `AutomationId` is called an `AccessibleId`, and positions are kept in the
+//! window's pixels rather than the screen's.
 
+#[cfg(windows)]
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
 use windows::Win32::Foundation::{HWND, POINT, RECT};
+#[cfg(windows)]
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
 };
+#[cfg(windows)]
 use windows::Win32::System::Variant::VARIANT;
+#[cfg(windows)]
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomation2, IUIAutomationCacheRequest,
     IUIAutomationCondition, IUIAutomationElement, IUIAutomationTreeWalker, TreeScope_Children,
@@ -36,13 +45,23 @@ use windows::Win32::UI::Accessibility::{
     UIA_GroupControlTypeId, UIA_ListControlTypeId, UIA_MenuControlTypeId, UIA_NamePropertyId,
     UIA_TitleBarControlTypeId,
 };
+#[cfg(windows)]
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
 };
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+#[cfg(windows)]
 use windows::core::{Interface, Result};
 
-use crate::dock::{self, Dock, Found, Locate, Rect, Tone, WORKSPACE_ID};
+#[cfg(target_os = "linux")]
+mod atspi;
+#[cfg(target_os = "linux")]
+use atspi::Client;
+
+#[cfg(windows)]
+use crate::dock::{self, WORKSPACE_ID};
+use crate::dock::{Dock, Found, Locate, Rect, Tone};
 use crate::log::log;
 use crate::window;
 
@@ -61,6 +80,7 @@ const MENU_WATCH: Duration = Duration::from_millis(700);
 /// How often to look when the app isn't presenting.
 const HEARTBEAT: Duration = Duration::from_secs(1);
 /// How long one UI Automation call may wait for the app's UI thread.
+#[cfg(windows)]
 const TIMEOUT_MS: u32 = 1000;
 /// Look for at most this many of each kind of message the overlay marks
 /// (deleted, with keywords, edited), the newest. More than fit on a screen.
@@ -224,6 +244,7 @@ pub fn tinted(hwnd: isize) -> Vec<(Rect, Tone)> {
 }
 
 /// Whether any window has messages on screen to recolour.
+#[cfg(windows)]
 pub fn any_tinted() -> bool {
     STATE
         .lock()
@@ -243,12 +264,15 @@ fn run() {
     let result = std::panic::catch_unwind(|| {
         let mut client = None;
         let mut last_look: Option<Instant> = None;
+        // How long the last round of questions took.
+        let mut took = Duration::ZERO;
         loop {
             // While menus are watched the loop runs each frame, checking only
             // for menus between the full looks.
             let watched = watching_menus();
             if watched {
-                std::thread::sleep(if any_menu() { MENU_POLL } else { MENU_WAIT });
+                let every = if any_menu() { MENU_POLL } else { MENU_WAIT };
+                std::thread::sleep(every.max(rest(took)));
             } else {
                 wait();
             }
@@ -259,7 +283,9 @@ fn run() {
                 match Client::new() {
                     Ok(made) => client = Some(made),
                     Err(e) => {
-                        log!("couldn't start UI Automation, so no docked buttons: {e}");
+                        log!(
+                            "couldn't start reading the app's controls, so no docked buttons: {e}"
+                        );
                         return;
                     }
                 }
@@ -269,6 +295,7 @@ fn run() {
             // its interval; otherwise `wait` saw to both.
             let due =
                 !watched || (last_look.is_none_or(|t| t.elapsed() >= MIN_INTERVAL) && take_dirty());
+            let asked = Instant::now();
             for hwnd in window::handles() {
                 if due {
                     look(client, hwnd);
@@ -276,11 +303,13 @@ fn run() {
                     check_menus(client, hwnd);
                 }
             }
+            took = asked.elapsed();
             if due {
                 last_look = Some(Instant::now());
             }
             if !watching_menus() {
-                pause(MIN_INTERVAL.saturating_sub(last_look.map_or(MIN_INTERVAL, |t| t.elapsed())));
+                let since = last_look.map_or(MIN_INTERVAL, |t| t.elapsed());
+                pause(MIN_INTERVAL.max(rest(took)).saturating_sub(since));
             }
         }
     });
@@ -291,6 +320,17 @@ fn run() {
             state.seen.clear();
         }
         window::wake_all();
+    }
+}
+
+/// How long to leave the app alone after questions that took `took`. Over
+/// AT-SPI a big tree takes many of them, so there they get a fifth of the
+/// time at most.
+fn rest(took: Duration) -> Duration {
+    if cfg!(target_os = "linux") {
+        took * 4
+    } else {
+        Duration::ZERO
     }
 }
 
@@ -333,10 +373,7 @@ fn pause(time: Duration) {
 /// enough to run each frame, so the member list moves around a menu as it
 /// opens and back as it closes.
 fn check_menus(client: &Client, hwnd: isize) {
-    // SAFETY: a plain COM call; a stale window fails with an error.
-    let menus = unsafe { client.uia.ElementFromHandle(HWND(hwnd as _)) }
-        .and_then(|root| client.covers(&root))
-        .unwrap_or_default();
+    let menus = client.covering(hwnd).unwrap_or_default();
     let changed = STATE.lock().is_ok_and(|mut state| {
         let old = if menus.is_empty() {
             state.menus.remove(&hwnd)
@@ -489,6 +526,7 @@ fn log_once(hwnd: isize, message: &str) {
 }
 
 /// A UI Automation client, made on this thread and used only here.
+#[cfg(windows)]
 struct Client {
     uia: IUIAutomation,
     /// Fetches bounding rectangles along with the elements found, in the
@@ -514,11 +552,13 @@ struct Client {
 }
 
 /// The `AutomationId` Phoenix gives a message's text.
+#[cfg(windows)]
 fn content_id(message_id: &str) -> String {
     format!("message-content-{message_id}")
 }
 
 /// The `AutomationId` Phoenix gives a message's "(edited)" label.
+#[cfg(windows)]
 fn edited_id(message_id: &str) -> String {
     format!("edited-{message_id}")
 }
@@ -611,7 +651,15 @@ fn wanted() -> Wanted {
     .unwrap_or_default()
 }
 
+#[cfg(windows)]
 impl Client {
+    /// Where the menus and popups open in the window are.
+    fn covering(&self, hwnd: isize) -> Result<Vec<Rect>> {
+        // SAFETY: a plain COM call; a stale window fails with an error.
+        let root = unsafe { self.uia.ElementFromHandle(HWND(hwnd as _)) }?;
+        self.covers(&root)
+    }
+
     fn new() -> Result<Client> {
         // SAFETY: plain COM calls on a thread of our own, which joins the
         // multithreaded apartment for its whole life.
@@ -1151,6 +1199,7 @@ impl Client {
 
 /// An element's cached bounding rectangle. Elements with none, such as
 /// hidden ones, give an empty one.
+#[cfg(windows)]
 unsafe fn bounds(element: &IUIAutomationElement) -> Result<Rect> {
     // SAFETY: a plain COM call on a live element; the rectangle was asked
     // for in the cache request.
