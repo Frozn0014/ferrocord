@@ -95,8 +95,9 @@ ferrocord.exe (proxy + launcher) ──named pipe── ferrocord_ui.dll (inside
    panel writes `[plugins]` in the proxy's `config.toml`, which the proxy
    already rereads every two seconds, so this needs no proxy link yet;
    `FERROCORD_UI_CONFIG` points it elsewhere for the testbed. The plugin
-   list lives in `ferrocord-core`, shared with the installer. Keyboard input
-   waits until a panel has something to type into.
+   list lives in `ferrocord-core`, shared with the installer. Key presses go
+   to the app except while a text field of the overlay's (the plugin search)
+   has the keyboard; the message hook takes them then.
 4. **Proxy link.** A named pipe carrying JSON between the DLL and the proxy.
    First feature: browse deleted and edited messages for the current channel.
    The pipe is `\\.\pipe\ferrocord-ui`, one JSON object per line, with the

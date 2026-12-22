@@ -12,6 +12,7 @@ use inquire::validator::Validation;
 use inquire::{Confirm, InquireError, MultiSelect, Text};
 
 use crate::config::{self, Choices};
+use crate::picker;
 use crate::plugins::CATALOG;
 
 const BANNER: &str = r"
@@ -82,27 +83,12 @@ pub fn run(cfg_path: &Path, installed: &[&'static str]) -> Result<Option<Vec<Str
         .collect();
 
     // 2. Which plugins.
-    let labels: Vec<String> = CATALOG
-        .iter()
-        .map(|(name, what)| format!("{name}: {what}"))
-        .collect();
-    let preselected: Vec<usize> = (0..CATALOG.len())
-        .filter(|&i| current.chosen(CATALOG[i].0))
-        .collect();
-    let Some(picked) = ask(MultiSelect::new("Which plugins do you want?", labels)
-        .with_default(&preselected)
-        .with_page_size(CATALOG.len())
-        // inquire's built-in keys; spelled out so check/uncheck all is easy to find.
-        .with_help_message("Space: check one   →: check all   ←: uncheck all   Enter: confirm")
-        .raw_prompt())?
+    let Some(plugins) = picker::pick("Which plugins do you want?", CATALOG, |name| {
+        current.chosen(name)
+    })?
     else {
         return Ok(None);
     };
-    let plugins: Vec<(&str, bool)> = CATALOG
-        .iter()
-        .enumerate()
-        .map(|(i, (name, _))| (*name, picked.iter().any(|o| o.index == i)))
-        .collect();
     let on = |name: &str| plugins.iter().any(|&(n, enabled)| n == name && enabled);
 
     // 3. Keywords, if KeywordLogger is on.

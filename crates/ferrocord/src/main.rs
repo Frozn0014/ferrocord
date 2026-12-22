@@ -9,6 +9,7 @@ mod linux;
 mod macos;
 mod notify;
 mod owner;
+mod picker;
 mod plugins;
 mod setup;
 mod trust;
