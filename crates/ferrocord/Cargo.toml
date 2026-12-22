@@ -10,6 +10,8 @@ default-run = "ferrocord"
 
 [dependencies]
 anyhow = "1.0.105"
+# For the plugin picker; the version inquire uses.
+crossterm = "0.29.0"
 ferrocord-core = { version = "0.3.0", path = "../ferrocord-core" }
 futures-util = "0.3.34"
 http-body-util = "0.1.5"

@@ -40,7 +40,8 @@ messages from.
    Windows asks to confirm the certificate; that's for the user to answer.
 
 2. Put this in `%LOCALAPPDATA%\ferrocord\config.toml`, keeping anything that's
-   already there. On this branch the overlay is off unless `enabled = true`.
+   already there. The overlay is on unless this says
+   `enabled = false`.
 
    ```toml
    [plugins]
@@ -66,7 +67,9 @@ messages from.
    isn't running in this VM (graphics are a likely cause), and none of the
    overlay results below mean anything.
 
-The overlay writes to `ui.log` in `%LOCALAPPDATA%\ferrocord\`. To rebuild, quit
+If the overlay can't load, Discord starts without it, and the reason is printed in
+the terminal (or in `launch.log` when started from the shortcut). Once loaded, the
+overlay writes to `ui.log` in `%LOCALAPPDATA%\ferrocord\`. To rebuild, quit
 Discord and the proxy first, since both hold files the build replaces. The proxy
 and the overlay must come from the same build.
 

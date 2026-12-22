@@ -12,6 +12,7 @@ use inquire::validator::Validation;
 use inquire::{Confirm, InquireError, MultiSelect, Text};
 
 use crate::config::{self, Choices};
+use crate::picker;
 use crate::plugins::CATALOG;
 
 const BANNER: &str = r"
@@ -26,10 +27,16 @@ const BANNER: &str = r"
 /// (nothing is changed then).
 pub fn run(cfg_path: &Path, installed: &[&'static str]) -> Result<Option<Vec<String>>> {
     if installed.is_empty() {
-        bail!(
-            "no Phoenix Discord install found under %LOCALAPPDATA% (install is Windows-only); \
+        bail!(if cfg!(target_os = "linux") {
+            "no Discord Phoenix found. Install Discord's .deb or .tar.gz package (Flatpak and Snap \
+             aren't supported), switch to Phoenix in its settings, then rerun this"
+        } else if cfg!(target_os = "macos") {
+            "no Discord Phoenix found. Switch to Phoenix in Discord's settings, then rerun this. If macOS \
+             asked to let your terminal access other apps' data, it has to be allowed"
+        } else {
+            "no Phoenix Discord install found under %LOCALAPPDATA%; \
              use `ferrocord launch -- <cmd>` instead"
-        );
+        });
     }
     let current = config::load(cfg_path);
     let saved: Vec<String> = current
@@ -76,27 +83,12 @@ pub fn run(cfg_path: &Path, installed: &[&'static str]) -> Result<Option<Vec<Str
         .collect();
 
     // 2. Which plugins.
-    let labels: Vec<String> = CATALOG
-        .iter()
-        .map(|(name, what)| format!("{name}: {what}"))
-        .collect();
-    let preselected: Vec<usize> = (0..CATALOG.len())
-        .filter(|&i| current.chosen(CATALOG[i].0))
-        .collect();
-    let Some(picked) = ask(MultiSelect::new("Which plugins do you want?", labels)
-        .with_default(&preselected)
-        .with_page_size(CATALOG.len())
-        // inquire's built-in keys; spelled out so check/uncheck all is easy to find.
-        .with_help_message("Space: check one   →: check all   ←: uncheck all   Enter: confirm")
-        .raw_prompt())?
+    let Some(plugins) = picker::pick("Which plugins do you want?", CATALOG, |name| {
+        current.chosen(name)
+    })?
     else {
         return Ok(None);
     };
-    let plugins: Vec<(&str, bool)> = CATALOG
-        .iter()
-        .enumerate()
-        .map(|(i, (name, _))| (*name, picked.iter().any(|o| o.index == i)))
-        .collect();
     let on = |name: &str| plugins.iter().any(|&(n, enabled)| n == name && enabled);
 
     // 3. Keywords, if KeywordLogger is on.
@@ -136,9 +128,17 @@ pub fn run(cfg_path: &Path, installed: &[&'static str]) -> Result<Option<Vec<Str
             }
         );
     }
-    println!(
-        "\nWindows will ask you to trust the Ferrocord certificate; choose Yes so it can read Discord's traffic."
-    );
+    println!();
+    if cfg!(windows) {
+        println!(
+            "Windows will ask you to trust the Ferrocord certificate; choose Yes so it can read Discord's traffic."
+        );
+    }
+    if cfg!(target_os = "macos") {
+        println!(
+            "macOS will ask for your password to trust the Ferrocord certificate, so it can read Discord's traffic."
+        );
+    }
     let Some(true) = ask(Confirm::new("Install with these settings?")
         .with_default(true)
         .prompt())?

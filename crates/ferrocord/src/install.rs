@@ -1,5 +1,6 @@
 //! `ferrocord install` / `uninstall`: make Discord run through Ferrocord with no
-//! terminal, so the user just opens Discord. Windows only, no admin needed.
+//! terminal, so the user just opens Discord. This is the Windows side, no admin
+//! needed; Linux's is in `linux.rs` and macOS's in `macos.rs`.
 //!
 //! Install (after `trust`):
 //! 1. A `Ferrocord` value in the per-user Run key starts `ferrocordw background`
@@ -26,7 +27,13 @@
 // The pure helpers below are only called from the Windows code (and tests).
 #![cfg_attr(not(windows), allow(dead_code))]
 
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 use anyhow::{Result, bail};
+
+#[cfg(target_os = "linux")]
+pub use crate::linux::{check_pac, install, installed, reapply, uninstall};
+#[cfg(target_os = "macos")]
+pub use crate::macos::{check_pac, install, installed, reapply, uninstall};
 
 /// Our login entry's name in the Run key.
 const RUN_NAME: &str = "Ferrocord";
@@ -141,27 +148,27 @@ pub fn installed() -> Vec<&'static str> {
         .collect()
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn install(_channels: &[String]) -> Result<()> {
-    bail!("`ferrocord install` is Windows-only for now; use `ferrocord launch -- <cmd>`")
+    bail!("`ferrocord install` isn't supported on this system yet; use `ferrocord launch -- <cmd>`")
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn check_pac() -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn uninstall() -> Result<()> {
-    bail!("`ferrocord uninstall` is Windows-only for now")
+    bail!("`ferrocord uninstall` isn't supported on this system yet")
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn reapply(_channels: Option<&[String]>) -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn installed() -> Vec<&'static str> {
     Vec::new()
 }

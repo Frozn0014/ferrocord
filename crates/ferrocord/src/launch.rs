@@ -1,17 +1,20 @@
 //! Start a Discord client that routes its traffic through Ferrocord (milestone 7).
 //!
-//! Phoenix (2.0.101493+) ignores proxy env vars; it is routed by the system PAC
-//! that `install` sets, so for it `launch` just makes sure the proxy runs first.
-//! The `HTTPS_PROXY` env we set only helps programs that read it (curl, a custom
-//! `launch -- <cmd>`). An Electron client needs the Chromium `--proxy-server=`
+//! On Windows, Phoenix (2.0.101493+) ignores proxy env vars; it is routed by the
+//! system PAC that `install` sets, so for it `launch` just makes sure the proxy
+//! runs first. The `HTTPS_PROXY` env we set only helps programs that read it
+//! (curl, a custom `launch -- <cmd>`). On Linux, Phoenix does read it, and that is
+//! what routes it. An Electron client needs the Chromium `--proxy-server=`
 //! flag instead; add it to your own `launch -- <cmd>`.
 //!
-//! shortcut: auto-detect is Windows-only. For another OS or a custom install,
+//! For a custom install,
 //! pass the client command: `ferrocord launch -- C:\path\to\Discord.exe`.
 
 use std::process::Command;
 
-use anyhow::{Result, bail};
+use anyhow::Result;
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+use anyhow::bail;
 
 /// Discord channels: (name, folder under `%LOCALAPPDATA%`, launcher stub).
 pub const CLIENTS: [(&str, &str, &str); 3] = [
@@ -62,13 +65,42 @@ pub fn command(
     Ok(cmd)
 }
 
-/// Inject the adjacent overlay DLL into a newly launched client when enabled.
-pub fn start(cmd: Command, enabled: bool, skip: bool) -> Result<()> {
+/// The overlay DLL, which ships beside `ferrocord.exe` on Windows. `cargo install`
+/// doesn't build it, so it can be missing.
+fn overlay_dll() -> Result<std::path::PathBuf> {
+    Ok(std::env::current_exe()?.with_file_name("ferrocord_ui.dll"))
+}
+
+/// Whether the overlay can be loaded at all: Windows, with the DLL in place.
+pub fn overlay_available() -> bool {
+    cfg!(windows) && overlay_dll().is_ok_and(|dll| dll.is_file())
+}
+
+/// Whether `cmd` runs a Phoenix build (`phoenix-<version>\<exe>`), the only
+/// program the overlay belongs in: `launch -- <cmd>` can start anything.
+pub fn is_phoenix(cmd: &Command) -> bool {
+    std::path::Path::new(cmd.get_program())
+        .parent()
+        .and_then(|dir| dir.file_name())
+        .is_some_and(|dir| dir.to_string_lossy().starts_with("phoenix-"))
+}
+
+/// The same program, arguments and environment as `cmd`, as a fresh command.
+pub fn copy(cmd: &Command) -> Command {
+    let mut c = Command::new(cmd.get_program());
+    c.args(cmd.get_args());
+    c.envs(cmd.get_envs().filter_map(|(k, v)| Some((k, v?))));
+    c
+}
+
+/// Inject the adjacent overlay DLL into a newly launched client.
+/// On an error the client isn't left running.
+pub fn start(cmd: Command) -> Result<()> {
     use anyhow::Context;
     #[cfg_attr(not(windows), allow(unused_mut))]
     let mut cmd = cmd;
     #[cfg(windows)]
-    if enabled && !skip {
+    {
         use std::os::windows::ffi::OsStrExt;
         use std::os::windows::process::CommandExt;
         use windows_sys::Win32::Foundation::CloseHandle;
@@ -136,11 +168,9 @@ pub fn start(cmd: Command, enabled: bool, skip: bool) -> Result<()> {
             let _ = child.kill();
             return Err(error);
         }
-        return Ok(());
     }
-    let _child = cmd.spawn().context("starting the Discord client")?;
     #[cfg(not(windows))]
-    let _ = (enabled, skip);
+    cmd.spawn().context("starting the Discord client")?;
     Ok(())
 }
 
@@ -162,7 +192,7 @@ fn inject(pid: u32) -> Result<()> {
             },
         },
     };
-    let dll = std::env::current_exe()?.with_file_name("ferrocord_ui.dll");
+    let dll = overlay_dll()?;
     if !dll.is_file() {
         anyhow::bail!(
             "UI is enabled but {} is missing; install ferrocord_ui.dll beside ferrocord.exe",
@@ -322,8 +352,9 @@ fn resume_primary_thread(pid: u32) -> Result<()> {
 /// The overlay, though, has to be loaded into the process that draws the
 /// window, and the stub exits once the build is started. So with `real_build`
 /// this starts the Phoenix build directly when there is one: the one the
-/// stub would start (see [`phoenix_build`]). shortcut: that skips the stub's update check; Discord still updates
-/// when started any other way.
+/// stub would start (see [`phoenix_build`]). Updates don't need the stub: it only
+/// picks an installed build, while Phoenix checks for and installs new ones as it
+/// runs and records the next one to start in `install-state`.
 #[cfg(windows)]
 fn detect(channel: Option<&str>, real_build: bool) -> Result<Command> {
     let local = local_app_data();
@@ -400,7 +431,7 @@ fn build_args(args: &[String]) -> Vec<String> {
 /// The Phoenix build the channel's launcher would start: the version its
 /// updater wrote to `install-state\phoenix.toml` (`next`), or failing that
 /// the newest build there is.
-fn phoenix_build(root: &std::path::Path, exe: &str) -> Option<std::path::PathBuf> {
+pub fn phoenix_build(root: &std::path::Path, exe: &str) -> Option<std::path::PathBuf> {
     std::fs::read_to_string(root.join("install-state").join("phoenix.toml"))
         .ok()
         .and_then(|text| text.parse::<toml::Table>().ok())
@@ -433,10 +464,30 @@ fn newest_phoenix_build(root: &std::path::Path, exe: &str) -> Option<std::path::
         .map(|(_, path)| path)
 }
 
-#[cfg(not(windows))]
+/// Whether the launcher that keeps its files in `root` is set to start Phoenix
+/// rather than Electron.
+#[cfg_attr(windows, allow(dead_code))]
+pub fn starts_phoenix(root: &std::path::Path) -> bool {
+    std::fs::read_to_string(root.join("launcher_settings.toml"))
+        .ok()
+        .and_then(|text| text.parse::<toml::Table>().ok())
+        .is_some_and(|t| t.get("distribution").and_then(|d| d.as_str()) == Some("phoenix"))
+}
+
+#[cfg(target_os = "linux")]
+fn detect(channel: Option<&str>, _real_build: bool) -> Result<Command> {
+    crate::linux::detect(channel)
+}
+
+#[cfg(target_os = "macos")]
+fn detect(channel: Option<&str>, _real_build: bool) -> Result<Command> {
+    crate::macos::detect(channel, &format!("http://{}", crate::LISTEN))
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn detect(_channel: Option<&str>, _real_build: bool) -> Result<Command> {
     bail!(
-        "auto-detect is Windows-only; pass the client command: \
+        "auto-detect isn't supported on this system; pass the client command: \
          ferrocord launch -- /path/to/discord"
     )
 }
@@ -467,6 +518,28 @@ mod tests {
             k == "HTTPS_PROXY" && v.is_some_and(|v| v.to_string_lossy() == "http://127.0.0.1:8080")
         });
         assert!(https_set);
+    }
+
+    #[test]
+    fn only_phoenix_builds_get_the_overlay() {
+        let phoenix = |p: &std::path::Path| is_phoenix(&Command::new(p));
+        let root = std::path::Path::new("DiscordCanary");
+        assert!(phoenix(
+            &root.join("phoenix-2.0.9").join("DiscordCanary.exe")
+        ));
+        assert!(!phoenix(&root.join("DiscordCanary.exe"))); // the launcher stub
+        assert!(!phoenix(&root.join("app-1.0.9").join("Discord.exe"))); // Electron
+        assert!(!phoenix(std::path::Path::new("curl")));
+    }
+
+    #[test]
+    fn copy_keeps_program_arguments_and_environment() {
+        let mut cmd = Command::new("discord");
+        cmd.arg("-m").env("A", "1");
+        let copied = copy(&cmd);
+        assert_eq!(copied.get_program(), "discord");
+        assert!(copied.get_args().eq(["-m"]));
+        assert!(copied.get_envs().eq(cmd.get_envs()));
     }
 
     #[test]

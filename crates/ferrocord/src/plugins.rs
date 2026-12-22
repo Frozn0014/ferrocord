@@ -2220,15 +2220,16 @@ mod tests {
     fn every_plugin_is_in_the_installer_catalog() {
         let dir = std::env::temp_dir().join(format!("ferrocord-all-{}", std::process::id()));
         let plugins = all(&dir, false, Arc::new(RwLock::new(Config::default()))).unwrap();
+        let listed: Vec<_> = CATALOG.iter().flat_map(|c| c.plugins).collect();
         for p in &plugins {
             assert!(
-                CATALOG.iter().any(|(n, _)| *n == p.name()),
+                listed.iter().any(|(n, _)| *n == p.name()),
                 "{} missing from CATALOG",
                 p.name()
             );
         }
         // Every catalog entry is a plugin, except the ReviveDeleted and EditHistory switches.
-        assert_eq!(CATALOG.len(), plugins.len() + 2);
+        assert_eq!(listed.len(), plugins.len() + 2);
         std::fs::remove_dir_all(&dir).ok();
     }
 

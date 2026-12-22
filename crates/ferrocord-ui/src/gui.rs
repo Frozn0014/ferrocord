@@ -133,6 +133,17 @@ impl Gui {
         self.events.push(event);
     }
 
+    /// Whether one of the overlay's text fields has the keyboard, so key
+    /// presses are for it rather than the app.
+    pub fn typing(&self) -> bool {
+        self.ctx.text_edit_focused()
+    }
+
+    /// Gives the keyboard back to the app.
+    pub fn stop_typing(&self) {
+        self.ctx.memory_mut(|memory| memory.stop_text_input());
+    }
+
     /// The cursor egui asked for in its last run.
     pub fn cursor(&self) -> CursorIcon {
         self.cursor
@@ -262,6 +273,8 @@ thread_local! {
     /// if the config folder couldn't be found.
     static SWITCHES: RefCell<Option<Option<Switches>>> = const { RefCell::new(None) };
     static TAB: Cell<Tab> = const { Cell::new(Tab::Plugins) };
+    /// What the plugin list is searched for.
+    static SEARCH: RefCell<String> = const { RefCell::new(String::new()) };
     static FILTER: RefCell<Filter> = RefCell::new(Filter::default());
     /// The panel asked for the colours of the app's frame.
     static SAMPLE_REQUESTED: Cell<bool> = const { Cell::new(false) };
@@ -281,8 +294,9 @@ thread_local! {
     static EDIT_HISTORY: RefCell<Option<(String, Option<Pos2>)>> = const { RefCell::new(None) };
 }
 
-/// Opens the menu where it was.
+/// Opens the menu where it was, with every plugin listed.
 pub fn open_panel() {
+    SEARCH.take();
     MENU_OPEN.set(true);
 }
 
@@ -887,7 +901,9 @@ fn dock_button(
 
 /// The title bar's button for Ferrocord's menu.
 fn menu_button(ctx: &Context, rect: Rect) {
-    dock_button(ctx, rect, "Ferrocord", &MENU, menu_icon, || {});
+    dock_button(ctx, rect, "Ferrocord", &MENU, menu_icon, || {
+        SEARCH.take();
+    });
 }
 
 /// The channel header's button for this channel's deleted and edited
@@ -1135,21 +1151,11 @@ fn text_or_empty(text: &str) -> &str {
 }
 
 fn plugin_list(ui: &mut egui::Ui, switches: &mut Switches) {
-    ui.label("Plugins");
-    ui.add_space(2.0);
-    // Scrolls when the window is too short to show the whole list.
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, true])
-        .max_height(ui.ctx().content_rect().height() * 0.6)
-        .show(ui, |ui| {
-            for &(name, description) in ferrocord_core::CATALOG {
-                let mut on = switches.enabled(name);
-                let response = ui.checkbox(&mut on, name).on_hover_text(description);
-                if response.changed() {
-                    switches.set(name, on);
-                }
-            }
-        });
+    SEARCH.with_borrow_mut(|search| {
+        search_box(ui, search);
+        ui.add_space(4.0);
+        plugin_switches(ui, switches, search);
+    });
     ui.add_space(4.0);
     ui.separator();
     ui.label("Overlay");
@@ -1176,6 +1182,58 @@ fn plugin_list(ui: &mut egui::Ui, switches: &mut Switches) {
     }
     ui.small(switches.path().display().to_string())
         .on_hover_text("Ferrocord's config file");
+}
+
+/// Narrows the plugin list as you type. While it has the keyboard, the app
+/// gets no key presses (see `input::typed`); Escape or a click elsewhere
+/// gives it back.
+fn search_box(ui: &mut egui::Ui, search: &mut String) {
+    ui.horizontal(|ui| {
+        let clear = !search.is_empty();
+        let room = if clear { 28.0 } else { 0.0 };
+        let field = ui.add(
+            egui::TextEdit::singleline(search)
+                .id(egui::Id::unique("ferrocord-search"))
+                .hint_text("Search plugins")
+                .desired_width(ui.available_width() - room),
+        );
+        if clear && ui.button("×").on_hover_text("Clear the search").clicked() {
+            search.clear();
+            field.request_focus();
+        }
+    });
+}
+
+/// The plugins `search` finds, under their categories.
+fn plugin_switches(ui: &mut egui::Ui, switches: &mut Switches, search: &str) {
+    // Scrolls when the window is too short to show the whole list.
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, true])
+        .max_height(ui.ctx().content_rect().height() * 0.5)
+        .show(ui, |ui| {
+            let mut any = false;
+            for category in ferrocord_core::CATALOG {
+                let found = category.search(search);
+                if found.is_empty() {
+                    continue;
+                }
+                if any {
+                    ui.add_space(6.0);
+                }
+                any = true;
+                ui.strong(category.name);
+                for (name, description) in found {
+                    let mut on = switches.enabled(name);
+                    let response = ui.checkbox(&mut on, name).on_hover_text(description);
+                    if response.changed() {
+                        switches.set(name, on);
+                    }
+                }
+            }
+            if !any {
+                ui.weak("No plugin matches.");
+            }
+        });
 }
 
 /// Recolouring the app: which of its colours to change and what each
@@ -1498,5 +1556,57 @@ fn typing_icon(painter: &egui::Painter, button: Rect, color: Color32, hidden: bo
             egui::Stroke::new(stroke.width * 3.0, Color32::from_black_alpha(160)),
         );
         painter.line_segment([from, to], stroke);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One pass over the search box, or over nothing.
+    fn pass(gui: &Gui, search: &mut String, shown: bool, events: Vec<Event>) {
+        let input = RawInput {
+            events,
+            focused: true,
+            ..RawInput::default()
+        };
+        let mut output = gui.ctx.run_pass(input, |ctx| {
+            if shown {
+                egui::Area::new(egui::Id::unique("test")).show(ctx, |ui| search_box(ui, search));
+            }
+        });
+        output.textures_delta.clear();
+    }
+
+    fn focused(search: &mut String) -> Gui {
+        let gui = Gui::new();
+        pass(&gui, search, true, Vec::new());
+        assert!(!gui.typing(), "the app keeps the keyboard at first");
+        gui.ctx
+            .memory_mut(|m| m.request_focus(egui::Id::unique("ferrocord-search")));
+        pass(&gui, search, true, vec![Event::Text("tele".to_owned())]);
+        assert!(gui.typing());
+        gui
+    }
+
+    #[test]
+    fn typing_reaches_the_search_box_until_it_lets_go() {
+        let mut search = String::new();
+        let gui = focused(&mut search);
+        assert_eq!(search, "tele");
+        gui.stop_typing();
+        assert!(!gui.typing());
+        pass(&gui, &mut search, true, vec![Event::Text("x".to_owned())]);
+        assert_eq!(search, "tele");
+    }
+
+    /// Or the app would never get its keyboard back.
+    #[test]
+    fn closing_the_menu_gives_the_keyboard_back() {
+        let mut search = String::new();
+        let gui = focused(&mut search);
+        pass(&gui, &mut search, false, Vec::new());
+        pass(&gui, &mut search, false, Vec::new());
+        assert!(!gui.typing());
     }
 }

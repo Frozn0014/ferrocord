@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use parking_lot::Mutex;
@@ -69,8 +70,12 @@ impl CertAuthority {
         p.distinguished_name.push(DnType::CommonName, host);
         p.key_usages = vec![KeyUsagePurpose::DigitalSignature];
         p.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
-        p.not_before = date_time_ymd(2025, 1, 1);
-        p.not_after = date_time_ymd(2035, 1, 1);
+        // A year from now: macOS refuses TLS certificates that last over 825 days.
+        // A day's slack at the start, for clocks that get set back.
+        const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+        let now = date_time_ymd(1970, 1, 1) + SystemTime::now().duration_since(UNIX_EPOCH)?;
+        p.not_before = now - DAY;
+        p.not_after = now + 365 * DAY;
         let cert = p.signed_by(&key, &self.issuer)?;
 
         let leaf = Arc::new(Leaf {
