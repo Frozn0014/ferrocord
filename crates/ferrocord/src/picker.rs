@@ -17,6 +17,9 @@ const HELP: &str = "Type to search  Space: check  →: check all  ←: uncheck a
 const HELP_SEARCH: &str =
     "Esc: clear search  Space: check  →/←: check/uncheck shown  Enter: confirm";
 
+/// Shown on the search line until something is typed.
+const SEARCH_HINT: &str = " (start typing to filter the list)";
+
 /// A line of the list.
 #[derive(Debug, PartialEq)]
 enum Row {
@@ -181,12 +184,17 @@ impl Picker {
             .min(list.len().saturating_sub(room));
 
         let on = self.plugins.iter().filter(|p| p.1).count();
+        let hint = if self.search.is_empty() {
+            SEARCH_HINT
+        } else {
+            ""
+        };
         let mut lines = vec![
             (
                 format!("? {message} ({on} of {} on)", self.plugins.len()),
                 Look::Prompt,
             ),
-            (format!("  Search: {}_", self.search), Look::Plain),
+            (format!("  Search: {}_{hint}", self.search), Look::Plain),
         ];
         lines.extend(list.into_iter().skip(first).take(room));
         let help = if self.search.is_empty() {
@@ -401,6 +409,14 @@ mod tests {
         assert_eq!(press(&mut p, KeyCode::Esc), Step::Cancel);
         let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
         assert_eq!(p.press(ctrl_c), Step::Cancel);
+    }
+
+    #[test]
+    fn the_search_line_hints_at_typing_until_something_is_typed() {
+        let mut p = picker();
+        assert!(p.lines("?", 80, 30)[1].0.ends_with(SEARCH_HINT));
+        search(&mut p, "red");
+        assert_eq!(p.lines("?", 80, 30)[1].0, "  Search: red_");
     }
 
     #[test]
