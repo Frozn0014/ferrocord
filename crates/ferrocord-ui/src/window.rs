@@ -212,6 +212,7 @@ pub fn toggle() {
                 if w.router.hide() {
                     w.gui.push(egui::Event::PointerGone);
                 }
+                w.gui.stop_typing();
             });
         }
         request_repaint(hwnd);
@@ -466,7 +467,8 @@ fn detach(hwnd: HWND, original: isize) {
 
 /// Sees each message as the thread takes it from its queue, before GPUI's
 /// message loop looks at it. GPUI handles key presses there, before they're
-/// dispatched, so the window procedure can't be relied on to see the hotkey.
+/// dispatched, so the window procedure can't be relied on to see the hotkey
+/// or what's typed into the overlay.
 unsafe extern "system" fn get_message_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 && HAS_PENDING.load(Ordering::Acquire) {
         let _ = guarded("pending windows", attach_pending);
@@ -482,7 +484,11 @@ unsafe extern "system" fn get_message_hook(code: i32, wparam: WPARAM, lparam: LP
                     .is_ok_and(|w| w.contains_key(&(msg.hwnd.0 as isize)))
             })
             .unwrap_or(false);
-        if ours && guarded("hotkey hook", || crate::input::hotkey(msg)) == Some(true) {
+        if ours
+            && guarded("keyboard hook", || {
+                crate::input::hotkey(msg) || crate::input::typed(msg)
+            }) == Some(true)
+        {
             msg.message = WM_NULL;
         }
     }

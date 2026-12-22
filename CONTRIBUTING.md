@@ -78,7 +78,7 @@ impl Plugin for HideTyping {
 Then:
 
 1. **Register it** in `plugins::all()`. Gateway dispatch stops at the first plugin that doesn't return `Pass`, so a plugin that only *watches* events goes before any plugin that *rewrites* the same events.
-2. **Add it to `CATALOG`** with a short description, so the installer offers it. A test fails if you forget.
+2. **Add it to `CATALOG`** (in `crates/ferrocord-core/src/lib.rs`), under the category it fits best, with a short description, so the installer and the overlay's menu offer it. A test fails if you forget.
 3. **Write tests** in the `tests` module at the bottom of `plugins.rs`: feed in a sample payload and check the `Action` or the edited body. Cover the case where your plugin should leave things alone.
 4. **Add a row** to the plugin table in `README.md`.
 

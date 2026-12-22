@@ -496,6 +496,7 @@ name = "ferrocord"
 version = "0.3.0"
 dependencies = [
  "anyhow",
+ "crossterm",
  "ferrocord-core",
  "futures-util",
  "http-body-util",

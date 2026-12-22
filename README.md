@@ -53,7 +53,7 @@ This installs the proxy and its plugins, without the UI overlay.
 
 ## What it changes on your PC
 
-Ferrocord decrypts Discord's traffic, so you should know exactly what you're installing. `ferrocord install` asks which Discord apps to route through Ferrocord and which plugins to turn on. Then it:
+Ferrocord decrypts Discord's traffic, so you should know exactly what you're installing. `ferrocord install` asks which Discord apps to route through Ferrocord and which plugins to turn on. The plugin list is grouped by category; type to search it. Then it:
 
 - creates a local CA and adds it to your user certificate store (you'll see a Windows prompt to confirm),
 - points Windows' proxy auto-config (PAC) at Ferrocord, so only Discord domains go to the proxy,
@@ -120,7 +120,7 @@ Discord still updates itself with the overlay on: Phoenix downloads updates whil
 
 The overlay adds:
 
-- **Ferrocord menu** (the Ferrocord logo in the title bar): plugin switches, overlay switches and themes. Ctrl+Shift+F12 also opens it.
+- **Ferrocord menu** (the Ferrocord logo in the title bar): plugin switches grouped by category with a search box, overlay switches and themes. Ctrl+Shift+F12 also opens it. While you type in the search box, Discord doesn't get your key presses; Escape or a click in Discord gives them back.
 - **Messages panel** (MessageLogger, channel header): deleted and edited messages for the open channel or all channels, plus a button that clears every deleted message kept on screen.
 - **Deleted messages** (ReviveDeleted): red text. A bin button next to the message toolbar and a "Clear deleted message" row in the right-click menu remove that message only.
 - **Edit history** (EditHistory): a pencil next to "(edited)" opens a scrollable window listing every known version.

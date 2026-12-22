@@ -7,31 +7,40 @@
 //! turn on `EnableMouseInPointer`; a pointer message the app doesn't handle
 //! comes back as a mouse message, which the router copes with.
 //!
-//! Keyboard input isn't routed yet: the overlay has nothing to type into.
+//! Presses on the overlay's title bar button can come as non-client
+//! messages (`WM_NC*`), though we answer the hit test with client area
+//! there; they're the overlay's all the same (see [`non_client_event`]).
+//!
+//! Key presses belong to the app, except while one of the overlay's text
+//! fields has the keyboard (see [`typed`]).
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
-    VK_CONTROL, VK_F12, VK_LBUTTON, VK_MBUTTON, VK_MENU, VK_RBUTTON, VK_SHIFT, VK_XBUTTON1,
-    VK_XBUTTON2,
+    GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT,
+    TrackMouseEvent, VIRTUAL_KEY, VK_A, VK_BACK, VK_CONTROL, VK_DELETE, VK_END, VK_ESCAPE, VK_F12,
+    VK_HOME, VK_LBUTTON, VK_LEFT, VK_MBUTTON, VK_MENU, VK_RBUTTON, VK_RETURN, VK_RIGHT, VK_SHIFT,
+    VK_XBUTTON1, VK_XBUTTON2, VK_Z,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, HTCLIENT, IDC_ARROW, IDC_HAND, IDC_IBEAM, IDC_NO, IDC_SIZEALL, IDC_SIZENESW,
-    IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IDC_WAIT, KillTimer, LoadCursorW, MSG, SetCursor,
-    WHEEL_DELTA, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MBUTTONDBLCLK, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_POINTERDOWN, WM_POINTERHWHEEL, WM_POINTERUP,
-    WM_POINTERUPDATE, WM_POINTERWHEEL, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP,
-    WM_SETCURSOR, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WM_XBUTTONDBLCLK, WM_XBUTTONDOWN,
-    WM_XBUTTONUP, XBUTTON1,
+    DefWindowProcW, GetCursorPos, HTCLIENT, IDC_ARROW, IDC_HAND, IDC_IBEAM, IDC_NO, IDC_SIZEALL,
+    IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IDC_WAIT, KillTimer, LoadCursorW, MSG,
+    SetCursor, TranslateMessage, WHEEL_DELTA, WM_CHAR, WM_DEADCHAR, WM_IME_CHAR,
+    WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDBLCLK, WM_MBUTTONDOWN, WM_MBUTTONUP,
+    WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NCLBUTTONDBLCLK,
+    WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSEMOVE, WM_NCRBUTTONDBLCLK, WM_NCRBUTTONDOWN,
+    WM_NCRBUTTONUP, WM_POINTERDOWN, WM_POINTERHWHEEL, WM_POINTERUP, WM_POINTERUPDATE,
+    WM_POINTERWHEEL, WM_RBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SYSKEYDOWN,
+    WM_SYSKEYUP, WM_TIMER, WM_XBUTTONDBLCLK, WM_XBUTTONDOWN, WM_XBUTTONUP, XBUTTON1,
 };
 use windows::core::PCWSTR;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use egui::{
-    CursorIcon, Event, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, TouchPhase, Vec2,
+    CursorIcon, Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, TouchPhase,
+    Vec2,
 };
 
 use crate::log::log;
@@ -41,6 +50,8 @@ use crate::window;
 /// Sent when the mouse leaves a window that asked with `TrackMouseEvent`. The
 /// `windows` crate files it under `UI::Controls`.
 pub const WM_MOUSELEAVE: u32 = 0x02A3;
+/// The same, for the window's non-client area.
+const WM_NCMOUSELEAVE: u32 = 0x02A2;
 
 /// What the window procedure should do with a message.
 #[derive(Default)]
@@ -81,6 +92,13 @@ fn app_lparam(hwnd: isize, msg: u32, lparam: LPARAM) -> Option<LPARAM> {
             | WM_POINTERDOWN
             | WM_POINTERUP
             | WM_NCHITTEST
+            | WM_NCMOUSEMOVE
+            | WM_NCLBUTTONDOWN
+            | WM_NCLBUTTONDBLCLK
+            | WM_NCLBUTTONUP
+            | WM_NCRBUTTONDOWN
+            | WM_NCRBUTTONDBLCLK
+            | WM_NCRBUTTONUP
     );
     let (cx, cy) = if screen {
         to_client(hwnd, (x, y))
@@ -116,6 +134,16 @@ pub fn handle(hwnd: isize, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Handled 
         }
     }
     match msg {
+        // The app would put an input method's text in its own message box.
+        // Windows' default handling turns it into WM_CHARs, for `typed`.
+        WM_IME_STARTCOMPOSITION | WM_IME_COMPOSITION | WM_IME_ENDCOMPOSITION | WM_IME_CHAR
+            if typing(hwnd) =>
+        {
+            // SAFETY: plain default handling of our own window's message.
+            // It may send more to the window; no state is borrowed here.
+            let result = unsafe { DefWindowProcW(HWND(hwnd as _), msg, wparam, lparam) };
+            Handled::taken(result.0)
+        }
         WM_TIMER if wparam.0 == window::REPAINT_TIMER => {
             // SAFETY: a plain call on our own window.
             let _ = unsafe { KillTimer(Some(HWND(hwnd as _)), window::REPAINT_TIMER) };
@@ -126,7 +154,9 @@ pub fn handle(hwnd: isize, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Handled 
         // a custom title bar would drag the window instead.
         WM_NCHITTEST => {
             let (x, y) = to_client(hwnd, words(lparam));
-            if over_overlay(hwnd, x, y) {
+            let over = over_overlay(hwnd, x, y);
+            LAST_HIT_TEST.set((x, y, over));
+            if over {
                 return Handled::taken(HTCLIENT as isize);
             }
             Handled {
@@ -135,7 +165,9 @@ pub fn handle(hwnd: isize, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Handled 
             }
         }
         WM_SETCURSOR => set_cursor(hwnd, lparam),
-        _ => match pointer_event(hwnd, msg, wparam, lparam) {
+        _ => match non_client_event(hwnd, msg, lparam)
+            .or_else(|| pointer_event(hwnd, msg, wparam, lparam))
+        {
             Some(event) => {
                 let mut handled = route(hwnd, msg, wparam, event);
                 if handled.result.is_none() {
@@ -238,7 +270,7 @@ fn pointer_event(hwnd: isize, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Optio
             let (x, y) = screen();
             Pointer::Wheel(x, y)
         }
-        WM_MOUSELEAVE => Pointer::Leave,
+        WM_MOUSELEAVE | WM_NCMOUSELEAVE => Pointer::Leave,
         WM_POINTERUPDATE => {
             let (x, y) = screen();
             Pointer::Move(x, y)
@@ -253,6 +285,44 @@ fn pointer_event(hwnd: isize, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Optio
         }
         _ => return None,
     })
+}
+
+/// The pointer event for a non-client mouse message that concerns the
+/// overlay: one over it, or ending its press. The app would take a press
+/// there as the start of a window drag. The rest of the title bar is the
+/// app's; the overlay only learns that the pointer isn't on it.
+fn non_client_event(hwnd: isize, msg: u32, lparam: LPARAM) -> Option<Pointer> {
+    if !matches!(
+        msg,
+        WM_NCMOUSEMOVE
+            | WM_NCLBUTTONDOWN
+            | WM_NCLBUTTONDBLCLK
+            | WM_NCLBUTTONUP
+            | WM_NCRBUTTONDOWN
+            | WM_NCRBUTTONDBLCLK
+            | WM_NCRBUTTONUP
+    ) {
+        return None;
+    }
+    let (x, y) = to_client(hwnd, words(lparam));
+    let ours = over_overlay(hwnd, x, y)
+        || window::with(hwnd, |w| w.router.overlay_pressed()).unwrap_or(false);
+    if !ours {
+        return (msg == WM_NCMOUSEMOVE).then_some(Pointer::Leave);
+    }
+    Some(match msg {
+        WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK => Pointer::Down(Button::Left, x, y),
+        WM_NCLBUTTONUP => Pointer::Up(Button::Left, x, y),
+        WM_NCRBUTTONDOWN | WM_NCRBUTTONDBLCLK => Pointer::Down(Button::Right, x, y),
+        WM_NCRBUTTONUP => Pointer::Up(Button::Right, x, y),
+        _ => Pointer::Move(x, y),
+    })
+}
+
+thread_local! {
+    /// Where the last hit test was, in client pixels, and whether we
+    /// answered it for the overlay, for the log.
+    static LAST_HIT_TEST: Cell<(i32, i32, bool)> = const { Cell::new((0, 0, false)) };
 }
 
 /// Logs a left press near the window's top, where the menu button is: which
@@ -279,8 +349,10 @@ fn log_title_press(hwnd: isize, msg: u32, wparam: WPARAM, lparam: LPARAM) {
         "press".to_owned()
     };
     log!(
-        "title bar {kind} at ({x}, {y}): over the overlay {}, press already held by {owner:?}",
-        over_overlay(hwnd, x, y)
+        "title bar {kind} at ({x}, {y}): over the overlay {}, press already held by {owner:?}, \
+         last hit test (x, y, over the overlay) {:?}",
+        over_overlay(hwnd, x, y),
+        LAST_HIT_TEST.get()
     );
 }
 
@@ -331,6 +403,11 @@ fn route(hwnd: isize, msg: u32, wparam: WPARAM, event: Pointer) -> Handled {
             w.gui.push(input);
             fed = true;
         }
+        // A click in the app: it takes the keyboard back.
+        if outcome.route == Route::App && matches!(event, Pointer::Down(..)) && w.gui.typing() {
+            w.gui.stop_typing();
+            fed = true;
+        }
         if outcome.overlay_leave {
             w.gui.push(Event::PointerGone);
             fed = true;
@@ -357,7 +434,13 @@ fn route(hwnd: isize, msg: u32, wparam: WPARAM, event: Pointer) -> Handled {
         if outcome.app_leave {
             let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT {
                 cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
-                dwFlags: TME_LEAVE,
+                // Windows says at once that the pointer left if it's asked
+                // about the area the pointer isn't in.
+                dwFlags: if msg == WM_NCMOUSEMOVE {
+                    TME_LEAVE | TME_NONCLIENT
+                } else {
+                    TME_LEAVE
+                },
                 hwndTrack: handle,
                 dwHoverTime: 0,
             });
@@ -455,6 +538,109 @@ pub fn hotkey(msg: &MSG) -> bool {
         WM_KEYUP | WM_SYSKEYUP => SWALLOW_KEY_UP.replace(false),
         _ => false,
     }
+}
+
+/// Whether key presses in the window are for one of the overlay's text
+/// fields.
+fn typing(hwnd: isize) -> bool {
+    window::visible() && window::with(hwnd, |w| w.gui.typing()).unwrap_or(false)
+}
+
+thread_local! {
+    /// Keys whose key-down went to the overlay, so their key-up does too,
+    /// even if the field lost the keyboard in between.
+    static TAKEN_KEYS: RefCell<Vec<u16>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Called with each message for one of our windows as it leaves the queue:
+/// GPUI handles key presses in its message loop, so the window procedure is
+/// too late. Hands key presses to the overlay while one of its text fields
+/// has the keyboard, and returns `true` to swallow them.
+///
+/// Modifiers and Alt combinations (`WM_SYSKEYDOWN`, such as Alt+F4) still go
+/// to the app. Other shortcuts don't: Ctrl+V would paste into its message
+/// box.
+pub fn typed(msg: &MSG) -> bool {
+    let hwnd = msg.hwnd.0 as isize;
+    let vk = msg.wParam.0 as u16;
+    match msg.message {
+        WM_KEYDOWN => {
+            TAKEN_KEYS.with_borrow_mut(|keys| keys.retain(|&k| k != vk));
+            if [VK_SHIFT.0, VK_CONTROL.0, VK_MENU.0].contains(&vk) || !typing(hwnd) {
+                return false;
+            }
+            TAKEN_KEYS.with_borrow_mut(|keys| keys.push(vk));
+            match editing_key(vk, modifiers()) {
+                Some(key) => {
+                    feed(hwnd, key_event(key, true));
+                }
+                // The app would have done this for its own keys. It posts
+                // the characters the key types as WM_CHAR.
+                None => {
+                    // SAFETY: a plain call with a message from the queue.
+                    let _ = unsafe { TranslateMessage(msg) };
+                }
+            }
+            true
+        }
+        WM_KEYUP | WM_SYSKEYUP => {
+            let taken = TAKEN_KEYS.with_borrow_mut(|keys| {
+                let before = keys.len();
+                keys.retain(|&k| k != vk);
+                keys.len() != before
+            });
+            if taken && let Some(key) = editing_key(vk, modifiers()) {
+                feed(hwnd, key_event(key, false));
+            }
+            taken
+        }
+        WM_CHAR | WM_DEADCHAR if typing(hwnd) => {
+            // Halves of a surrogate pair are dropped: no plugin's name or
+            // description has such a character.
+            if msg.message == WM_CHAR
+                && let Some(c) = char::from_u32(msg.wParam.0 as u32)
+                && !c.is_control()
+            {
+                feed(hwnd, Event::Text(c.to_string()));
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+fn feed(hwnd: isize, event: Event) {
+    window::with(hwnd, |w| w.gui.push(event));
+    window::request_repaint(hwnd);
+}
+
+fn key_event(key: Key, pressed: bool) -> Event {
+    Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        // egui works this out itself.
+        repeat: false,
+        modifiers: modifiers(),
+    }
+}
+
+/// The keys that edit a text field rather than type into it.
+fn editing_key(vk: u16, modifiers: Modifiers) -> Option<Key> {
+    Some(match VIRTUAL_KEY(vk) {
+        VK_BACK => Key::Backspace,
+        VK_DELETE => Key::Delete,
+        VK_LEFT => Key::ArrowLeft,
+        VK_RIGHT => Key::ArrowRight,
+        VK_HOME => Key::Home,
+        VK_END => Key::End,
+        VK_RETURN => Key::Enter,
+        VK_ESCAPE => Key::Escape,
+        // Not with Alt: AltGr, which types characters, reads as Ctrl+Alt.
+        VK_A if modifiers.ctrl && !modifiers.alt => Key::A,
+        VK_Z if modifiers.ctrl && !modifiers.alt => Key::Z,
+        _ => return None,
+    })
 }
 
 /// The signed x and y packed into an `LPARAM`.
