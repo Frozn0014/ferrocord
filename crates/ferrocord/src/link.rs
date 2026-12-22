@@ -116,7 +116,7 @@ impl ClientState {
     /// Forgets the ghosts with these message ids and returns them, for the
     /// gateway to delete from the client's screen. The overlay always hears
     /// back, even when none were left, so it isn't left waiting.
-    #[cfg_attr(not(windows), allow(dead_code))] // the overlay link is Windows-only
+    #[cfg_attr(target_os = "macos", allow(dead_code))] // no overlay there
     pub fn take_ghosts(&self, message_ids: &[String]) -> Vec<Ghost> {
         let mut inner = self.inner.lock();
         let (taken, kept): (Vec<Ghost>, Vec<Ghost>) = std::mem::take(&mut inner.ghosts)
@@ -150,7 +150,7 @@ impl ClientState {
 
     /// The overlay read the channel on screen from the app. Always answered
     /// with the channel, which the asking connection waits for.
-    #[cfg_attr(not(windows), allow(dead_code))] // the overlay link is Windows-only
+    #[cfg_attr(target_os = "macos", allow(dead_code))] // no overlay there
     pub fn viewing(&self, channel_id: &str) {
         if !is_snowflake(channel_id) {
             return;
@@ -309,7 +309,7 @@ impl ClientState {
 
     /// Everything held now, and the updates that follow it, with nothing lost
     /// between the two.
-    #[cfg_attr(not(windows), allow(dead_code))] // the overlay link is Windows-only
+    #[cfg_attr(target_os = "macos", allow(dead_code))] // no overlay there
     pub fn subscribe(&self) -> (ToUi, broadcast::Receiver<ToUi>) {
         let inner = self.inner.lock();
         let receiver = self.updates.subscribe();
@@ -317,7 +317,7 @@ impl ClientState {
     }
 
     /// Everything held now, for an overlay that fell behind.
-    #[cfg_attr(not(windows), allow(dead_code))] // the overlay link is Windows-only
+    #[cfg_attr(target_os = "macos", allow(dead_code))] // no overlay there
     pub fn backlog(&self) -> ToUi {
         self.inner.lock().backlog()
     }
@@ -331,7 +331,7 @@ impl Inner {
         }
     }
 
-    #[cfg_attr(not(windows), allow(dead_code))] // the overlay link is Windows-only
+    #[cfg_attr(target_os = "macos", allow(dead_code))] // no overlay there
     fn backlog(&self) -> ToUi {
         ToUi::Backlog {
             // Names learned after a message was logged fill in here.
@@ -518,13 +518,19 @@ fn unix_millis() -> u64 {
         .unwrap_or(0)
 }
 
-/// The named pipe server. Only built on Windows, where the overlay runs.
-#[cfg(windows)]
+/// The server overlays connect to: a named pipe on Windows, a Unix socket on
+/// Linux.
+#[cfg(any(windows, target_os = "linux"))]
 pub mod pipe {
     use std::time::Duration;
 
-    use ferrocord_core::link::{self, MAX_LINE, PIPE_NAME, ToProxy, ToUi, VERSION};
-    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+    #[cfg(windows)]
+    use ferrocord_core::link::PIPE_NAME;
+    use ferrocord_core::link::{self, MAX_LINE, ToProxy, ToUi, VERSION};
+    use tokio::io::{
+        AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader,
+    };
+    #[cfg(windows)]
     use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
     use tokio::sync::broadcast::error::RecvError;
 
@@ -537,10 +543,74 @@ pub mod pipe {
 
     /// Accepts overlays for as long as the proxy runs. A failure here only
     /// costs the overlay its link; the proxy carries on.
+    #[cfg(windows)]
     pub async fn serve(state: &'static ClientState) {
         serve_at(PIPE_NAME, state).await
     }
 
+    /// Accepts overlays for as long as the proxy runs. A failure here only
+    /// costs the overlay its link; the proxy carries on.
+    #[cfg(target_os = "linux")]
+    pub async fn serve(state: &'static ClientState) {
+        match link::socket_path() {
+            Some(path) => serve_at(&path, state).await,
+            None => tracing::warn!("overlay link off: no folder for its socket"),
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    async fn serve_at(path: &std::path::Path, state: &'static ClientState) {
+        let (listener, user) = match listen(path) {
+            Ok(listening) => listening,
+            Err(e) => {
+                tracing::warn!("overlay link off: listening on {}: {e}", path.display());
+                return;
+            }
+        };
+        tracing::info!("overlay link on {}", path.display());
+        loop {
+            let stream = match listener.accept().await {
+                Ok((stream, _)) => stream,
+                Err(e) => {
+                    tracing::warn!("overlay link: accept: {e}");
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                    continue;
+                }
+            };
+            // It carries message text: only for the user running the proxy.
+            if !stream.peer_cred().is_ok_and(|peer| peer.uid() == user) {
+                tracing::warn!("overlay link: refused another user's program");
+                continue;
+            }
+            tokio::spawn(converse(stream, state));
+        }
+    }
+
+    /// Listens on a socket only this user can open. Also returns their id.
+    #[cfg(target_os = "linux")]
+    fn listen(path: &std::path::Path) -> std::io::Result<(tokio::net::UnixListener, u32)> {
+        use std::io::ErrorKind;
+        use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
+
+        // A proxy that ended leaves its socket behind.
+        match std::fs::symlink_metadata(path) {
+            Ok(found) if !found.file_type().is_socket() => {
+                return Err(std::io::Error::other("something else is there"));
+            }
+            Ok(_) if std::os::unix::net::UnixStream::connect(path).is_ok() => {
+                return Err(ErrorKind::AddrInUse.into());
+            }
+            Ok(_) => std::fs::remove_file(path)?,
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        let listener = tokio::net::UnixListener::bind(path)?;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        let user = std::fs::symlink_metadata(path)?.uid();
+        Ok((listener, user))
+    }
+
+    #[cfg(windows)]
     async fn serve_at(name: &str, state: &'static ClientState) {
         let security = match UserOnly::new() {
             Ok(s) => s,
@@ -572,17 +642,25 @@ pub mod pipe {
                 tracing::debug!("overlay link: connect: {e}");
                 continue;
             }
-            tokio::spawn(async move {
-                match talk(server, state).await {
-                    Ok(()) => tracing::info!("overlay disconnected"),
-                    Err(e) => tracing::info!("overlay disconnected: {e}"),
-                }
-            });
+            tokio::spawn(converse(server, state));
+        }
+    }
+
+    async fn converse(
+        pipe: impl AsyncRead + AsyncWrite + Send + 'static,
+        state: &'static ClientState,
+    ) {
+        match talk(pipe, state).await {
+            Ok(()) => tracing::info!("overlay disconnected"),
+            Err(e) => tracing::info!("overlay disconnected: {e}"),
         }
     }
 
     /// One connected overlay, until it goes away.
-    async fn talk(pipe: NamedPipeServer, state: &ClientState) -> std::io::Result<()> {
+    async fn talk(
+        pipe: impl AsyncRead + AsyncWrite + Send + 'static,
+        state: &ClientState,
+    ) -> std::io::Result<()> {
         let (read, mut write) = tokio::io::split(pipe);
         let mut read = BufReader::new(read);
         let mut line = String::new();
@@ -684,13 +762,17 @@ pub mod pipe {
     /// A security descriptor that lets only the user running the proxy open
     /// the pipe: it carries message text, and the default would let every
     /// account on the machine read from it.
+    #[cfg(windows)]
     struct UserOnly(windows_sys::Win32::Security::PSECURITY_DESCRIPTOR);
 
     // SAFETY: the descriptor is plain memory we own and only read after
     // creating it.
+    #[cfg(windows)]
     unsafe impl Send for UserOnly {}
+    #[cfg(windows)]
     unsafe impl Sync for UserOnly {}
 
+    #[cfg(windows)]
     impl UserOnly {
         fn new() -> std::io::Result<Self> {
             use windows_sys::Win32::Security::Authorization::{
@@ -737,6 +819,7 @@ pub mod pipe {
         }
     }
 
+    #[cfg(windows)]
     impl Drop for UserOnly {
         fn drop(&mut self) {
             // SAFETY: allocated by ConvertStringSecurityDescriptorToSecurityDescriptorW.
@@ -745,6 +828,7 @@ pub mod pipe {
     }
 
     /// The SID of the user this process runs as, like `S-1-5-21-…`.
+    #[cfg(windows)]
     fn current_user_sid() -> std::io::Result<String> {
         use windows_sys::Win32::Foundation::{CloseHandle, LocalFree};
         use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
@@ -804,10 +888,19 @@ pub mod pipe {
 
         use super::*;
 
+        #[cfg(windows)]
+        type Pipe = std::fs::File;
+        #[cfg(unix)]
+        type Pipe = std::os::unix::net::UnixStream;
+
         /// Opens the pipe like the overlay does, waiting for the server.
-        fn open(name: &str) -> std::fs::File {
+        fn open(name: &str) -> Pipe {
             for _ in 0..100 {
-                if let Ok(pipe) = std::fs::File::options().read(true).write(true).open(name) {
+                #[cfg(windows)]
+                let pipe = std::fs::File::options().read(true).write(true).open(name);
+                #[cfg(unix)]
+                let pipe = Pipe::connect(name);
+                if let Ok(pipe) = pipe {
                     return pipe;
                 }
                 std::thread::sleep(Duration::from_millis(20));
@@ -815,7 +908,7 @@ pub mod pipe {
             panic!("{name} never opened");
         }
 
-        fn next(reader: &mut BufReader<std::fs::File>) -> ToUi {
+        fn next(reader: &mut BufReader<Pipe>) -> ToUi {
             let mut line = String::new();
             reader.read_line(&mut line).unwrap();
             link::decode(&line).unwrap()
@@ -823,8 +916,14 @@ pub mod pipe {
 
         #[tokio::test(flavor = "multi_thread")]
         async fn an_overlay_gets_hello_backlog_then_updates() {
-            let name: &'static str =
-                format!(r"\\.\pipe\ferrocord-ui-test-{}", std::process::id()).leak();
+            #[cfg(windows)]
+            let name = format!(r"\\.\pipe\ferrocord-ui-test-{}", std::process::id());
+            #[cfg(unix)]
+            let name = std::env::temp_dir()
+                .join(format!("ferrocord-ui-test-{}.sock", std::process::id()))
+                .to_string_lossy()
+                .into_owned();
+            let name: &'static str = name.leak();
             let state: &'static ClientState = Box::leak(Box::new(ClientState::new()));
             state.logged(
                 "1",
@@ -834,7 +933,10 @@ pub mod pipe {
                     content: "old news".into(),
                 },
             );
+            #[cfg(windows)]
             tokio::spawn(serve_at(name, state));
+            #[cfg(unix)]
+            tokio::spawn(serve_at(name.as_ref(), state));
 
             let messages = tokio::task::spawn_blocking(move || {
                 let mut pipe = open(name);
@@ -866,6 +968,8 @@ pub mod pipe {
             })
             .await
             .unwrap();
+            #[cfg(unix)]
+            std::fs::remove_file(name).unwrap();
 
             let (hello, backlog, channel, n) = messages;
             assert_eq!(hello, ToUi::Hello { version: VERSION });
@@ -889,6 +993,27 @@ pub mod pipe {
                 }
             );
             assert_eq!(n, 0);
+        }
+
+        #[cfg(target_os = "linux")]
+        #[tokio::test]
+        async fn a_socket_left_behind_is_replaced_and_one_in_use_is_not() {
+            use std::os::unix::fs::PermissionsExt;
+            let path =
+                std::env::temp_dir().join(format!("ferrocord-ui-left-{}.sock", std::process::id()));
+            drop(listen(&path).unwrap());
+            assert!(path.exists());
+            let in_use = listen(&path).unwrap();
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+            assert!(listen(&path).is_err());
+            drop(in_use);
+            std::fs::remove_file(&path).unwrap();
+            // Never someone's file.
+            std::fs::write(&path, "x").unwrap();
+            assert!(listen(&path).is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), b"x");
+            std::fs::remove_file(&path).unwrap();
         }
     }
 }

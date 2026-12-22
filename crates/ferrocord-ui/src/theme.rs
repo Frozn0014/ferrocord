@@ -32,7 +32,7 @@
 //! can follow exactly.
 
 // Only the Windows overlay uses this; the tests use it everywhere.
-#![cfg_attr(not(windows), allow(dead_code))]
+#![cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 
 use std::collections::HashMap;
 use std::ops::RangeInclusive;

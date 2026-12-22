@@ -35,10 +35,7 @@ use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::core::{Interface, Result};
 
-use crate::dock::{
-    Dock, MAX_HOLES, Place, Shift, edited_mark, inside_right, menu_row, place_left, shifted_strip,
-};
-use crate::gui::{Docked, Marks};
+use crate::layout::Layout;
 use crate::log::log;
 use crate::recolor::Recolor;
 use crate::render::Renderer;
@@ -212,42 +209,31 @@ fn draw(target: &mut Target, hwnd: isize) -> Option<Duration> {
     // SAFETY: a plain call; a stale handle gives 0.
     let dpi = unsafe { GetDpiForWindow(HWND(hwnd as _)) };
     let pixels_per_point = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
-    // Only what's switched on, by its plugin or its own switch.
-    let features = crate::config::features();
-    let mut docks = docked(hwnd, pixels_per_point);
-    docks.retain(|d| match d.dock {
-        Dock::Menu => true,
-        Dock::Messages => features.logged_messages(),
-        Dock::Clear | Dock::MenuClear => features.kept_deleted(),
-        Dock::Typing => features.typing_button,
-        Dock::MemberStats => features.member_counts,
-    });
-    let mut marks = marks(hwnd, pixels_per_point);
-    if !features.edit_pencils() {
-        marks.edited.clear();
-    }
-    if !features.keyword_logger {
-        marks.keywords.clear();
-    }
-    // Under the overlay's own UI: the member list moved down, and the
-    // counts only where that made room for them.
-    let wanted = features
-        .member_counts
-        .then(|| member_shift(hwnd, pixels_per_point));
-    let shifted = wanted.flatten().filter(|&shift| {
+    // What was found is in screen pixels; the window may have moved since.
+    let mut origin = POINT::default();
+    // SAFETY: a plain call with a valid in/out pointer; a stale handle fails.
+    let known = unsafe { ClientToScreen(HWND(hwnd as _), &mut origin) }.as_bool();
+    let mut layout = if known {
+        Layout::new(hwnd, pixels_per_point, (origin.x, origin.y))
+    } else {
+        Layout::default()
+    };
+    // Under the overlay's own UI: the member list moved down.
+    let drawn = layout.shift.is_some_and(|shift| {
         target.shift.as_mut().is_some_and(|pass| {
             pass.draw(&target.device, &target.context, &buffers.view, size, shift)
         })
     });
-    crate::shift::set(hwnd, shifted);
-    if shifted.is_none() {
-        docks.retain(|d| d.dock != Dock::MemberStats);
-    }
+    layout.shifted(drawn);
+    crate::shift::set(hwnd, layout.shift);
+    let features = crate::config::features();
     if let Some(tint) = target.tint.as_mut().filter(|_| features.kept_deleted()) {
         tint.draw(&target.device, &target.context, &buffers.view, size, hwnd);
     }
     let delay = window::with(hwnd, |w| {
-        let frame = w.gui.run(size, pixels_per_point, &docks, &marks);
+        let frame = w
+            .gui
+            .run(size, pixels_per_point, &layout.docks, &layout.marks);
         if let Err(e) = renderer.render(
             &target.context,
             &buffers.view,
@@ -270,127 +256,6 @@ fn draw(target: &mut Target, hwnd: isize) -> Option<Duration> {
         return Some(Duration::ZERO);
     }
     delay
-}
-
-/// Where the window's docked buttons go, in egui points, from what UI
-/// Automation last found. A dock with no room is left out.
-fn docked(hwnd: isize, pixels_per_point: f32) -> Vec<Docked> {
-    let found = crate::anchor::found(hwnd);
-    if found.is_empty() {
-        return Vec::new();
-    }
-    // What was found is in screen pixels; the window may have moved since.
-    let mut origin = POINT::default();
-    // SAFETY: a plain call with a valid in/out pointer; a stale handle fails.
-    if !unsafe { ClientToScreen(HWND(hwnd as _), &mut origin) }.as_bool() {
-        return Vec::new();
-    }
-    // Nothing goes over a menu or popup: what it would sit by is hidden.
-    let covers: Vec<crate::dock::Rect> = crate::anchor::open_menus(hwnd)
-        .iter()
-        .map(|c| c.offset(-origin.x, -origin.y))
-        .collect();
-    let mut docks: Vec<Docked> = found
-        .iter()
-        .filter_map(|(&dock, found)| {
-            let (size, gap) = dock.size_and_gap();
-            let size = (size * pixels_per_point).round() as i32;
-            let gap = (gap * pixels_per_point).round() as i32;
-            let found = found.offset(-origin.x, -origin.y);
-            let spot = match dock.place() {
-                Place::Beside => place_left(&found, size, size, gap)?,
-                Place::MenuRow => menu_row(&found, size, gap)?,
-                Place::InsideRight => inside_right(&found, size, gap)?,
-                Place::Shifted => shifted_strip(&found, size, gap)?,
-            };
-            if crate::anchor::covered(&covers, &spot) {
-                return None;
-            }
-            let min = egui::pos2(spot.left as f32, spot.top as f32) / pixels_per_point;
-            let max = egui::pos2(spot.right as f32, spot.bottom as f32) / pixels_per_point;
-            Some(Docked {
-                dock,
-                rect: egui::Rect::from_min_max(min, max),
-            })
-        })
-        .collect();
-    // The same order every run, for egui.
-    docks.sort_by_key(|d| Dock::ALL.iter().position(|&a| a == d.dock));
-    docks
-}
-
-/// The member list moved down to make room for the member counts, in
-/// client pixels, while the counts are known. A menu the app opened over
-/// the list is left where it fell.
-fn member_shift(hwnd: isize, pixels_per_point: f32) -> Option<Shift> {
-    let known = crate::link::with(|history, connected| connected && history.stats.is_some());
-    if known != Some(true) {
-        return None;
-    }
-    let found = crate::anchor::found(hwnd).remove(&Dock::MemberStats)?;
-    let mut origin = POINT::default();
-    // SAFETY: a plain call with a valid in/out pointer; a stale handle fails.
-    if !unsafe { ClientToScreen(HWND(hwnd as _), &mut origin) }.as_bool() {
-        return None;
-    }
-    let found = found.offset(-origin.x, -origin.y);
-    let (height, inset) = Dock::MemberStats.size_and_gap();
-    let by = (height * pixels_per_point).round() as i32;
-    let inset = (inset * pixels_per_point).round() as i32;
-    shifted_strip(&found, by, inset)?;
-    let mut holes = [crate::dock::Rect::default(); MAX_HOLES];
-    for (hole, menu) in holes.iter_mut().zip(crate::anchor::open_menus(hwnd)) {
-        *hole = menu.offset(-origin.x, -origin.y);
-    }
-    Some(Shift {
-        area: found.anchor,
-        by,
-        holes,
-    })
-}
-
-/// The pencil by each edited message's "(edited)" label, in points.
-const EDITED_MARK: f32 = 16.0;
-const EDITED_GAP: f32 = 4.0;
-
-/// What the overlay adds to the window's messages, in egui points, from what
-/// UI Automation last saw.
-fn marks(hwnd: isize, pixels_per_point: f32) -> Marks {
-    let seen = crate::anchor::seen(hwnd);
-    let mut origin = POINT::default();
-    // SAFETY: a plain call with a valid in/out pointer; a stale handle fails.
-    if seen == Default::default()
-        || !unsafe { ClientToScreen(HWND(hwnd as _), &mut origin) }.as_bool()
-    {
-        return Marks::default();
-    }
-    let points = |r: crate::dock::Rect| {
-        egui::Rect::from_min_max(
-            egui::pos2((r.left - origin.x) as f32, (r.top - origin.y) as f32) / pixels_per_point,
-            egui::pos2((r.right - origin.x) as f32, (r.bottom - origin.y) as f32)
-                / pixels_per_point,
-        )
-    };
-    let covers = crate::anchor::open_menus(hwnd);
-    let shown = |r: &crate::dock::Rect| !crate::anchor::covered(&covers, r);
-    let size = (EDITED_MARK * pixels_per_point).round() as i32;
-    let gap = (EDITED_GAP * pixels_per_point).round() as i32;
-    Marks {
-        edited: seen
-            .edited
-            .iter()
-            .filter(|(_, label)| shown(label))
-            .filter_map(|(id, label)| {
-                edited_mark(*label, size, gap, &seen.toolbars).map(|r| (id.clone(), points(r)))
-            })
-            .collect(),
-        keywords: seen
-            .keyword_messages
-            .iter()
-            .filter(|r| shown(r))
-            .map(|r| points(*r))
-            .collect(),
-    }
 }
 
 /// Writes the app's saved frame into the back buffer recoloured, if a theme

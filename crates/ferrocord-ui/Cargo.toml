@@ -3,7 +3,7 @@ name = "ferrocord-ui"
 version = "0.3.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
-description = "Ferrocord's in-process UI layer for Discord Phoenix: draws on top of GPUI's D3D11 frames. Not affiliated with Discord."
+description = "Ferrocord's in-process UI layer for Discord Phoenix: draws on top of GPUI's frames. Not affiliated with Discord."
 repository = "https://github.com/Frozn0014/ferrocord"
 publish = false
 
@@ -35,6 +35,19 @@ windows = { version = "0.101", features = [
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_WindowsAndMessaging",
 ] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ash = { version = "0.38.0", default-features = false, features = ["std"] }
+egui = { version = "0.38.1", default-features = false, features = [
+  "default_fonts",
+] }
+futures-util = "0.3.34"
+libc = "0.2"
+naga = { version = "31.0.1", features = ["wgsl-in", "spv-out"] }
+x11rb = { version = "0.13", features = ["cursor", "resource_manager"] }
+xkeysym = "0.2"
+serde = "1.0.230"
+zbus = "6.8.0"
 
 [dependencies]
 ferrocord-core = { version = "0.3.0", path = "../ferrocord-core" }

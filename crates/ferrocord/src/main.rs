@@ -114,20 +114,30 @@ async fn main() -> anyhow::Result<()> {
             // the launcher stub that starts it and exits.
             let wanted = cfg.ui_enabled() && !skip;
             let overlay = wanted && launch::overlay_available();
-            if wanted && !overlay && cfg!(windows) {
+            if wanted
+                && !overlay
+                && let Some(library) = launch::OVERLAY
+            {
                 tracing::warn!(
-                    "ferrocord_ui.dll isn't beside ferrocord.exe; starting without the UI overlay"
+                    "{library} isn't beside {}; starting without the UI overlay",
+                    if cfg!(windows) {
+                        "ferrocord.exe"
+                    } else {
+                        "ferrocord"
+                    }
                 );
             }
             let mut cmd = launch::command(&rest, LISTEN, channel.as_deref(), overlay)?;
-            cmd.env(
-                "FERROCORD_UI_ENABLED",
-                if overlay && launch::is_phoenix(&cmd) {
-                    "1"
-                } else {
-                    "0"
-                },
-            );
+            #[cfg(not(target_os = "linux"))]
+            let overlay = overlay && launch::is_phoenix(&cmd);
+            // Here the client can be a script that starts Phoenix, and the
+            // overlay stays idle in anything else.
+            #[cfg(target_os = "linux")]
+            let overlay = overlay
+                && launch::preload_overlay(&mut cmd)
+                    .inspect_err(|e| tracing::warn!("starting without the UI overlay: {e:#}"))
+                    .is_ok();
+            cmd.env("FERROCORD_UI_ENABLED", if overlay { "1" } else { "0" });
             #[cfg(target_os = "linux")]
             {
                 cmd.env("SSL_CERT_FILE", linux::ca_bundle()?);
@@ -319,8 +329,8 @@ async fn run_proxy(launch: Option<std::process::Command>) -> anyhow::Result<()> 
         config: cfg,
     });
 
-    // The overlay inside Discord talks to the proxy over a named pipe.
-    #[cfg(windows)]
+    // The overlay inside Discord talks to the proxy over a pipe or socket.
+    #[cfg(any(windows, target_os = "linux"))]
     tokio::spawn(link::pipe::serve(link::client()));
 
     tracing::info!("ferrocord listening on {LISTEN} (Ctrl+C to stop)");
@@ -351,9 +361,11 @@ async fn ctrl_c() {
 /// exits, and Phoenix goes offline without a proxy, so serving stops only on Ctrl+C.
 fn start_client(cmd: std::process::Command) -> anyhow::Result<()> {
     tracing::info!("starting client: {:?}", cmd.get_program());
-    let enabled = cmd
-        .get_envs()
-        .any(|(k, v)| k == "FERROCORD_UI_ENABLED" && v.is_some_and(|x| x == "1"));
+    // On Linux the environment loads the overlay; there's nothing to inject.
+    let enabled = cfg!(windows)
+        && cmd
+            .get_envs()
+            .any(|(k, v)| k == "FERROCORD_UI_ENABLED" && v.is_some_and(|x| x == "1"));
     let mut cmd = cmd;
     if enabled {
         // A failed load ends the client before it has run, so start it again
