@@ -289,6 +289,24 @@ impl Folder {
         Ok(())
     }
 
+    /// Keeps a second `ferrocord update` out until the file returned is closed,
+    /// which also happens if this one is killed. `None` if the folder can't be
+    /// written to, which `prepare` explains.
+    fn lock(&self) -> Result<Option<std::fs::File>> {
+        let path = self.0.join(".ferrocord-update.lock");
+        let Ok(file) = std::fs::File::options()
+            .create(true)
+            .append(true)
+            .open(path)
+        else {
+            return Ok(None);
+        };
+        if let Err(std::fs::TryLockError::WouldBlock) = file.try_lock() {
+            bail!("another `ferrocord update` is running; wait for it to finish");
+        }
+        Ok(Some(file))
+    }
+
     /// Makes the work folder, empty. Before downloading, so a folder we can't
     /// change is found out first.
     fn prepare(&self) -> Result<()> {
@@ -466,6 +484,7 @@ async fn try_out(program: &Path, version: Version) -> Result<()> {
 pub async fn run() -> Result<()> {
     let folder = Folder::installed()?;
     folder.check_ours()?;
+    let _lock = folder.lock()?;
     let running = Version::running()?;
     let cut_off = folder.cut_off();
     if cut_off {
@@ -477,6 +496,12 @@ pub async fn run() -> Result<()> {
             .filter(|file| folder.old_files().join(file).exists())
             .collect();
         folder.put_back(&moved)?;
+        // It may be the new version's, started since. On Windows that would keep
+        // the work folder from being deleted.
+        if owner::ferrocord_listening(crate::LISTEN, 1) {
+            install::restart(&folder.0.join(PROGRAMS[1]))
+                .context("the old files are back, but their proxy didn't start")?;
+        }
         if cfg!(windows) {
             // This program may be the new one, now in the work folder, which
             // Windows can't delete while it runs.
@@ -639,6 +664,7 @@ pub async fn watch(config: Arc<RwLock<Config>>) {
     };
     let mut checked = Checked::load(&path);
     let mut not_before = 0;
+    let mut notify_not_before = 0;
     let mut overlay_seen = false;
     let mut logged_in: Option<Instant> = None;
     loop {
@@ -680,15 +706,21 @@ pub async fn watch(config: Arc<RwLock<Config>>) {
             && !has_menu
             && checked.notified != version
             // In quiet hours it waits for their end.
-            && notify::toast(
+            && !notify::quiet(&config)
+            && now >= notify_not_before
+        {
+            let shown = notify::toast(
                 &config,
                 &format!("Ferrocord {version} is available"),
                 &format!("Run `ferrocord update` in {}", folder.0.display()),
                 RELEASES,
-            )
-        {
-            checked.notified = version;
-            checked.save(&path);
+            );
+            if shown {
+                checked.notified = version;
+                checked.save(&path);
+            } else {
+                notify_not_before = now + RETRY;
+            }
         }
         tokio::time::sleep(TICK).await;
     }
@@ -834,6 +866,16 @@ mod tests {
         scene.0.clean_up();
         assert!(!scene.0.work().exists());
         assert_eq!(scene.installed(), ["new"; 3]);
+    }
+
+    #[test]
+    fn only_one_update_runs_at_a_time() {
+        let scene = Scene::new("lock");
+        let first = scene.0.lock().unwrap();
+        assert!(first.is_some());
+        assert!(scene.0.lock().is_err());
+        drop(first);
+        assert!(scene.0.lock().unwrap().is_some());
     }
 
     /// As on Windows until Discord restarts. The next try mustn't take them for

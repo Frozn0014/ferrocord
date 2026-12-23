@@ -21,11 +21,12 @@ pub fn message_link(guild_id: Option<&str>, channel_id: &str, message_id: &str) 
 /// Shows a notification, unless it's quiet hours. Clicking it opens `url`,
 /// where that works. Returns whether it was shown; an error only warns.
 pub fn toast(config: &RwLock<Config>, title: &str, body: &str, url: &str) -> bool {
-    if minute_of_day().is_some_and(|now| config.read().quiet_at(now)) {
-        return false;
-    }
-    show(title, body, url);
-    true
+    !quiet(config) && show(title, body, url)
+}
+
+/// Whether it's quiet hours now.
+pub fn quiet(config: &RwLock<Config>) -> bool {
+    minute_of_day().is_some_and(|now| config.read().quiet_at(now))
 }
 
 /// Minutes since midnight on the PC's clock.
@@ -63,13 +64,14 @@ fn minute_of_day() -> Option<u16> {
 }
 
 /// Show a toast; clicking it opens `url`. Fire-and-forget: errors only warn.
+/// Returns whether the program that shows it started.
 #[cfg(windows)]
-fn show(title: &str, body: &str, url: &str) {
+fn show(title: &str, body: &str, url: &str) -> bool {
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     if cfg!(test) {
-        return; // plugin tests must not pop real toasts
+        return true; // plugin tests must not pop real toasts
     }
     // Values travel in env vars and are XML-escaped in PowerShell, so message
     // text can't break the script or the toast XML.
@@ -97,9 +99,10 @@ $x.LoadXml("<toast activationType='protocol' launch='$(& $e $env:FC_URL)'><visua
         .stderr(Stdio::null())
         .creation_flags(CREATE_NO_WINDOW)
         .spawn();
-    if let Err(e) = spawned {
+    if let Err(e) = &spawned {
         tracing::warn!("toast failed: {e}");
     }
+    spawned.is_ok()
 }
 
 /// The toast icon, written once to `<config>/ferrocord/icon.png` (Windows reads
@@ -118,10 +121,10 @@ fn icon_path() -> Option<std::ffi::OsString> {
 /// shortcut: clicking it doesn't open `url`; that needs a D-Bus connection kept
 /// open until the click.
 #[cfg(target_os = "linux")]
-fn show(title: &str, body: &str, _url: &str) {
+fn show(title: &str, body: &str, _url: &str) -> bool {
     use std::process::{Command, Stdio};
     if cfg!(test) {
-        return; // plugin tests must not pop real notifications
+        return true; // plugin tests must not pop real notifications
     }
     let mut cmd = Command::new("notify-send");
     // `--`: message text can start with a dash.
@@ -129,12 +132,17 @@ fn show(title: &str, body: &str, _url: &str) {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    // On a thread, to reap the process without holding up the proxy.
-    std::thread::spawn(move || {
-        if let Err(e) = cmd.status() {
-            tracing::warn!("notification failed (is notify-send installed?): {e}");
+    match cmd.spawn() {
+        Ok(mut child) => {
+            // On a thread, to reap the process without holding up the proxy.
+            std::thread::spawn(move || child.wait());
+            true
         }
-    });
+        Err(e) => {
+            tracing::warn!("notification failed (is notify-send installed?): {e}");
+            false
+        }
+    }
 }
 
 /// Notification bodies can hold markup; message text must show as typed.
@@ -148,10 +156,10 @@ fn escape_markup(text: &str) -> String {
 /// Show a notification through AppleScript. Errors only warn.
 /// shortcut: clicking it doesn't open `url`; that needs a signed app of our own.
 #[cfg(target_os = "macos")]
-fn show(title: &str, body: &str, _url: &str) {
+fn show(title: &str, body: &str, _url: &str) -> bool {
     use std::process::{Command, Stdio};
     if cfg!(test) {
-        return; // plugin tests must not pop real notifications
+        return true; // plugin tests must not pop real notifications
     }
     let mut cmd = Command::new("/usr/bin/osascript");
     // The text travels as arguments, never as part of the script.
@@ -169,16 +177,23 @@ fn show(title: &str, body: &str, _url: &str) {
     .stdin(Stdio::null())
     .stdout(Stdio::null())
     .stderr(Stdio::null());
-    // On a thread, to reap the process without holding up the proxy.
-    std::thread::spawn(move || {
-        if let Err(e) = cmd.status() {
-            tracing::warn!("notification failed: {e}");
+    match cmd.spawn() {
+        Ok(mut child) => {
+            // On a thread, to reap the process without holding up the proxy.
+            std::thread::spawn(move || child.wait());
+            true
         }
-    });
+        Err(e) => {
+            tracing::warn!("notification failed: {e}");
+            false
+        }
+    }
 }
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-fn show(_title: &str, _body: &str, _url: &str) {}
+fn show(_title: &str, _body: &str, _url: &str) -> bool {
+    false
+}
 
 #[cfg(test)]
 mod tests {

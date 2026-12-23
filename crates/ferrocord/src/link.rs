@@ -671,10 +671,19 @@ impl Inner {
     }
 }
 
-/// Whether the answer to a request can say what server a thread is in: lists
-/// of messages and threads, single channels and searches.
+/// Whether the answer to a request can say what server a thread is in: a
+/// channel, a list of messages or threads, a search, or a thread just made.
 pub fn says_servers(method: &str, path: &str) -> bool {
-    method == "GET" && (path.contains("/channels/") || path.contains("/messages/search"))
+    let Some((_, rest)) = path.split_once("/channels/") else {
+        return method == "GET" && path.contains("/messages/search");
+    };
+    let parts: Vec<&str> = rest.split('/').collect();
+    match (method, parts.as_slice()) {
+        ("GET", [_] | [_, "messages"] | [_, "messages", "search", ..]) => true,
+        ("GET", [_, rest @ ..]) => rest.contains(&"threads"),
+        ("POST", [.., last]) => *last == "threads",
+        _ => false,
+    }
 }
 
 /// The channel a request shows you're looking at:
@@ -1476,7 +1485,23 @@ mod tests {
         assert_eq!(request("/api/v9/channels/3/typing").as_deref(), Some("100"));
         // Archived threads: the message that started one, and a list of them.
         assert!(says_servers("GET", "/api/v9/channels/1/messages"));
-        assert!(!says_servers("POST", "/api/v9/channels/1/messages"));
+        for (method, path, says) in [
+            ("GET", "/api/v9/channels/1", true),
+            ("GET", "/api/v9/channels/1/threads/archived/public", true),
+            (
+                "GET",
+                "/api/v9/channels/1/users/@me/threads/archived/private",
+                true,
+            ),
+            ("GET", "/api/v9/guilds/1/messages/search", true),
+            ("GET", "/api/v9/channels/1/application-command-index", false),
+            ("GET", "/api/v9/users/@me", false),
+            ("POST", "/api/v9/channels/1/threads", true),
+            ("POST", "/api/v9/channels/1/messages/2/threads", true),
+            ("POST", "/api/v9/channels/1/messages", false),
+        ] {
+            assert_eq!(says_servers(method, path), says, "{method} {path}");
+        }
         state.on_response(&json!([
             { "id": "50", "channel_id": "1", "type": 18,
               "message_reference": { "channel_id": "4", "guild_id": "100" } },

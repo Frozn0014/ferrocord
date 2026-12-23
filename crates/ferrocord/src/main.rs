@@ -581,10 +581,7 @@ async fn proxy_request(
         // ReplaceEvents is gateway-only; on REST it never arises, so forward.
         Action::Pass | Action::ReplaceEvents(_) => {
             let mut req = req;
-            let wants = link::says_servers(&method, &path)
-                || plugins
-                    .iter()
-                    .any(|p| config.read().enabled(p.name()) && p.wants_response(&method, &path));
+            let wants = wants_response(&plugins, &config, &method, &path);
             if wants {
                 // So the reply comes back as plain JSON we can edit.
                 req.headers_mut().remove(ACCEPT_ENCODING);
@@ -702,18 +699,36 @@ fn apply_body_plugins(
     }
 }
 
+/// Whether to read the response: a plugin wants it, or it can say what server a
+/// thread is in and some server has settings of its own.
+fn wants_response(
+    plugins: &[Box<dyn Plugin>],
+    config: &RwLock<config::Config>,
+    method: &str,
+    path: &str,
+) -> bool {
+    (config.read().has_servers() && link::says_servers(method, path))
+        || plugins
+            .iter()
+            .any(|p| config.read().enabled(p.name()) && p.wants_response(method, path))
+}
+
 /// Buffer a JSON response, let every enabled plugin that asked for it edit it,
 /// and send the result on. Anything not plain JSON streams through untouched.
 /// shortcut: buffers without a size cap; fine for the message lists plugins ask
 /// for (≤100 messages), add one if a plugin ever wants big responses.
-async fn rewrite_response(
-    resp: Response<Incoming>,
+async fn rewrite_response<B>(
+    resp: Response<B>,
     plugins: &[Box<dyn Plugin>],
     config: &RwLock<config::Config>,
     method: &str,
     path: &str,
     query: &str,
-) -> Result<Response<ProxyBody>, BoxError> {
+) -> Result<Response<ProxyBody>, BoxError>
+where
+    B: hyper::body::Body<Data = Bytes> + Send + Sync + 'static,
+    B::Error: std::error::Error + Send + Sync + 'static,
+{
     let is_json = resp
         .headers()
         .get(CONTENT_TYPE)
@@ -1091,6 +1106,31 @@ mod tests {
         assert_eq!((sent(Some("5")), sent(None)), ("a".into(), "b".into()));
         drop(plugins);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn a_list_of_threads_says_what_server_they_are_in() {
+        let path = "/api/v9/channels/8800/threads/archived/public";
+        let config = |text: &str| RwLock::new(toml::from_str::<config::Config>(text).unwrap());
+        let config = config("[servers.880]\nSilentTyping = true\n");
+        assert!(wants_response(&[], &config, "GET", path));
+        // Without settings for a server, nobody needs to know.
+        let none = RwLock::new(config::Config::default());
+        assert!(!wants_response(&[], &none, "GET", path));
+
+        let body = r#"{"threads":[{"id":"8801","guild_id":"880","parent_id":"8800"}]}"#;
+        let resp = Response::builder()
+            .header(CONTENT_TYPE, "application/json")
+            .body(Full::new(Bytes::from(body)))
+            .unwrap();
+        let server = || link::client().server_of_request("/api/v9/channels/8801/typing");
+        assert_eq!(server(), None);
+        let resp = rewrite_response(resp, &[], &config, "GET", path, "")
+            .await
+            .unwrap();
+        assert_eq!(server().as_deref(), Some("880"));
+        let sent = resp.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(sent, body);
     }
 
     #[test]

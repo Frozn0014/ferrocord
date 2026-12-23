@@ -147,6 +147,11 @@ impl Config {
         ferrocord_core::plugin_enabled_in(name, self.plugins.get(name).copied(), own)
     }
 
+    /// Whether any server has settings of its own.
+    pub fn has_servers(&self) -> bool {
+        !self.servers.is_empty()
+    }
+
     /// Whether it's quiet hours at `minute` of the day. From the first time up
     /// to the second, past midnight if that's earlier; never if they're the
     /// same or one can't be read.

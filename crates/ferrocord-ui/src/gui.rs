@@ -75,6 +75,10 @@ pub struct Gui {
     pixels_per_point: f32,
     /// Whether egui has Discord's font yet (see `font`).
     discord_font: bool,
+    /// How many times in a row Tab was sent on from a title bar.
+    skipped: u32,
+    /// Tab left the last widget, and the first gets the keyboard in the next run.
+    wrapping: Cell<bool>,
 }
 
 impl Gui {
@@ -90,6 +94,8 @@ impl Gui {
             cursor: CursorIcon::Default,
             pixels_per_point: 1.0,
             discord_font: false,
+            skipped: 0,
+            wrapping: Cell::new(false),
         }
     }
 
@@ -135,7 +141,8 @@ impl Gui {
     /// Whether one of the overlay's text fields has the keyboard, or a button
     /// Tab went on to from one, so key presses are for it rather than the app.
     pub fn typing(&self) -> bool {
-        self.ctx.text_edit_focused()
+        self.wrapping.get()
+            || self.ctx.text_edit_focused()
             || self
                 .ctx
                 .memory(|memory| memory.focused_via())
@@ -155,6 +162,7 @@ impl Gui {
     /// Gives the keyboard back to the app, and saves a setting being typed.
     pub fn stop_typing(&self) {
         self.ctx.memory_mut(|memory| memory.stop_text_input());
+        self.wrapping.set(false);
         commit_settings();
     }
 
@@ -184,6 +192,17 @@ impl Gui {
         {
             self.events.push(Event::Paste(text));
         }
+        let is_tab = |event: &Event| {
+            matches!(
+                event,
+                Event::Key {
+                    key: egui::Key::Tab,
+                    pressed: true,
+                    ..
+                }
+            )
+        };
+        let tabbing = self.typing() && self.events.iter().any(is_tab);
         let mut input = RawInput {
             screen_rect: Some(Rect::from_min_size(
                 Pos2::ZERO,
@@ -216,6 +235,9 @@ impl Gui {
             edit_history(ctx);
             idle_prompt(ctx);
         });
+        let skipping = self.skip_title_bar(tabbing);
+        let focused = self.ctx.memory(|memory| memory.focused());
+        self.wrapping.set(tabbing && focused.is_none());
         self.cursor = output.platform_output.cursor_icon;
         // Taken out, not moved: the delta checks on drop that it was emptied.
         for (id, deltas) in std::mem::take(&mut output.textures_delta.set) {
@@ -228,6 +250,11 @@ impl Gui {
             .get(&ViewportId::ROOT)
             .map(|v| v.repaint_delay)
             .filter(|delay| *delay < Duration::from_secs(3600));
+        let repaint_after = if skipping || self.wrapping.get() {
+            Some(Duration::ZERO)
+        } else {
+            repaint_after
+        };
         let primitives = self.ctx.tessellate(output.shapes, output.pixels_per_point);
         Frame {
             primitives,
@@ -237,6 +264,38 @@ impl Gui {
                 .collect(),
             repaint_after,
         }
+    }
+
+    /// Sends Tab on from a window's title bar, whose buttons hardly show that
+    /// they have the keyboard. Returns whether another run is needed for that.
+    /// `tabbing`: Tab was pressed in this run.
+    fn skip_title_bar(&mut self, tabbing: bool) -> bool {
+        let Some(via) = IN_TITLE_BAR.take() else {
+            self.skipped = 0;
+            return false;
+        };
+        self.skipped += 1;
+        // Nothing but title bars: the app gets the keyboard.
+        if self.skipped > MOST_SKIPPED {
+            self.skipped = 0;
+            self.stop_typing();
+            return false;
+        }
+        // egui goes back only in the run after Shift+Tab.
+        if tabbing && via == egui::FocusDirection::Previous {
+            return true;
+        }
+        self.events.push(Event::Key {
+            key: egui::Key::Tab,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: match via {
+                egui::FocusDirection::Previous => egui::Modifiers::SHIFT,
+                _ => egui::Modifiers::NONE,
+            },
+        });
+        true
     }
 
     /// Drops textures a drawn frame said to free.
@@ -286,6 +345,9 @@ impl Drop for Gui {
         stop_editing(&self.ctx);
     }
 }
+
+/// More title bar buttons than all the overlay's windows have.
+const MOST_SKIPPED: u32 = 12;
 
 /// The menu's pages.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -347,6 +409,9 @@ thread_local! {
     /// The window where a setting's text field has the keyboard, as of its
     /// last run. Nothing is saved meanwhile, whichever window runs.
     static EDITING: RefCell<Option<Context>> = const { RefCell::new(None) };
+    /// Tab gave the keyboard to a window's title bar in this run, and which way
+    /// it was going.
+    static IN_TITLE_BAR: Cell<Option<egui::FocusDirection>> = const { Cell::new(None) };
     static FILTER: RefCell<Filter> = RefCell::new(Filter::default());
     /// The panel asked for the colours of the app's frame.
     static SAMPLE_REQUESTED: Cell<bool> = const { Cell::new(false) };
@@ -444,6 +509,20 @@ static MESSAGES: Panel = Panel {
     at: &MESSAGES_AT,
 };
 
+/// Called where a window's contents start: notes if Tab gave the keyboard to
+/// something above them, in the title bar.
+fn note_title_bar(ui: &egui::Ui) {
+    let focused = ui.memory(|memory| memory.focused().zip(memory.focused_via()));
+    if let Some((id, via)) = focused
+        && via != egui::FocusDirection::None
+        && let Some(widget) = ui.ctx().read_response(id)
+        && widget.layer_id == ui.layer_id()
+        && widget.rect.center().y < ui.max_rect().top()
+    {
+        IN_TITLE_BAR.set(Some(via));
+    }
+}
+
 /// A panel window, shown while it's open.
 fn panel_window(ctx: &Context, panel: &Panel, add: impl FnOnce(&mut egui::Ui)) {
     let mut shown = panel.open.get();
@@ -461,7 +540,10 @@ fn panel_window(ctx: &Context, panel: &Panel, add: impl FnOnce(&mut egui::Ui)) {
     if let Some(pos) = panel.at.take() {
         window = window.current_pos(pos);
     }
-    window.show(ctx, add);
+    window.show(ctx, |ui| {
+        note_title_bar(ui);
+        add(ui);
+    });
     panel.open.set(shown);
 }
 
@@ -535,6 +617,10 @@ fn messages_panel(ctx: &Context) {
 
 /// The panel's width, in points.
 const PANEL_WIDTH: f32 = 320.0;
+
+/// How the buttons beside Discord's own controls take clicks: Tab doesn't go to
+/// them, since they don't show when they have the keyboard.
+const BESIDE_APP: egui::Sense = egui::Sense::CLICK;
 
 /// Discord's colours for icons, idle and hovered.
 const ICON: Color32 = Color32::from_rgb(0xb5, 0xba, 0xc1);
@@ -758,7 +844,7 @@ fn menu_emoji_row(ctx: &Context, rect: Rect) {
         .order(egui::Order::Foreground)
         .constrain(false)
         .show(ctx, |ui| {
-            let (response, painter) = ui.allocate_painter(rect.size(), egui::Sense::click());
+            let (response, painter) = ui.allocate_painter(rect.size(), BESIDE_APP);
             let rect = response.rect;
             painter.rect(
                 rect,
@@ -862,7 +948,7 @@ fn menu_clear_row(ctx: &Context, rect: Rect) {
         .order(egui::Order::Foreground)
         .constrain(false)
         .show(ctx, |ui| {
-            let (response, painter) = ui.allocate_painter(rect.size(), egui::Sense::click());
+            let (response, painter) = ui.allocate_painter(rect.size(), BESIDE_APP);
             let rect = response.rect;
             painter.rect(
                 rect,
@@ -915,7 +1001,7 @@ fn clear_button(ctx: &Context, rect: Rect) {
         .order(egui::Order::Middle)
         .constrain(false)
         .show(ctx, |ui| {
-            let (response, painter) = ui.allocate_painter(rect.size(), egui::Sense::click());
+            let (response, painter) = ui.allocate_painter(rect.size(), BESIDE_APP);
             let rect = response.rect;
             painter.rect(
                 rect,
@@ -957,7 +1043,7 @@ fn dock_button(
         .order(egui::Order::Middle)
         .constrain(false)
         .show(ctx, |ui| {
-            let (response, painter) = ui.allocate_painter(rect.size(), egui::Sense::click());
+            let (response, painter) = ui.allocate_painter(rect.size(), BESIDE_APP);
             let rect = response.rect;
             let lit = response.hovered() || showing;
             if lit {
@@ -1341,11 +1427,20 @@ fn setting_field(
     response
 }
 
-/// A row laid out from the right: first a button, then a field in all the
-/// room that leaves. A field any wider would widen the window every frame.
-fn field_and_button(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
-    let layout = egui::Layout::right_to_left(egui::Align::Center);
-    ui.horizontal(|ui| ui.with_layout(layout, add));
+/// The width a field leaves for the button after it. A field any wider would
+/// widen the window every frame.
+fn button_room(ui: &egui::Ui, text: &str) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let text = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font, Color32::WHITE);
+    let spacing = ui.spacing();
+    (text.size().x + 2.0 * spacing.button_padding.x).ceil() + spacing.item_spacing.x
+}
+
+/// Whether what was just clicked was pressed with the keyboard.
+fn by_keyboard(ui: &egui::Ui) -> bool {
+    ui.input(|input| input.key_pressed(egui::Key::Enter) || input.key_pressed(egui::Key::Space))
 }
 
 /// Whether Enter was just pressed in a text field.
@@ -1392,21 +1487,28 @@ fn keywords(ui: &mut egui::Ui, keywords: &mut Vec<String>) {
             }
         }
     });
+    let mut focus_new = false;
     if let Some(i) = remove {
         keywords.remove(i);
+        // The next one's button gets the keyboard; the last one has no next.
+        focus_new = i == keywords.len() && by_keyboard(ui);
     }
     NEW_KEYWORD.with_borrow_mut(|new| {
-        field_and_button(ui, |ui| {
-            let some = !new.trim().is_empty();
-            let add = ui.add_enabled(some, egui::Button::new("Add")).clicked();
+        ui.horizontal(|ui| {
+            let width = ui.available_width() - button_room(ui, "Add");
             let field = ui.add(
                 egui::TextEdit::singleline(new)
                     .id_salt("ferrocord-new-keyword")
                     .hint_text("New keyword")
-                    .desired_width(ui.available_width()),
+                    .desired_width(width),
             );
+            let some = !new.trim().is_empty();
+            let add = ui.add_enabled(some, egui::Button::new("Add")).clicked();
             if some && (add || entered(ui, &field)) {
                 keywords.push(std::mem::take(new));
+                focus_new = true;
+            }
+            if focus_new {
                 field.request_focus();
             }
         });
@@ -1439,9 +1541,12 @@ fn replace_rules(ui: &mut egui::Ui, rules: &mut Vec<(String, String)>) {
             }
         });
     }
+    let mut focus_new = false;
     if let Some(i) = remove {
         rules.remove(i);
         RULES_REMOVED.set(removed + 1);
+        // The next one's button gets the keyboard; the last one has no next.
+        focus_new = i == rules.len() && by_keyboard(ui);
     }
     NEW_RULE.with_borrow_mut(|new| {
         ui.horizontal(|ui| {
@@ -1459,6 +1564,15 @@ fn replace_rules(ui: &mut egui::Ui, rules: &mut Vec<(String, String)>) {
             let add = ui.add_enabled(some, egui::Button::new("Add")).clicked();
             if some && (add || entered(ui, &replace)) {
                 rules.push(std::mem::take(new));
+                focus_new = true;
+            } else if entered(ui, &find) {
+                // Enter goes on to the other field, not back to the app, which
+                // would get what's typed next.
+                replace.request_focus();
+            } else if entered(ui, &replace) {
+                focus_new = true;
+            }
+            if focus_new {
                 find.request_focus();
             }
         });
@@ -1517,16 +1631,16 @@ fn server_switches(ui: &mut egui::Ui, switches: &mut Switches) {
 /// gets no key presses (see `input::typed`); Escape or a click elsewhere
 /// gives it back.
 fn search_box(ui: &mut egui::Ui, search: &mut String, id: &'static str, hint: &str) {
-    field_and_button(ui, |ui| {
-        let clear =
-            !search.is_empty() && ui.button("×").on_hover_text("Clear the search").clicked();
+    ui.horizontal(|ui| {
+        let clear = !search.is_empty();
+        let room = if clear { button_room(ui, "×") } else { 0.0 };
         let field = ui.add(
             egui::TextEdit::singleline(search)
                 .id(egui::Id::unique(id))
                 .hint_text(hint)
-                .desired_width(ui.available_width()),
+                .desired_width(ui.available_width() - room),
         );
-        if clear {
+        if clear && ui.button("×").on_hover_text("Clear the search").clicked() {
             search.clear();
             field.request_focus();
         }
@@ -1724,7 +1838,7 @@ fn edited_marks(ctx: &Context, marks: &[(String, Rect)]) {
             .order(egui::Order::Middle)
             .constrain(false)
             .show(ctx, |ui| {
-                let (response, painter) = ui.allocate_painter(rect.size(), egui::Sense::click());
+                let (response, painter) = ui.allocate_painter(rect.size(), BESIDE_APP);
                 let showing = EDIT_HISTORY
                     .with_borrow(|open| open.as_ref().is_some_and(|(open, _)| open == id));
                 let lit = response.hovered() || showing;
@@ -1783,6 +1897,7 @@ fn edit_history(ctx: &Context) {
         window = window.current_pos(pos);
     }
     window.show(ctx, |ui| {
+        note_title_bar(ui);
         if let Some(author) = &author {
             ui.weak(format!(
                 "{author} · {}",
@@ -1866,7 +1981,7 @@ fn typing_button(ctx: &Context, rect: Rect) {
         .order(egui::Order::Middle)
         .constrain(false)
         .show(ctx, |ui| {
-            let (response, painter) = ui.allocate_painter(rect.size(), egui::Sense::click());
+            let (response, painter) = ui.allocate_painter(rect.size(), BESIDE_APP);
             let lit = response.hovered();
             let color = if lit { ICON_HOVER } else { ICON };
             typing_icon(&painter, response.rect, color, silent);
@@ -2114,6 +2229,129 @@ mod tests {
         assert_eq!(rules, [("teh".to_owned(), "the".to_owned())]);
         gui.stop_typing();
         assert!(!gui.typing());
+        NEW_RULE.take();
+    }
+
+    /// Runs `add` in a window of the panels' width, and returns how wide it got.
+    fn window_pass(gui: &Gui, keys: &[egui::Key], add: impl FnMut(&mut egui::Ui)) -> f32 {
+        let events = keys.iter().map(|&key| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        let input = RawInput {
+            events: events.collect(),
+            focused: true,
+            ..RawInput::default()
+        };
+        let (mut add, mut width) = (add, 0.0);
+        let mut output = gui.ctx.run_pass(input, |ctx| {
+            let window = egui::Window::new("test")
+                .default_width(PANEL_WIDTH)
+                .resizable(false)
+                .show(ctx, &mut add);
+            width = window.map_or(0.0, |window| window.response.rect.width());
+        });
+        output.textures_delta.clear();
+        width
+    }
+
+    #[test]
+    fn tab_goes_from_a_field_to_its_button_and_the_window_keeps_its_width() {
+        use egui::Key;
+        let gui = Gui::new();
+        let mut words = vec!["crab".to_owned()];
+        let mut other = false;
+        NEW_KEYWORD.set("rust".to_owned());
+        let mut run = |keys: &[Key]| {
+            window_pass(&gui, keys, |ui| {
+                search_box(ui, &mut "x".to_owned(), "ferrocord-search", "Search");
+                keywords(ui, &mut words);
+                ui.checkbox(&mut other, "another plugin");
+            })
+        };
+        run(&[]);
+        let width = run(&[]);
+        for _ in 0..20 {
+            assert_eq!(run(&[]), width);
+        }
+        // The title bar's two, the search and its ×, the keyword's ×, the field
+        // and Add.
+        for _ in 0..7 {
+            run(&[Key::Tab]);
+            run(&[]);
+        }
+        assert!(gui.typing() && !gui.ctx.text_edit_focused(), "on Add");
+        run(&[Key::Enter]);
+        assert_eq!(words, ["crab", "rust"]);
+        assert!(!other);
+        assert!(gui.ctx.text_edit_focused());
+    }
+
+    #[test]
+    fn tab_skips_title_bars_and_keeps_the_keyboard() {
+        let mut gui = Gui::new();
+        let search = egui::Id::unique("ferrocord-message-search");
+        MESSAGES_OPEN.set(true);
+        let run = |gui: &mut Gui| gui.run((1280, 720), 1.0, &[], &Marks::default());
+        run(&mut gui);
+        run(&mut gui);
+        gui.ctx.memory_mut(|memory| memory.request_focus(search));
+        run(&mut gui);
+        for modifiers in [egui::Modifiers::NONE, egui::Modifiers::SHIFT] {
+            gui.push(Event::Key {
+                key: egui::Key::Tab,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            });
+            for _ in 0..MOST_SKIPPED {
+                run(&mut gui);
+                assert!(gui.typing());
+            }
+            assert!(gui.events.is_empty(), "it stopped somewhere");
+            let focused = gui.ctx.memory(|memory| memory.focused()).unwrap();
+            if modifiers == egui::Modifiers::NONE {
+                // The channel list, the first thing in the panel.
+                assert_ne!(focused, search);
+                let top = |id| gui.ctx.read_response(id).unwrap().rect.top();
+                assert!((0.0..40.0).contains(&(top(search) - top(focused))));
+            } else {
+                assert_eq!(focused, search, "and back");
+            }
+        }
+        MESSAGES_OPEN.set(false);
+    }
+
+    #[test]
+    fn enter_among_the_rules_never_goes_to_the_app() {
+        use egui::Key;
+        let gui = Gui::new();
+        let mut rules = vec![("a".to_owned(), "b".to_owned()), ("c".into(), "d".into())];
+        let mut run = |keys: &[Key]| {
+            window_pass(&gui, keys, |ui| replace_rules(ui, &mut rules));
+            assert!(keys.is_empty() || gui.typing());
+            rules.len()
+        };
+        run(&[]);
+        run(&[]);
+        // The title bar's two, then the first rule's fields and ×.
+        for _ in 0..5 {
+            run(&[Key::Tab]);
+            run(&[]);
+        }
+        assert_eq!(run(&[Key::Enter]), 1);
+        run(&[]);
+        assert_eq!(run(&[Key::Enter]), 0, "the next rule's button was next");
+        // Now in Find, and Enter goes to and fro.
+        for _ in 0..3 {
+            run(&[]);
+            run(&[Key::Enter]);
+            assert!(gui.ctx.text_edit_focused());
+        }
         NEW_RULE.take();
     }
 

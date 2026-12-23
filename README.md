@@ -165,7 +165,7 @@ SilentTyping = false    # only in the server with this ID
 
 The [Ferrocord menu](#ui-overlay) can change most of these for you. It keeps your other settings when it saves, but not comments.
 
-**Per server:** SilentTyping, ClearURLs, NoReplyMention, TextReplace, MessageLogger, HideOthersTyping and KeywordLogger can be on or off in one server, whatever `[plugins]` says. A server without a setting of its own, and your DMs, follow `[plugins]`. The menu's Server page sets this for the server you're in. To do it by hand, turn on Developer Mode in Discord, then right-click the server and copy its ID.
+**Per server:** SilentTyping, ClearURLs, NoReplyMention, TextReplace, MessageLogger, HideOthersTyping and KeywordLogger can be on or off in one server, whatever `[plugins]` says. A server without a setting of its own, and your DMs, follow `[plugins]`. So can a thread opened straight from a link, until Discord loads something that says which server it's in. The menu's Server page sets this for the server you're in. To do it by hand, turn on Developer Mode in Discord, then right-click the server and copy its ID.
 
 **Quiet hours:** Ferrocord shows no notifications of its own between these times. Keywords, removed friends and the rest are still logged, and keyword highlights still show. You won't be told afterwards what you missed, except about a new version, which waits until quiet hours are over. Discord's own notifications aren't affected.
 
