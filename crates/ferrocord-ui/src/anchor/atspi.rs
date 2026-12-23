@@ -14,13 +14,12 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use ferrocord_core::link::Mentions;
 use futures_util::future::{join, join_all};
 use zbus::{OwnedObjectPath, OwnedVariant};
 
 use super::actions::{
-    COMPOSER, DOWNLOAD_WARNING, EMOJI_GRID, GIF_COPY_LINK, GIF_RESULTS, LINK_WARNING, MENTION_LINE,
-    STEP_POLL, just_clicked, mention_image, named_emoji, wait_for,
+    COMPOSER, DOWNLOAD_WARNING, EMOJI_GRID, GIF_COPY_LINK, GIF_RESULTS, LINK_WARNING, STEP_POLL,
+    just_clicked, named_emoji, wait_for,
 };
 use super::{
     Cells, Docks, GifClick, Look, MEMBERS, MESSAGE_ACTIONS, Mark, ROWS_TRIED, Seen, Wanted,
@@ -76,8 +75,8 @@ struct Node {
     path: OwnedObjectPath,
     fixed: Fixed,
     /// For what's told apart by a name that can change: an emoji in the
-    /// picker, whose cells are used again as it scrolls, a mention, and a
-    /// dialog and its buttons.
+    /// picker, whose cells are used again as it scrolls, and a dialog and its
+    /// buttons.
     name: String,
     rect: Rect,
     parent: Option<usize>,
@@ -457,8 +456,7 @@ impl Client {
         );
         let ((fixed, rect), children) = join(join(fixed, rect), children).await;
         let fixed = fixed?;
-        let named =
-            parent.is_some_and(|p| p.id.starts_with(MESSAGE_TEXT) || p.role == role::DIALOG);
+        let named = parent.is_some_and(|p| p.role == role::DIALOG);
         let name = match fixed.role {
             role::BUTTON if named => self.name(app, path).await,
             role::TABLE_CELL | role::DIALOG => self.name(app, path).await,
@@ -738,46 +736,6 @@ impl Tree {
         cells
     }
 
-    /// Where the mentions on screen are, each with its picture.
-    fn mentions(&self, toolbars: &[Rect]) -> Vec<(Rect, String)> {
-        let known: HashMap<String, Mentions> =
-            crate::link::with(|history, _| history.mentions()).unwrap_or_default();
-        self.mentions_of(&known, toolbars)
-    }
-
-    fn mentions_of(
-        &self,
-        known: &HashMap<String, Mentions>,
-        toolbars: &[Rect],
-    ) -> Vec<(Rect, String)> {
-        // One that wraps is taller, and its `@` isn't at its left edge.
-        let tallest = (MENTION_LINE as f32 * x11::scale()) as i32;
-        let mut out = Vec::new();
-        for (text, node) in self.nodes.iter().enumerate() {
-            let Some(mentions) = node
-                .fixed
-                .id
-                .strip_prefix(MESSAGE_TEXT)
-                .and_then(|id| known.get(id))
-            else {
-                continue;
-            };
-            let list = self.parent(text).and_then(|m| self.message_list(m));
-            for &i in &node.children {
-                let rect = self.rect(i);
-                if !rect.is_tiny()
-                    && rect.height() <= tallest
-                    && let Some(image) = mention_image(&self.nodes[i].name, mentions)
-                    && list.is_none_or(|l| l.intersect(&rect) == Some(rect))
-                    && !toolbars.iter().any(|t| t.overlaps(&rect))
-                {
-                    out.push((rect, image.to_owned()));
-                }
-            }
-        }
-        out
-    }
-
     /// Whether a menu is the one a right-click on a message opens.
     fn is_message_menu(&self, menu: usize) -> bool {
         self.nodes[menu].children.iter().any(|&i| {
@@ -855,9 +813,6 @@ impl Tree {
             for area in dock::ghost_areas(&rects, list, &seen.toolbars) {
                 seen.tinted.push((area, tone));
             }
-        }
-        if crate::config::features().mention_avatars {
-            seen.mentions = self.mentions(&seen.toolbars);
         }
         if let Some(found) = dock::message_actions(&ghost_toolbars, list, pointer) {
             seen.toolbar_ghost = ghost_toolbars
@@ -1037,31 +992,5 @@ mod tests {
         )]);
         let bars: Vec<Rect> = tree.bars().collect();
         assert_eq!(bars, [Rect::new(400, 83, 457, 32)]);
-    }
-
-    #[test]
-    fn mentions_get_their_pictures() {
-        let tree = phoenix(&[
-            (Some(6), role::BUTTON, "", "@ferris", [537, 606, 58, 21]),
-            // Someone the message doesn't mention, and one that wraps.
-            (Some(6), role::BUTTON, "", "@crab", [600, 606, 58, 21]),
-            (Some(6), role::BUTTON, "", "@ferris", [447, 606, 528, 44]),
-        ]);
-        let known = HashMap::from([(
-            "34".to_owned(),
-            Mentions {
-                message_id: "34".into(),
-                mentions: vec![ferrocord_core::link::Mention {
-                    names: vec!["ferris".into()],
-                    image: "avatars/9/h".into(),
-                }],
-            },
-        )]);
-        let at = Rect::new(537, 606, 58, 21);
-        assert_eq!(
-            tree.mentions_of(&known, &[]),
-            [(at, "avatars/9/h".to_owned())]
-        );
-        assert!(tree.mentions_of(&known, &[at]).is_empty());
     }
 }

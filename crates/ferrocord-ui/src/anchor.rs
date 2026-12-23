@@ -124,8 +124,6 @@ pub struct Seen {
     /// How many characters are selected and how many there are in the message
     /// box (CharacterCounter).
     pub typed: Option<(usize, usize)>,
-    /// Each mention of someone in a message, with the picture for it.
-    pub mentions: Vec<(Rect, String)>,
 }
 
 struct State {
@@ -1006,12 +1004,6 @@ impl Client {
                 for area in dock::ghost_areas(contents, list, &toolbar_rects) {
                     seen.tinted.push((area, tone));
                 }
-            }
-            if features.mention_avatars {
-                // Not worth losing the rest over.
-                seen.mentions = self
-                    .mentions(&root, &walker, &toolbar_rects)
-                    .unwrap_or_default();
             }
             if features.character_counter {
                 seen.typed = self.typed(&root);

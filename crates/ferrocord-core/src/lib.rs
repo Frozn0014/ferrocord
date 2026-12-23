@@ -96,10 +96,6 @@ pub const CATALOG: &[Category] = &[
         name: "Reading messages",
         plugins: &[
             (
-                "MentionAvatars",
-                "show avatars and role icons in mentions (needs the overlay)",
-            ),
-            (
                 "DontRoundMyTimestamps",
                 "round relative times down: 7.6 years ago is 7, not 8",
             ),

@@ -42,9 +42,6 @@ impl Layout {
         if !features.keyword_logger {
             marks.keywords.clear();
         }
-        if !features.mention_avatars {
-            marks.mentions.clear();
-        }
         let shift = features
             .member_counts
             .then(|| member_shift(hwnd, pixels_per_point, origin))
@@ -174,11 +171,5 @@ fn marks(hwnd: isize, pixels_per_point: f32, origin: (i32, i32)) -> Marks {
             .map(|r| points(*r))
             .collect(),
         typed: seen.typed,
-        mentions: seen
-            .mentions
-            .iter()
-            .filter(|(r, _)| shown(r))
-            .map(|(r, image)| (points(*r), image.clone()))
-            .collect(),
     }
 }

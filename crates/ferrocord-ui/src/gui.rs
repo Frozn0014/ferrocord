@@ -55,8 +55,6 @@ pub struct Marks {
     /// How many characters are selected and how many there are in the message
     /// box.
     pub typed: Option<(usize, usize)>,
-    /// Each mention of someone, with the path of the picture for it.
-    pub mentions: Vec<(Rect, String)>,
 }
 
 /// A docked button and where it goes, in points.
@@ -190,7 +188,6 @@ impl Gui {
         let mut output = self.ctx.run_pass(input, |ctx| {
             keyword_bars(ctx, &marks.keywords);
             edited_marks(ctx, &marks.edited);
-            mention_avatars(ctx, &marks.mentions);
             dock_buttons(ctx, docks, marks.typed);
             menu(ctx);
             messages_panel(ctx);
@@ -674,58 +671,6 @@ fn copy_emoji(emoji: ferrocord_core::link::EmojiQuery) {
             log!("couldn't copy an emoji: {e}");
         }
     });
-}
-
-/// Draws each mention's avatar or role icon over its `@`.
-fn mention_avatars(ctx: &Context, mentions: &[(Rect, String)]) {
-    if mentions.is_empty() {
-        return;
-    }
-    let painter = passive_painter(ctx, "ferrocord-mention-avatars");
-    for (rect, path) in mentions {
-        let Some(texture) = avatar(ctx, path) else {
-            continue;
-        };
-        let side = rect.height().min(16.0);
-        let at = Rect::from_center_size(
-            Pos2::new(rect.left() + 1.0 + side / 2.0, rect.center().y),
-            Vec2::splat(side),
-        );
-        let whole = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
-        // Role icons may be see-through; the `@` shouldn't show behind them.
-        painter.circle_filled(at.center(), side / 2.0, MENTION);
-        painter.add(
-            egui::epaint::RectShape::filled(at, side / 2.0, Color32::WHITE)
-                .with_texture(texture, whole),
-        );
-    }
-}
-
-/// A mention's background, as Discord draws it in the dark theme.
-const MENTION: Color32 = Color32::from_rgb(0x3c, 0x42, 0x70);
-
-/// The most avatars kept as textures in each window.
-const AVATARS_CAP: usize = 128;
-
-/// The texture for a picture, once it's been fetched.
-fn avatar(ctx: &Context, path: &str) -> Option<TextureId> {
-    type Avatars = std::sync::Arc<egui::mutex::Mutex<HashMap<String, egui::TextureHandle>>>;
-    // Kept in the window's own context, as textures are.
-    let id = egui::Id::unique("ferrocord-avatars");
-    let avatars = ctx.data_mut(|d| d.get_temp_mut_or_default::<Avatars>(id).clone());
-    let mut avatars = avatars.lock();
-    if let Some(texture) = avatars.get(path) {
-        return Some(texture.id());
-    }
-    let picture = crate::pictures::get(path)?;
-    let size = [picture.width, picture.height];
-    let image = egui::ColorImage::from_rgba_unmultiplied(size, &picture.rgba);
-    let texture = ctx.load_texture(path, image, egui::TextureOptions::LINEAR);
-    if avatars.len() >= AVATARS_CAP {
-        avatars.clear();
-    }
-    let texture = avatars.entry(path.to_owned()).or_insert(texture);
-    Some(texture.id())
 }
 
 /// Asks whether to go back online after CustomIdle made you idle. Closing it

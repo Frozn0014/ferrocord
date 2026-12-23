@@ -55,8 +55,6 @@ mod mirror;
 #[cfg(windows)]
 mod overlay;
 #[cfg(any(windows, target_os = "linux"))]
-mod pictures;
-#[cfg(any(windows, target_os = "linux"))]
 mod recolor;
 #[cfg(windows)]
 mod render;

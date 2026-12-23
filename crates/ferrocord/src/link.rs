@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use ferrocord_core::link::{
-    Change, Channel, EmojiQuery, Ghost, GuildStats, KeywordHit, Logged, Mention, Mentions, ToUi,
+    Change, Channel, EmojiQuery, Ghost, GuildStats, KeywordHit, Logged, ToUi,
 };
 use parking_lot::Mutex;
 use serde_json::Value;
@@ -70,10 +70,6 @@ struct Inner {
     idle: bool,
     /// Custom emojis by id: name, and whether it's animated.
     emojis: HashMap<String, (String, bool)>,
-    /// Roles by id: name, and icon if it has one.
-    roles: HashMap<String, (String, Option<String>)>,
-    /// Messages that mention someone, oldest first, at most [`ENTRIES_CAP`].
-    mentions: VecDeque<Mentions>,
 }
 
 /// What the proxy knows of a guild's members.
@@ -149,40 +145,11 @@ impl ClientState {
         let _ = self.updates.send(ToUi::Idle { held });
     }
 
-    /// The users and roles a message object mentions, for MentionAvatars.
-    pub fn mentions(&self, message: &Value) {
-        let mut inner = self.inner.lock();
-        let Some(message) = inner.mentions_of(message) else {
-            return;
-        };
-        inner
-            .mentions
-            .retain(|m| m.message_id != message.message_id);
-        inner.mentions.push_back(message.clone());
-        if inner.mentions.len() > ENTRIES_CAP {
-            inner.mentions.pop_front();
-        }
-        let _ = self.updates.send(ToUi::Mentions { message });
-    }
-
     /// Answers with a custom emoji's markdown, if it's known.
     #[cfg_attr(target_os = "macos", allow(dead_code))] // no overlay there
     pub fn emoji(&self, emoji: EmojiQuery) {
         let markdown = self.inner.lock().emoji_markdown(&emoji);
         let _ = self.updates.send(ToUi::Emoji { emoji, markdown });
-    }
-
-    /// Answers with a picture from Discord's CDN, as fetched.
-    #[cfg_attr(target_os = "macos", allow(dead_code))] // no overlay there
-    pub fn image(&self, path: String, png: Option<&[u8]>) {
-        use std::fmt::Write;
-        let png = png.map(|bytes| {
-            bytes.iter().fold(String::new(), |mut hex, b| {
-                let _ = write!(hex, "{b:02x}");
-                hex
-            })
-        });
-        let _ = self.updates.send(ToUi::Image { path, png });
     }
 
     /// Forgets the ghosts with these message ids and returns them, for the
@@ -321,11 +288,6 @@ impl ClientState {
                 }
             }
             "GUILD_EMOJIS_UPDATE" => inner.learn_emojis(data),
-            "GUILD_ROLE_CREATE" | "GUILD_ROLE_UPDATE" => {
-                if let Some(role) = data.get("role") {
-                    inner.learn_role(role);
-                }
-            }
             // These say which guild a channel is in, for one whose guild
             // the proxy hasn't seen with its channels.
             "MESSAGE_CREATE" | "TYPING_START" => {
@@ -476,7 +438,6 @@ impl Inner {
             call: self.call.as_ref().map(|(_, since)| *since),
             nitro: self.nitro,
             idle: self.idle,
-            mentions: self.mentions.iter().cloned().collect(),
         }
     }
 
@@ -528,47 +489,6 @@ impl Inner {
         }
     }
 
-    fn learn_role(&mut self, role: &Value) {
-        if let (Some(id), Some(name)) = (str_field(role, "id"), str_field(role, "name")) {
-            let icon = str_field(role, "icon").map(str::to_owned);
-            self.roles.insert(id.to_owned(), (name.to_owned(), icon));
-        }
-    }
-
-    /// Who a message mentions, with a picture for each. `None` if nobody.
-    fn mentions_of(&self, message: &Value) -> Option<Mentions> {
-        let message_id = str_field(message, "id")?.to_owned();
-        let users = array(message, "mentions").filter_map(|user| {
-            let id = str_field(user, "id")?;
-            let nick = user.get("member").and_then(|m| str_field(m, "nick"));
-            let names = [
-                nick,
-                str_field(user, "global_name"),
-                str_field(user, "username"),
-            ];
-            Some(Mention {
-                names: names.into_iter().flatten().map(str::to_owned).collect(),
-                image: match str_field(user, "avatar") {
-                    Some(hash) => format!("avatars/{id}/{hash}"),
-                    None => format!("embed/avatars/{}", (id.parse::<u64>().ok()? >> 22) % 6),
-                },
-            })
-        });
-        let roles = array(message, "mention_roles").filter_map(|id| {
-            let id = id.as_str()?;
-            let (name, icon) = self.roles.get(id)?;
-            Some(Mention {
-                names: vec![name.clone()],
-                image: format!("role-icons/{id}/{}", icon.as_ref()?),
-            })
-        });
-        let mentions: Vec<Mention> = users.chain(roles).collect();
-        (!mentions.is_empty()).then_some(Mentions {
-            message_id,
-            mentions,
-        })
-    }
-
     /// The counts of the guild the channel you're on is in. `None` outside
     /// guilds, and in channels the proxy hasn't seen a guild for.
     fn stats(&self) -> Option<GuildStats> {
@@ -610,9 +530,6 @@ impl Inner {
             }
         }
         self.learn_emojis(guild);
-        for role in array(guild, "roles") {
-            self.learn_role(role);
-        }
         let suffix = name.map(str::to_owned);
         for channel in array(guild, "channels").chain(array(guild, "threads")) {
             self.learn_guild_channel(channel, id, suffix.as_deref());
@@ -753,7 +670,6 @@ fn unix_millis() -> u64 {
 /// Linux.
 #[cfg(any(windows, target_os = "linux"))]
 pub mod pipe {
-    use std::sync::Arc;
     use std::time::Duration;
 
     #[cfg(windows)]
@@ -765,7 +681,6 @@ pub mod pipe {
     #[cfg(windows)]
     use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
     use tokio::sync::broadcast::error::RecvError;
-    use tokio_rustls::rustls::ClientConfig;
 
     use std::sync::atomic::Ordering;
 
@@ -777,27 +692,22 @@ pub mod pipe {
     /// Accepts overlays for as long as the proxy runs. A failure here only
     /// costs the overlay its link; the proxy carries on.
     #[cfg(windows)]
-    pub async fn serve(state: &'static ClientState, tls: Arc<ClientConfig>) {
-        serve_at(PIPE_NAME, state, Some(tls)).await
+    pub async fn serve(state: &'static ClientState) {
+        serve_at(PIPE_NAME, state).await
     }
 
     /// Accepts overlays for as long as the proxy runs. A failure here only
     /// costs the overlay its link; the proxy carries on.
     #[cfg(target_os = "linux")]
-    pub async fn serve(state: &'static ClientState, tls: Arc<ClientConfig>) {
+    pub async fn serve(state: &'static ClientState) {
         match link::socket_path() {
-            Some(path) => serve_at(&path, state, Some(tls)).await,
+            Some(path) => serve_at(&path, state).await,
             None => tracing::warn!("overlay link off: no folder for its socket"),
         }
     }
 
-    /// `tls` is for fetching pictures; without it none are.
     #[cfg(target_os = "linux")]
-    async fn serve_at(
-        path: &std::path::Path,
-        state: &'static ClientState,
-        tls: Option<Arc<ClientConfig>>,
-    ) {
+    async fn serve_at(path: &std::path::Path, state: &'static ClientState) {
         let (listener, user) = match listen(path) {
             Ok(listening) => listening,
             Err(e) => {
@@ -820,7 +730,7 @@ pub mod pipe {
                 tracing::warn!("overlay link: refused another user's program");
                 continue;
             }
-            tokio::spawn(converse(stream, state, tls.clone()));
+            tokio::spawn(converse(stream, state));
         }
     }
 
@@ -848,9 +758,8 @@ pub mod pipe {
         Ok((listener, user))
     }
 
-    /// `tls` is for fetching pictures; without it none are.
     #[cfg(windows)]
-    async fn serve_at(name: &str, state: &'static ClientState, tls: Option<Arc<ClientConfig>>) {
+    async fn serve_at(name: &str, state: &'static ClientState) {
         let security = match UserOnly::new() {
             Ok(s) => s,
             Err(e) => {
@@ -881,16 +790,15 @@ pub mod pipe {
                 tracing::debug!("overlay link: connect: {e}");
                 continue;
             }
-            tokio::spawn(converse(server, state, tls.clone()));
+            tokio::spawn(converse(server, state));
         }
     }
 
     async fn converse(
         pipe: impl AsyncRead + AsyncWrite + Send + 'static,
         state: &'static ClientState,
-        tls: Option<Arc<ClientConfig>>,
     ) {
-        match talk(pipe, state, tls).await {
+        match talk(pipe, state).await {
             Ok(()) => tracing::info!("overlay disconnected"),
             Err(e) => tracing::info!("overlay disconnected: {e}"),
         }
@@ -899,8 +807,7 @@ pub mod pipe {
     /// One connected overlay, until it goes away.
     async fn talk(
         pipe: impl AsyncRead + AsyncWrite + Send + 'static,
-        state: &'static ClientState,
-        tls: Option<Arc<ClientConfig>>,
+        state: &ClientState,
     ) -> std::io::Result<()> {
         let (read, mut write) = tokio::io::split(pipe);
         let mut read = BufReader::new(read);
@@ -961,20 +868,6 @@ pub mod pipe {
                     Some(Ok(ToProxy::Viewing { channel_id })) => state.viewing(&channel_id),
                     Some(Ok(ToProxy::ExitIdle)) => state.exit_idle(),
                     Some(Ok(ToProxy::Emoji { emoji })) => state.emoji(emoji),
-                    // Apart, so a slow picture holds nothing else up.
-                    Some(Ok(ToProxy::Image { path })) => {
-                        let tls = tls.clone();
-                        tokio::spawn(async move {
-                            let png = match tls {
-                                Some(tls) => crate::cdn::image(tls, &path).await,
-                                None => Err(anyhow::anyhow!("no TLS")),
-                            };
-                            if let Err(e) = &png {
-                                tracing::debug!("couldn't fetch a picture: {e}");
-                            }
-                            state.image(path, png.ok().as_deref());
-                        });
-                    }
                     Some(Ok(ToProxy::Hello { .. })) => {}
                 },
                 update = updates.recv() => match update {
@@ -1191,9 +1084,9 @@ pub mod pipe {
                 },
             );
             #[cfg(windows)]
-            tokio::spawn(serve_at(name, state, None));
+            tokio::spawn(serve_at(name, state));
             #[cfg(unix)]
-            tokio::spawn(serve_at(name.as_ref(), state, None));
+            tokio::spawn(serve_at(name.as_ref(), state));
 
             let messages = tokio::task::spawn_blocking(move || {
                 let mut pipe = open(name);
@@ -1362,38 +1255,6 @@ mod tests {
         // Two are called that, and one isn't known.
         assert_eq!(markdown(None, "crab"), None);
         assert_eq!(markdown(Some("9"), "crab"), None);
-    }
-
-    #[test]
-    fn mentions_carry_names_and_pictures() {
-        let state = ClientState::new();
-        state.on_gateway_event(
-            "GUILD_CREATE",
-            &json!({"id": "100", "roles": [
-                {"id": "7", "name": "mods", "icon": "abc"},
-                {"id": "8", "name": "plain", "icon": null},
-            ]}),
-        );
-        let (_, mut updates) = state.subscribe();
-        state.mentions(&json!({
-            "id": "5",
-            "mentions": [
-                {"id": "9", "username": "ferris", "global_name": "Ferris", "avatar": "h",
-                 "member": {"nick": "Crab"}},
-                {"id": "4194304", "username": "new", "avatar": null},
-            ],
-            "mention_roles": ["7", "8"],
-        }));
-        state.mentions(&json!({"id": "6", "mentions": []}));
-        let [ToUi::Mentions { message }] = &sent(&mut updates)[..] else {
-            panic!("one message mentions someone");
-        };
-        let images: Vec<&str> = message.mentions.iter().map(|m| m.image.as_str()).collect();
-        assert_eq!(
-            images,
-            ["avatars/9/h", "embed/avatars/1", "role-icons/7/abc"]
-        );
-        assert_eq!(message.mentions[0].names, ["Crab", "Ferris", "ferris"]);
     }
 
     #[test]

@@ -158,38 +158,6 @@ pub fn emoji_markdown(emoji: &EmojiQuery) -> std::io::Result<Option<String>> {
     Ok(answer)
 }
 
-/// The PNG at `path` on Discord's CDN, fetched by the proxy. Waits for it.
-pub fn image(path: &str) -> Option<Vec<u8>> {
-    let mut answer = None;
-    let result = request(
-        &ToProxy::Image {
-            path: path.to_owned(),
-        },
-        |reply| match reply {
-            ToUi::Image { path: p, png } if p == path => {
-                answer = png.as_deref().and_then(from_hex);
-                true
-            }
-            _ => false,
-        },
-    );
-    if let Err(e) = result {
-        log!("couldn't get an avatar: {e}");
-    }
-    answer
-}
-
-fn from_hex(hex: &str) -> Option<Vec<u8>> {
-    let digit = |b: u8| (b as char).to_digit(16);
-    hex.as_bytes()
-        .chunks(2)
-        .map(|pair| {
-            let [high, low] = pair else { return None };
-            Some((digit(*high)? * 16 + digit(*low)?) as u8)
-        })
-        .collect()
-}
-
 /// Sends one request on a short connection of its own, and reads until
 /// `done` says the proxy has answered it, so the proxy isn't cut off
 /// mid-reply.
@@ -293,16 +261,4 @@ fn set_connected(connected: bool) {
         linked.connected = connected;
     }
     crate::window::wake_all();
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn hex_reads_back() {
-        assert_eq!(from_hex("89504e47"), Some(vec![0x89, 0x50, 0x4e, 0x47]));
-        assert_eq!(from_hex("895"), None);
-        assert_eq!(from_hex("zz"), None);
-    }
 }

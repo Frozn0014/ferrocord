@@ -62,11 +62,6 @@ pub enum ToProxy {
     Emoji {
         emoji: EmojiQuery,
     },
-    /// An avatar or role icon ([`Mention::image`]). It answers with
-    /// [`ToUi::Image`].
-    Image {
-        path: String,
-    },
 }
 
 /// Proxy → overlay.
@@ -98,8 +93,6 @@ pub enum ToUi {
         /// CustomIdle keeps you idle until you say otherwise.
         #[serde(default)]
         idle: bool,
-        #[serde(default)]
-        mentions: Vec<Mentions>,
     },
     /// A message was deleted or edited.
     Logged {
@@ -139,20 +132,10 @@ pub enum ToUi {
     Idle {
         held: bool,
     },
-    /// A message that mentions users or roles (MentionAvatars).
-    Mentions {
-        message: Mentions,
-    },
     /// The answer to [`ToProxy::Emoji`]. `None`: the proxy doesn't know it.
     Emoji {
         emoji: EmojiQuery,
         markdown: Option<String>,
-    },
-    /// The answer to [`ToProxy::Image`]: the PNG in hex. `None`: it couldn't
-    /// be fetched.
-    Image {
-        path: String,
-        png: Option<String>,
     },
 }
 
@@ -162,23 +145,6 @@ pub struct EmojiQuery {
     /// `None` if the app doesn't say; the name then has to be unique.
     pub id: Option<String>,
     pub name: String,
-}
-
-/// The users and roles one message mentions.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Mentions {
-    pub message_id: String,
-    pub mentions: Vec<Mention>,
-}
-
-/// One mentioned user or role.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Mention {
-    /// What may follow the `@`: a nickname, display name or username.
-    pub names: Vec<String>,
-    /// The picture's path on Discord's CDN, without its extension:
-    /// `avatars/<user>/<hash>`.
-    pub image: String,
 }
 
 /// How many members the server you're in has: online, in all, and in a
@@ -284,13 +250,6 @@ mod tests {
                 call: Some(1_700_000_000_000),
                 nitro: true,
                 idle: false,
-                mentions: vec![Mentions {
-                    message_id: "5".into(),
-                    mentions: vec![Mention {
-                        names: vec!["Ferris".into()],
-                        image: "avatars/9/abc".into(),
-                    }],
-                }],
             },
             ToUi::Call { since: None },
             ToUi::Account { nitro: false },
@@ -301,10 +260,6 @@ mod tests {
                     name: "crab".into(),
                 },
                 markdown: Some("<:crab:1>".into()),
-            },
-            ToUi::Image {
-                path: "avatars/9/abc".into(),
-                png: Some("89504e47".into()),
             },
             ToUi::Logged { entry },
             ToUi::Channel {

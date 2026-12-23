@@ -58,7 +58,6 @@ This installs the proxy and its plugins, without the UI overlay.
 | **DontRoundMyTimestamps** | Relative times in messages round down: 7.6 years ago is "7 years ago", not "8". **Off unless you turn it on**, since it replaces those times with plain English text |
 | **GifPaste** | Picking a GIF puts its link in the message box instead of sending it. Needs the UI overlay |
 | **iLoveSpam** | Messages from "likely spammers" aren't hidden |
-| **MentionAvatars** | Shows avatars and role icons in mentions. Needs the UI overlay |
 
 ## What it changes on your PC
 
@@ -158,7 +157,6 @@ The overlay adds:
 - **Character counter** (CharacterCounter): above the right end of the message box, once you type.
 - **Copy Emoji Markdown** (CopyEmojiMarkdown): a row joined to the menu you get by right-clicking an emoji in the emoji picker.
 - **GIF links** (GifPaste): a click on a GIF copies its link through Discord's own menu, pastes it into the message box and puts your clipboard's text back. If that fails once, clicks send GIFs as usual until you restart Discord.
-- **Mention avatars** (MentionAvatars): drawn over the `@`. The pictures come from Discord's own CDN.
 - **Idle prompt** (CustomIdle): asks whether to go back online when you return.
 - **Trusted links and downloads** (AlwaysTrust): the warning is answered as soon as it opens. Links Discord blocks outright stay blocked.
 

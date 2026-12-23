@@ -1,6 +1,6 @@
 //! What the overlay reads from the app's pickers, dialogs and message box,
 //! and what it presses there for you: AlwaysTrust, CopyEmojiMarkdown,
-//! GifPaste, CharacterCounter and MentionAvatars.
+//! GifPaste and CharacterCounter.
 //!
 //! All of it goes by the `AutomationId`s Phoenix gives its controls, and by
 //! names where there are none. One that isn't there means that plugin does
@@ -10,7 +10,7 @@
 
 use std::sync::atomic::AtomicBool;
 
-use ferrocord_core::link::{EmojiQuery, Mentions};
+use ferrocord_core::link::EmojiQuery;
 #[cfg(windows)]
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 #[cfg(windows)]
@@ -57,10 +57,6 @@ const MENU_OPENS: Duration = Duration::from_secs(1);
 const STEP: Duration = Duration::from_millis(1000);
 /// How often a step looks whether it's done.
 pub(super) const STEP_POLL: Duration = Duration::from_millis(30);
-/// The tallest a mention on one line is, in pixels per 96 DPI: one that
-/// wraps is taller, and its `@` isn't at its left edge.
-pub(super) const MENTION_LINE: i32 = 40;
-
 /// What's in the emoji or GIF picker, in screen pixels.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Cells {
@@ -115,16 +111,6 @@ pub fn emoji_text(
             }
         })
     })
-}
-
-/// The picture for a mention that reads `text`, such as `@Ferris`.
-pub(super) fn mention_image<'a>(text: &str, message: &'a Mentions) -> Option<&'a str> {
-    let name = text.trim().strip_prefix('@')?;
-    message
-        .mentions
-        .iter()
-        .find(|m| m.names.iter().any(|n| n == name))
-        .map(|m| m.image.as_str())
 }
 
 /// The emoji the open menu was opened on.
@@ -298,8 +284,6 @@ pub(super) struct Finders {
     gif_copy_link: IUIAutomationCondition,
     composer: IUIAutomationCondition,
     edit: IUIAutomationCondition,
-    /// Matches what has an `@` in its name.
-    at_names: IUIAutomationCondition,
     /// The warning on screen was already answered.
     answered: Cell<bool>,
 }
@@ -311,7 +295,6 @@ impl Finders {
         unsafe {
             let named = uia.CreateCacheRequest()?;
             named.AddProperty(UIA_BoundingRectanglePropertyId)?;
-            named.AddProperty(UIA_AutomationIdPropertyId)?;
             named.AddProperty(UIA_NamePropertyId)?;
             let id = |id: &str| {
                 uia.CreatePropertyCondition(UIA_AutomationIdPropertyId, &VARIANT::from(id))
@@ -353,7 +336,6 @@ impl Finders {
                 gif_copy_link: part(UIA_AutomationIdPropertyId, GIF_COPY_LINK)?,
                 composer: id(COMPOSER)?,
                 edit: kind(UIA_EditControlTypeId)?,
-                at_names: part(UIA_NamePropertyId, "@")?,
                 answered: Cell::new(false),
             })
         }
@@ -418,12 +400,12 @@ impl Client {
         self.finders.answered.set(false);
     }
 
-    /// The elements `condition` matches, with their id, name and bounds.
+    /// The elements `condition` matches, with their name and bounds.
     fn named(
         &self,
         root: &IUIAutomationElement,
         condition: &IUIAutomationCondition,
-    ) -> Result<Vec<(IUIAutomationElement, String, String, Rect)>> {
+    ) -> Result<Vec<(String, Rect)>> {
         // SAFETY: plain COM calls; a stale element fails with an error.
         unsafe {
             let Ok(found) =
@@ -434,11 +416,10 @@ impl Client {
             let mut out = Vec::new();
             for i in 0..found.Length()? {
                 let element = found.GetElement(i)?;
-                let id = String::from_utf16_lossy(&element.CachedAutomationId()?);
                 let name = String::from_utf16_lossy(&element.CachedName()?);
                 let rect = bounds(&element)?;
                 if !rect.is_tiny() {
-                    out.push((element, id, name, rect));
+                    out.push((name, rect));
                 }
             }
             Ok(out)
@@ -460,7 +441,7 @@ impl Client {
             // SAFETY: its bounds were asked for.
             let shown = unsafe { bounds(&grid)? };
             // The cells' buttons: a row is named after all it holds.
-            for (_, _, name, rect) in self.named(&grid, &finders.buttons)? {
+            for (name, rect) in self.named(&grid, &finders.buttons)? {
                 // It has more rows than show.
                 if let Some(rect) = rect.intersect(&shown)
                     && let Some(emoji) = named_emoji(&name)
@@ -545,60 +526,6 @@ impl Client {
         }
     }
 
-    /// Where the mentions on screen are, each with its picture.
-    pub(super) fn mentions(
-        &self,
-        root: &IUIAutomationElement,
-        walker: &IUIAutomationTreeWalker,
-        toolbars: &[Rect],
-    ) -> Result<Vec<(Rect, String)>> {
-        let known: HashMap<String, Mentions> =
-            crate::link::with(|history, _| history.mentions()).unwrap_or_default();
-        let mut out = Vec::new();
-        if known.is_empty() {
-            return Ok(out);
-        }
-        // SAFETY: a plain call; no window gives 0.
-        let dpi = unsafe {
-            root.CurrentNativeWindowHandle().map_or(96, |h| {
-                windows::Win32::UI::HiDpi::GetDpiForWindow(h).max(96)
-            })
-        };
-        let tallest = MENTION_LINE * dpi as i32 / 96;
-        for (element, _, name, rect) in self.named(root, &self.finders.at_names)? {
-            if !name.trim_start().starts_with('@') || rect.height() > tallest {
-                continue;
-            }
-            // The message's text is a few levels up.
-            let mut up = element;
-            for _ in 0..4 {
-                // SAFETY: plain COM calls; a stale element fails with an error.
-                let Ok(parent) = (unsafe { walker.GetParentElementBuildCache(&up, &self.cache) })
-                else {
-                    break;
-                };
-                // SAFETY: as above; the id was asked for.
-                let id = String::from_utf16_lossy(&unsafe { parent.CachedAutomationId()? });
-                if let Some(message) = id.strip_prefix("message-content-") {
-                    if let Some(image) = known.get(message).and_then(|m| mention_image(&name, m)) {
-                        // SAFETY: as above.
-                        let whole =
-                            unsafe { walker.GetParentElementBuildCache(&parent, &self.cache) };
-                        let list = self.message_list(walker, &whole?)?;
-                        if list.is_none_or(|l| l.intersect(&rect) == Some(rect))
-                            && !toolbars.iter().any(|t| t.overlaps(&rect))
-                        {
-                            out.push((rect, image.to_owned()));
-                        }
-                    }
-                    break;
-                }
-                up = parent;
-            }
-        }
-        Ok(out)
-    }
-
     /// Copies the clicked GIF's link through the app's own menu, closes the
     /// picker and pastes the link into the message box. What the clipboard
     /// said before is put back.
@@ -678,7 +605,6 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ferrocord_core::link::Mention;
 
     #[test]
     fn an_emoji_goes_by_its_first_name() {
@@ -724,19 +650,5 @@ mod tests {
         assert!(cells.gif_at(50, 50));
         assert!(!cells.gif_at(90, 10));
         assert!(!cells.gif_at(150, 50));
-    }
-
-    #[test]
-    fn mentions_match_any_of_the_names_whole() {
-        let message = Mentions {
-            message_id: "1".into(),
-            mentions: vec![Mention {
-                names: vec!["Crab".into(), "ferris".into()],
-                image: "avatars/9/h".into(),
-            }],
-        };
-        assert_eq!(mention_image("@ferris", &message), Some("avatars/9/h"));
-        assert_eq!(mention_image("@ferris hello", &message), None);
-        assert_eq!(mention_image("ferris", &message), None);
     }
 }

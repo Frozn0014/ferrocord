@@ -1,6 +1,6 @@
 # Testing the Vencord plugins in a VM
 
-For the `vencord-plugins` branch, which adds nine plugins. The unit tests pass on
+For the `vencord-plugins` branch, which adds eight plugins. The unit tests pass on
 Windows, and all but iLoveSpam have been tried inside Discord there (2.0.102109
 to 2.0.102155). The overlay plugins find Phoenix's controls by
 `AutomationId`s that were first read from strings in the program, not from a
@@ -47,8 +47,7 @@ the VM, driving Discord by screen, mouse and keyboard. It works by hand too.
 
 Needed: Discord Canary with Phoenix (signed in), Rust, the Visual Studio C++
 build tools, and working 3D graphics in the VM. In the test server: a voice
-channel, a custom emoji, a role with an icon, and a second account to send
-messages from.
+channel, a custom emoji, and a second account to send messages from.
 
 1. Check out `vencord-plugins`, then run these one at a time:
 
@@ -124,7 +123,6 @@ Fill in the result: works, broken (and how), or not tested (and why).
 | CopyEmojiMarkdown | The same with a standard emoji | The emoji, or `:name:` | Their names | Linux: works. Windows: works (`:skull:`) |
 | GifPaste | Copy some text, click a GIF in the picker | Nothing is sent; the picker closes and the GIF's link is in the message box; the clipboard has the first text again | Buttons in `gif-results`, `gif-picker-copy-link`, `chat-composer` | Linux: works. Windows: works |
 | GifPaste | Click the star on a GIF | It becomes a favourite; no link is pasted | The button in the GIF's | Linux: works. Windows: works |
-| MentionAvatars | View a message that mentions a user, and one that mentions the role with an icon | Avatar or role icon over the `@`; it follows scrolling and isn't drawn over menus | Mentions exposed as `@name` elements inside `message-content-*` | Linux: user mentions work and follow scrolling; roles and menus not tested. Windows: user mentions work, follow scrolling, and stay under menus, pickers and the "new messages" bar. Roles not tested (no role has an icon) |
 | CustomIdle | With status Online, use neither mouse nor keyboard for over a minute, then move the mouse | Idle after a minute; then "Welcome back! You're still shown as idle." | The proxy and the overlay | Linux: works. Windows: works. Discord's own window keeps showing Online; its servers have you as idle |
 | CustomIdle | Click "Exit idle"; repeat with "Stay idle" | Back online; stays idle with the prompt gone | | Linux: works. Windows: works |
 | CustomIdle | Pick Do Not Disturb and wait over a minute | Stays Do Not Disturb | | Linux: works. Going back to Online while Discord thought you were away left you idle; fixed. Windows: works, and so does going back to Online after it. Doing that while Discord thought you were away wasn't tested |
@@ -144,7 +142,7 @@ After the plugin checks, turn each one off in the Ferrocord menu and confirm its
 effect stops.
 
 Windows: done for CallTimer, CharacterCounter, CopyEmojiMarkdown, GifPaste,
-MentionAvatars, CustomIdle and DontRoundMyTimestamps (after restarting Discord);
+CustomIdle and DontRoundMyTimestamps (after restarting Discord);
 all stop. Not done for AlwaysTrust since it was fixed. iLoveSpam had nothing to
 show it on.
 
@@ -163,7 +161,7 @@ didn't show it.
    window with UI Automation from PowerShell. Replace long numbers, and don't
    print names, since those hold message text. The first query can come back
    nearly empty; ask again after a second.
-3. Fix the id. Pickers, dialogs, mentions and the message box are in
+3. Fix the id. Pickers, dialogs and the message box are in
    `crates/ferrocord-ui/src/anchor/actions.rs`; where the timer and counter sit
    is in `crates/ferrocord-ui/src/dock.rs`.
 
@@ -175,6 +173,5 @@ Restart Discord before trying again.
 
 - DontRoundMyTimestamps leaves hours and minutes alone, skips your own messages,
   and its times don't count on.
-- MentionAvatars covers the `@`; it can't sit beside it.
 - CallTimer times only your own call.
 - GifPaste puts back clipboard text, but not pictures or files.

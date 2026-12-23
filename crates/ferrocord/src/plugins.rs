@@ -45,7 +45,6 @@ pub fn all(dir: &Path, revive: bool, config: Arc<RwLock<Config>>) -> Result<Vec<
         Box::new(NoBlockedMessages::default()),
         Box::new(HideOthersTyping::default()),
         // Only reads, so before MessageLogger, which rewrites messages.
-        Box::new(MentionAvatars),
         Box::new(ILoveSpam),
         Box::new(DontRoundMyTimestamps::default()),
         Box::new(crate::idle::CustomIdle::new(config.clone())),
@@ -1155,47 +1154,6 @@ fn lists_messages(method: &str, path: &str) -> bool {
         && (path.ends_with("/messages")
             || path.ends_with("/messages/search")
             || path.ends_with("/pins"))
-}
-
-/// Tells the overlay who each message mentions, so it can draw their avatars.
-struct MentionAvatars;
-
-impl MentionAvatars {
-    /// Messages may be nested: search results come in lists of lists.
-    fn read(value: &Value) {
-        match value {
-            Value::Array(items) => items.iter().for_each(Self::read),
-            Value::Object(fields) if fields.contains_key("mentions") => {
-                crate::link::client().mentions(value);
-            }
-            Value::Object(fields) => ["messages", "items", "message"]
-                .iter()
-                .filter_map(|f| fields.get(*f))
-                .for_each(Self::read),
-            _ => {}
-        }
-    }
-}
-
-impl Plugin for MentionAvatars {
-    fn name(&self) -> &'static str {
-        "MentionAvatars"
-    }
-
-    fn on_gateway_event(&self, event: &str, data: &Value) -> Action {
-        if matches!(event, "MESSAGE_CREATE" | "MESSAGE_UPDATE") {
-            Self::read(data);
-        }
-        Action::Pass
-    }
-
-    fn wants_response(&self, method: &str, path: &str) -> bool {
-        lists_messages(method, path)
-    }
-
-    fn on_response_body(&self, _method: &str, _path: &str, _query: &str, body: &mut Value) {
-        Self::read(body);
-    }
 }
 
 /// Takes the "likely spammer" flag off everyone, so the client doesn't fold

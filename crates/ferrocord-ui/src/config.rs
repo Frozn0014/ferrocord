@@ -124,7 +124,6 @@ pub struct Features {
     /// `[CopyEmojiMarkdown] copy_unicode`: standard emojis too.
     pub copy_unicode: bool,
     pub gif_paste: bool,
-    pub mention_avatars: bool,
 }
 
 /// The overlay's own switches: `[ui]` key, label and description, in menu
@@ -174,7 +173,6 @@ impl Features {
             copy_emoji: plugin("CopyEmojiMarkdown"),
             copy_unicode: on("CopyEmojiMarkdown", "copy_unicode"),
             gif_paste: plugin("GifPaste"),
-            mention_avatars: plugin("MentionAvatars"),
         }
     }
 
@@ -374,7 +372,6 @@ mod tests {
                 copy_emoji: true,
                 copy_unicode: true,
                 gif_paste: true,
-                mention_avatars: true,
             }
         );
         let doc: toml::Table = toml::from_str(
