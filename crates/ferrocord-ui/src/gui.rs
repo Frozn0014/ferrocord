@@ -1179,12 +1179,17 @@ fn search_box(ui: &mut egui::Ui, search: &mut String) {
     });
 }
 
+/// Room for the rest of the menu around the plugin list, in points, with a
+/// newer version and an error showing.
+const AROUND_LIST: f32 = 420.0;
+
 /// The plugins `search` finds, under their categories.
 fn plugin_switches(ui: &mut egui::Ui, switches: &mut Switches, search: &str) {
     // Scrolls when the window is too short to show the whole list.
+    let window = ui.ctx().content_rect().height();
     egui::ScrollArea::vertical()
         .auto_shrink([false, true])
-        .max_height(ui.ctx().content_rect().height() * 0.5)
+        .max_height((window * 0.5).min(window - AROUND_LIST).max(100.0))
         .show(ui, |ui| {
             let mut any = false;
             for category in ferrocord_core::CATALOG {
