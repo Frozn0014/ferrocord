@@ -12,7 +12,7 @@
 
 You need **Windows 10/11** and **Discord Phoenix** (currently only available to Nitro users). For Linux and macOS, see [Other platforms](#other-platforms).
 
-1. Download `ferrocord-<version>-windows-x64.zip` from [Releases](https://github.com/Frozn0014/ferrocord/releases). The [UI overlay](#ui-overlay) needs v0.3.0 or later, and is on by default in versions after v0.3.0.
+1. Download `ferrocord-<version>-windows-x64.zip` from [Releases](https://github.com/Frozn0014/ferrocord/releases). The [UI overlay](#ui-overlay) is on by default from v0.4.0.
 2. **Unzip it to a folder you'll keep**, e.g. `%LOCALAPPDATA%\Programs\Ferrocord`. Your Discord shortcuts will point at this folder, so don't run it from Downloads. Keep all included files together, including `ferrocord_ui.dll`.
 3. Double-click `ferrocord.exe`, answer the setup questions, then restart Discord. (From a terminal, the same thing is `.\ferrocord.exe install`.)
 

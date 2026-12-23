@@ -1,6 +1,6 @@
 [package]
 name = "ferrocord-ui"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "Ferrocord's in-process UI layer for Discord Phoenix: draws on top of GPUI's frames. Not affiliated with Discord."
@@ -51,5 +51,5 @@ serde = "1.0.230"
 zbus = "6.8.0"
 
 [dependencies]
-ferrocord-core = { version = "0.3.0", path = "../ferrocord-core" }
+ferrocord-core = { version = "0.4.0", path = "../ferrocord-core" }
 toml = "1.2.3"

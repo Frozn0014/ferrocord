@@ -13,8 +13,7 @@
 //! can recolour the app's frames. Buttons dock next to the app's own
 //! controls, found through UI Automation (`anchor`, `dock`). Deleted
 //! messages kept on screen get red text, drawn from a copy of what the app
-//! drew (`mirror`, `tint`). See
-//! `docs/ui-overlay-plan.md`.
+//! drew (`mirror`, `tint`).
 //!
 //! That's Windows. On Linux, where Phoenix draws with Vulkan, `linux` does
 //! the same job in its own way and shares the rest. On other targets this
