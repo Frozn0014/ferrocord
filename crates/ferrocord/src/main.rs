@@ -14,6 +14,7 @@ mod picker;
 mod plugins;
 mod setup;
 mod trust;
+mod update;
 
 use std::sync::Arc;
 
@@ -172,8 +173,14 @@ async fn main() -> anyhow::Result<()> {
             }
             cmd_untrust()
         }
+        Some("update") => update::run().await,
         Some("trust") => cmd_trust(),
         Some("untrust") => cmd_untrust(),
+        Some("version" | "-V" | "--version") => {
+            // `ferrocord update` reads this from the version it's about to install.
+            println!("ferrocord {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
         Some("help" | "-h" | "--help") => {
             print_usage();
             Ok(())
@@ -244,8 +251,10 @@ fn print_usage() {
          ferrocord install         pick apps and plugins, then route Discord through\n  \
          \x20                      Ferrocord whenever you open it\n  \
          ferrocord uninstall       undo `install`\n  \
+         ferrocord update          replace this copy with the newest release\n  \
          ferrocord trust           install the local CA into your trust store\n  \
-         ferrocord untrust         remove the local CA from your trust store"
+         ferrocord untrust         remove the local CA from your trust store\n  \
+         ferrocord --version       print the version"
     );
 }
 
@@ -311,6 +320,7 @@ async fn run_proxy(launch: Option<std::process::Command>) -> anyhow::Result<()> 
     // startup, so changing it needs a restart (plugin on/off is still live).
     let revive = cfg.read().enabled("ReviveDeleted");
     config::watch(cfg_path, cfg.clone());
+    tokio::spawn(update::watch(cfg.clone()));
 
     let plugins = plugins::all(&ca_dir, revive, cfg.clone())?;
     tracing::info!(
@@ -334,7 +344,10 @@ async fn run_proxy(launch: Option<std::process::Command>) -> anyhow::Result<()> 
     #[cfg(any(windows, target_os = "linux"))]
     tokio::spawn(link::pipe::serve(link::client()));
 
-    tracing::info!("ferrocord listening on {LISTEN} (Ctrl+C to stop)");
+    tracing::info!(
+        "ferrocord {} listening on {LISTEN} (Ctrl+C to stop)",
+        env!("CARGO_PKG_VERSION")
+    );
 
     if let Some(cmd) = launch {
         start_client(cmd)?;
@@ -561,14 +574,17 @@ async fn proxy_request(
     let path = req.uri().path().to_owned();
     tracing::debug!("rest {method} {}", loggable_path(&path));
     link::client().on_request(&method, &path);
+    let server = link::client().server_of_request(&path);
+    let server = server.as_deref();
 
-    match decide(&plugins, &config, &method, &path) {
+    match decide(&plugins, &config, server, &method, &path) {
         // ReplaceEvents is gateway-only; on REST it never arises, so forward.
         Action::Pass | Action::ReplaceEvents(_) => {
             let mut req = req;
-            let wants = plugins
-                .iter()
-                .any(|p| config.read().enabled(p.name()) && p.wants_response(&method, &path));
+            let wants = link::says_servers(&method, &path)
+                || plugins
+                    .iter()
+                    .any(|p| config.read().enabled(p.name()) && p.wants_response(&method, &path));
             if wants {
                 // So the reply comes back as plain JSON we can edit.
                 req.headers_mut().remove(ACCEPT_ENCODING);
@@ -581,7 +597,7 @@ async fn proxy_request(
             if query != original_query {
                 *req.uri_mut() = format!("{path}?{query}").parse()?;
             }
-            let req = rewrite_body(req, &plugins, &config, &method, &path).await?;
+            let req = rewrite_body(req, &plugins, &config, server, &method, &path).await?;
             // http1 serves one request at a time; the lock serializes sends and
             // drops once the response head arrives (the body streams after).
             let resp = {
@@ -611,16 +627,18 @@ async fn proxy_request(
 }
 
 /// First enabled plugin to return something other than `Pass` wins; none → `Pass`.
+/// `server` is the one the request is about, which may have its own switches.
 fn decide(
     plugins: &[Box<dyn Plugin>],
     config: &RwLock<config::Config>,
+    server: Option<&str>,
     method: &str,
     path: &str,
 ) -> Action {
     // Lock per check, not across plugin calls (see gateway::dispatch).
     first_action(
         plugins,
-        |n| config.read().enabled(n),
+        |n| config.read().enabled_in(n, server),
         |p| p.on_request(method, path),
     )
 }
@@ -636,6 +654,7 @@ async fn rewrite_body(
     req: Request<Incoming>,
     plugins: &[Box<dyn Plugin>],
     config: &RwLock<config::Config>,
+    server: Option<&str>,
     method: &str,
     path: &str,
 ) -> Result<Request<ProxyBody>, BoxError> {
@@ -652,7 +671,7 @@ async fn rewrite_body(
     let mut bytes = body.collect().await?.to_bytes();
     if let Ok(original) = serde_json::from_slice::<Value>(&bytes) {
         let mut value = original.clone();
-        apply_body_plugins(plugins, config, method, path, &mut value);
+        apply_body_plugins(plugins, config, server, method, path, &mut value);
         if value != original {
             tracing::debug!("rewrote body of {method} {}", loggable_path(path));
             bytes = Bytes::from(serde_json::to_vec(&value)?);
@@ -669,12 +688,16 @@ async fn rewrite_body(
 fn apply_body_plugins(
     plugins: &[Box<dyn Plugin>],
     config: &RwLock<config::Config>,
+    server: Option<&str>,
     method: &str,
     path: &str,
     body: &mut Value,
 ) {
     // Lock per check, not across plugin calls (see gateway::dispatch).
-    for p in plugins.iter().filter(|p| config.read().enabled(p.name())) {
+    for p in plugins
+        .iter()
+        .filter(|p| config.read().enabled_in(p.name(), server))
+    {
         p.on_request_body(method, path, body);
     }
 }
@@ -703,6 +726,9 @@ async fn rewrite_response(
     let (mut parts, body) = resp.into_parts();
     let mut bytes = body.collect().await?.to_bytes();
     if let Ok(original) = serde_json::from_slice::<Value>(&bytes) {
+        if link::says_servers(method, path) {
+            link::client().on_response(&original);
+        }
         let mut value = original.clone();
         for p in plugins
             .iter()
@@ -1003,14 +1029,17 @@ mod tests {
         let plugins: Vec<Box<dyn Plugin>> = vec![Box::new(DropScience)];
         let on = RwLock::new(config::Config::default());
         assert!(matches!(
-            decide(&plugins, &on, "POST", "/api/v9/science"),
+            decide(&plugins, &on, None, "POST", "/api/v9/science"),
             Action::Drop
         ));
         assert!(matches!(
-            decide(&plugins, &on, "GET", "/api/v9/users/@me"),
+            decide(&plugins, &on, None, "GET", "/api/v9/users/@me"),
             Action::Pass
         ));
-        assert!(matches!(decide(&[], &on, "GET", "/anything"), Action::Pass));
+        assert!(matches!(
+            decide(&[], &on, None, "GET", "/anything"),
+            Action::Pass
+        ));
     }
 
     struct Tag(&'static str);
@@ -1029,8 +1058,39 @@ mod tests {
             vec![Box::new(Tag("a")), Box::new(Tag("b")), Box::new(Tag("c"))];
         let cfg = RwLock::new(toml::from_str::<config::Config>("[plugins]\nb = false\n").unwrap());
         let mut body = serde_json::json!({});
-        apply_body_plugins(&plugins, &cfg, "POST", "/x", &mut body);
+        apply_body_plugins(&plugins, &cfg, None, "POST", "/x", &mut body);
         assert_eq!(body, serde_json::json!({"a": true, "c": true}));
+    }
+
+    #[test]
+    fn a_server_has_its_own_switches() {
+        let config: config::Config = toml::from_str(
+            "[plugins]\nTextReplace = true\nSilentTyping = false\n\
+             [TextReplace]\nrules = [{ find = \"a\", replace = \"b\" }]\n\
+             [servers.5]\nSilentTyping = true\nTextReplace = false\n",
+        )
+        .unwrap();
+        let config = Arc::new(RwLock::new(config));
+        let dir = std::env::temp_dir().join(format!("ferrocord-servers-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let plugins = plugins::all(&dir, true, config.clone()).unwrap();
+        let sent = |server| {
+            let mut body = serde_json::json!({ "content": "a" });
+            let path = "/api/v9/channels/1/messages";
+            apply_body_plugins(&plugins, &config, server, "POST", path, &mut body);
+            body["content"].as_str().unwrap().to_owned()
+        };
+        let typing = |server| {
+            let path = "/api/v9/channels/1/typing";
+            matches!(
+                decide(&plugins, &config, server, "POST", path),
+                Action::Drop
+            )
+        };
+        assert!(typing(Some("5")) && !typing(Some("6")) && !typing(None));
+        assert_eq!((sent(Some("5")), sent(None)), ("a".into(), "b".into()));
+        drop(plugins);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
@@ -1040,7 +1100,7 @@ mod tests {
             toml::from_str::<config::Config>("[plugins]\ndrop-science = false\n").unwrap(),
         );
         assert!(matches!(
-            decide(&plugins, &off, "POST", "/api/v9/science"),
+            decide(&plugins, &off, None, "POST", "/api/v9/science"),
             Action::Pass
         ));
     }

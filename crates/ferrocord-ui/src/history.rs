@@ -7,7 +7,7 @@
 
 use std::collections::VecDeque;
 
-use ferrocord_core::link::{Change, Channel, Ghost, GuildStats, KeywordHit, Logged, ToUi};
+use ferrocord_core::link::{Change, Channel, Ghost, GuildStats, KeywordHit, Logged, ToUi, Update};
 
 /// Keep at most this many, like the proxy.
 const CAP: usize = 1000;
@@ -30,6 +30,8 @@ pub struct History {
     pub nitro: bool,
     /// CustomIdle keeps you idle until you say otherwise.
     pub idle: bool,
+    /// A newer Ferrocord, if the daily check found one.
+    pub update: Option<Update>,
 }
 
 /// Which messages the panel lists.
@@ -53,6 +55,7 @@ impl History {
             call: None,
             nitro: false,
             idle: false,
+            update: None,
         }
     }
 
@@ -68,6 +71,7 @@ impl History {
                 call,
                 nitro,
                 idle,
+                update,
             } => {
                 self.entries = entries.into();
                 self.channel = channel;
@@ -77,6 +81,7 @@ impl History {
                 self.call = call;
                 self.nitro = nitro;
                 self.idle = idle;
+                self.update = update;
                 self.trim();
             }
             ToUi::Logged { entry } => {
@@ -99,6 +104,7 @@ impl History {
             ToUi::Call { since } => self.call = since,
             ToUi::Account { nitro } => self.nitro = nitro,
             ToUi::Idle { held } => self.idle = held,
+            ToUi::Update { update } => self.update = update,
             // The answer to a request, which reads it on its own connection.
             ToUi::Emoji { .. } => {}
         }
@@ -183,6 +189,29 @@ impl History {
             .filter(move |e| id.is_none_or(|id| e.channel.id == id))
     }
 
+    /// Those of [`History::select`] with every word of `query` in their text,
+    /// old or new, or their author's name, ignoring case. A blank query finds
+    /// them all.
+    pub fn search<'a>(
+        &'a self,
+        filter: &'a Filter,
+        query: &str,
+    ) -> impl Iterator<Item = &'a Logged> {
+        let query = query.to_lowercase();
+        let words: Vec<String> = query.split_whitespace().map(str::to_owned).collect();
+        self.select(filter).filter(move |entry| {
+            if words.is_empty() {
+                return true;
+            }
+            let (old, new) = match &entry.change {
+                Change::Deleted { content } => (content.as_str(), ""),
+                Change::Edited { old, new } => (old.as_str(), new.as_str()),
+            };
+            let text = format!("{}\n{old}\n{new}", entry.author).to_lowercase();
+            words.iter().all(|word| text.contains(word))
+        })
+    }
+
     /// Every channel with entries and how many, most recent first. The name is
     /// the latest one seen.
     pub fn channels(&self) -> Vec<(&Channel, usize)> {
@@ -249,6 +278,7 @@ mod tests {
             call: None,
             nitro: false,
             idle: false,
+            update: None,
         });
         h.apply(ToUi::Logged {
             entry: entry("1", "c"),
@@ -269,6 +299,31 @@ mod tests {
             .map(|(c, n)| (c.id.as_str(), n))
             .collect();
         assert_eq!(channels, [("1", 2), ("2", 1)]);
+    }
+
+    #[test]
+    fn search_looks_at_the_text_and_the_author() {
+        let mut h = History::default();
+        h.apply(ToUi::Logged {
+            entry: entry("1", "Hello Wörld"),
+        });
+        h.apply(edit("b", 10, "old text", "new text"));
+        h.apply(ToUi::Logged {
+            entry: entry("2", "hello again"),
+        });
+        let found = |filter: Filter, query: &str| {
+            ids(h.search(&filter, query))
+                .into_iter()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(found(Filter::All, "HELLO"), ["hello again", "Hello Wörld"]);
+        assert_eq!(found(Filter::All, " wÖrld hello "), ["Hello Wörld"]);
+        assert_eq!(found(Filter::Channel("2".into()), "hello"), ["hello again"]);
+        assert_eq!(found(Filter::All, "old"), ["b"]);
+        assert_eq!(found(Filter::All, "new ferris"), ["b"]);
+        assert_eq!(found(Filter::All, " ").len(), 3);
+        assert!(found(Filter::All, "hello nobody").is_empty());
     }
 
     #[test]
@@ -293,6 +348,7 @@ mod tests {
             call: None,
             nitro: false,
             idle: false,
+            update: None,
         });
         assert_eq!(ids(h.select(&Filter::All)), ["x"]);
         // Ghosts come and go with their own messages.

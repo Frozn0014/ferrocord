@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use ferrocord_core::link::{
-    Change, Channel, EmojiQuery, Ghost, GuildStats, KeywordHit, Logged, ToUi,
+    Change, Channel, EmojiQuery, Ghost, GuildStats, KeywordHit, Logged, ToUi, Update,
 };
 use parking_lot::Mutex;
 use serde_json::Value;
@@ -70,6 +70,8 @@ struct Inner {
     idle: bool,
     /// Custom emojis by id: name, and whether it's animated.
     emojis: HashMap<String, (String, bool)>,
+    /// A newer Ferrocord, if the daily check found one.
+    update: Option<Update>,
 }
 
 /// What the proxy knows of a guild's members.
@@ -90,6 +92,52 @@ impl ClientState {
             updates: broadcast::channel(UPDATES_CAP).0,
             overlays: AtomicUsize::new(0),
             idle_exits: AtomicU64::new(0),
+        }
+    }
+
+    /// The server a channel is in. `None` for DMs, and for a channel the proxy
+    /// hasn't seen a server for.
+    fn server_of(&self, channel_id: &str) -> Option<String> {
+        self.inner.lock().channel_guilds.get(channel_id).cloned()
+    }
+
+    /// A message from the client to Discord. When it opens a server's channel
+    /// it subscribes to it (op 37), which says what server that's in.
+    pub fn on_client_message(&self, op: u64, data: &Value) {
+        let servers = data.get("subscriptions").and_then(Value::as_object);
+        let Some(servers) = servers.filter(|_| op == 37) else {
+            return;
+        };
+        let mut inner = self.inner.lock();
+        for (server, subscribed) in servers {
+            let channels = subscribed.get("channels").and_then(Value::as_object);
+            for id in channels.into_iter().flat_map(|channels| channels.keys()) {
+                inner.channel_guilds.insert(id.clone(), server.clone());
+            }
+        }
+        self.push_stats(&mut inner);
+    }
+
+    /// Discord's answer to a request [`says_servers`] picked: learns the
+    /// servers of the threads in it. The gateway says nothing about archived
+    /// ones, and the client doesn't subscribe to them.
+    pub fn on_response(&self, body: &Value) {
+        let mut inner = self.inner.lock();
+        inner.learn_places(body);
+        self.push_stats(&mut inner);
+    }
+
+    /// The server a REST request to `/channels/{id}/…` is about.
+    pub fn server_of_request(&self, path: &str) -> Option<String> {
+        let (_, rest) = path.split_once("/channels/")?;
+        self.server_of(rest.split('/').next()?)
+    }
+
+    /// The server a gateway event is from.
+    pub fn server_of_event(&self, data: &Value) -> Option<String> {
+        match str_field(data, "guild_id") {
+            Some(guild) => Some(guild.to_owned()),
+            None => self.server_of(str_field(data, "channel_id")?),
         }
     }
 
@@ -279,10 +327,10 @@ impl ClientState {
             // INITIAL_GUILD, and GUILD_CREATE or CHANNEL_INFO when you open
             // one.
             "GUILD_CREATE" | "GUILD_UPDATE" | "INITIAL_GUILD" => inner.learn_guild(data),
-            "CHANNEL_INFO" => {
+            "CHANNEL_INFO" | "THREAD_LIST_SYNC" => {
                 if let Some(guild) = str_field(data, "guild_id") {
                     let suffix = inner.guilds.get(guild).cloned();
-                    for channel in array(data, "channels") {
+                    for channel in array(data, "channels").chain(array(data, "threads")) {
                         inner.learn_guild_channel(channel, Some(guild), suffix.as_deref());
                     }
                 }
@@ -317,6 +365,7 @@ impl ClientState {
                 | "GUILD_UPDATE"
                 | "INITIAL_GUILD"
                 | "CHANNEL_INFO"
+                | "THREAD_LIST_SYNC"
                 | "CHANNEL_CREATE"
                 | "THREAD_CREATE"
                 | "MESSAGE_CREATE"
@@ -392,6 +441,15 @@ impl ClientState {
         let _ = self.updates.send(ToUi::Logged { entry });
     }
 
+    /// The newer Ferrocord the daily check found, if any.
+    pub fn set_update(&self, update: Option<Update>) {
+        let mut inner = self.inner.lock();
+        if inner.update != update {
+            inner.update.clone_from(&update);
+            let _ = self.updates.send(ToUi::Update { update });
+        }
+    }
+
     /// Everything held now, and the updates that follow it, with nothing lost
     /// between the two.
     #[cfg_attr(target_os = "macos", allow(dead_code))] // no overlay there
@@ -438,6 +496,7 @@ impl Inner {
             call: self.call.as_ref().map(|(_, since)| *since),
             nitro: self.nitro,
             idle: self.idle,
+            update: self.update.clone(),
         }
     }
 
@@ -497,6 +556,7 @@ impl Inner {
         let counts = self.counts.get(guild);
         Some(GuildStats {
             guild_id: guild.clone(),
+            name: self.guilds.get(guild).cloned(),
             online: counts.and_then(|c| c.online),
             members: counts.and_then(|c| c.members),
             voice: counts.map_or(0, |c| c.voice.len() as u64),
@@ -533,6 +593,25 @@ impl Inner {
         let suffix = name.map(str::to_owned);
         for channel in array(guild, "channels").chain(array(guild, "threads")) {
             self.learn_guild_channel(channel, id, suffix.as_deref());
+        }
+    }
+
+    /// Finds what names a channel or thread along with its guild: a channel
+    /// object, or a message's reference to a thread it started.
+    fn learn_places(&mut self, value: &Value) {
+        match value {
+            Value::Object(fields) => {
+                let id = match fields.contains_key("parent_id") {
+                    true => str_field(value, "id"),
+                    false => str_field(value, "channel_id"),
+                };
+                if let (Some(id), Some(guild)) = (id, str_field(value, "guild_id")) {
+                    self.channel_guilds.insert(id.to_owned(), guild.to_owned());
+                }
+                fields.values().for_each(|value| self.learn_places(value));
+            }
+            Value::Array(values) => values.iter().for_each(|value| self.learn_places(value)),
+            _ => {}
         }
     }
 
@@ -590,6 +669,12 @@ impl Inner {
         };
         self.channels.insert(id.to_owned(), shown);
     }
+}
+
+/// Whether the answer to a request can say what server a thread is in: lists
+/// of messages and threads, single channels and searches.
+pub fn says_servers(method: &str, path: &str) -> bool {
+    method == "GET" && (path.contains("/channels/") || path.contains("/messages/search"))
 }
 
 /// The channel a request shows you're looking at:
@@ -1368,6 +1453,51 @@ mod tests {
     }
 
     #[test]
+    fn requests_and_events_are_traced_to_their_server() {
+        let state = ClientState::new();
+        let guild = json!({ "id": "100", "channels": [{"id": "1", "name": "general"}] });
+        state.on_gateway_event("GUILD_CREATE", &guild);
+        state.on_gateway_event(
+            "THREAD_LIST_SYNC",
+            &json!({ "guild_id": "100", "threads": [{"id": "2", "name": "help"}] }),
+        );
+        let request = |path: &str| state.server_of_request(path);
+        assert_eq!(request("/api/v9/channels/1/typing").as_deref(), Some("100"));
+        assert_eq!(
+            request("/api/v9/channels/2/messages/5").as_deref(),
+            Some("100")
+        );
+        assert_eq!(request("/api/v9/channels/9/typing"), None); // a DM
+        assert_eq!(request("/api/v9/science"), None);
+        let opened = json!({ "subscriptions": { "100": { "channels": { "3": [[0, 99]] } } } });
+        state.on_client_message(3, &opened);
+        assert_eq!(request("/api/v9/channels/3/typing"), None);
+        state.on_client_message(37, &opened);
+        assert_eq!(request("/api/v9/channels/3/typing").as_deref(), Some("100"));
+        // Archived threads: the message that started one, and a list of them.
+        assert!(says_servers("GET", "/api/v9/channels/1/messages"));
+        assert!(!says_servers("POST", "/api/v9/channels/1/messages"));
+        state.on_response(&json!([
+            { "id": "50", "channel_id": "1", "type": 18,
+              "message_reference": { "channel_id": "4", "guild_id": "100" } },
+            { "id": "51", "channel_id": "9" },
+        ]));
+        state.on_response(&json!({ "threads": [
+            { "id": "5", "guild_id": "100", "parent_id": "1" },
+        ] }));
+        for thread in ["4", "5"] {
+            let path = format!("/api/v9/channels/{thread}/typing");
+            assert_eq!(request(&path).as_deref(), Some("100"));
+        }
+        assert_eq!(request("/api/v9/channels/9/typing"), None);
+        let event = |data: Value| state.server_of_event(&data);
+        assert_eq!(event(json!({ "guild_id": "7" })).as_deref(), Some("7"));
+        assert_eq!(event(json!({ "channel_id": "1" })).as_deref(), Some("100"));
+        assert_eq!(event(json!({ "channel_id": "9" })), None);
+        assert_eq!(event(Value::Null), None);
+    }
+
+    #[test]
     fn member_counts_follow_the_guild_you_are_in() {
         let state = ClientState::new();
         let mut updates = state.updates.subscribe();
@@ -1393,6 +1523,7 @@ mod tests {
             Some(ToUi::Stats {
                 stats: Some(GuildStats {
                     guild_id: "100".into(),
+                    name: Some("Rust".into()),
                     online,
                     members,
                     voice,

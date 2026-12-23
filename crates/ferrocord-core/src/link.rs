@@ -31,7 +31,7 @@ pub fn socket_path() -> Option<std::path::PathBuf> {
 
 /// Bumped on a change one side can't read from the other. A side that gets a
 /// hello with another version closes the link.
-pub const VERSION: u32 = 6;
+pub const VERSION: u32 = 8;
 
 /// Longest line either side accepts, so a broken peer can't make the other
 /// buffer without end. A backlog of a thousand long messages fits.
@@ -93,6 +93,9 @@ pub enum ToUi {
         /// CustomIdle keeps you idle until you say otherwise.
         #[serde(default)]
         idle: bool,
+        /// A newer Ferrocord, if the daily check found one.
+        #[serde(default)]
+        update: Option<Update>,
     },
     /// A message was deleted or edited.
     Logged {
@@ -137,6 +140,19 @@ pub enum ToUi {
         emoji: EmojiQuery,
         markdown: Option<String>,
     },
+    /// The daily check found a newer Ferrocord, or was turned off (`None`).
+    Update {
+        update: Option<Update>,
+    },
+}
+
+/// A newer version of Ferrocord than the one running.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct Update {
+    /// `0.5.0`
+    pub version: String,
+    /// The folder Ferrocord is in, where `ferrocord update` is run.
+    pub folder: String,
 }
 
 /// A custom emoji as the overlay reads it from the emoji picker.
@@ -152,6 +168,8 @@ pub struct EmojiQuery {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct GuildStats {
     pub guild_id: String,
+    /// `None` until Discord has said.
+    pub name: Option<String>,
     /// `None` until Discord has sent the member list.
     pub online: Option<u64>,
     /// `None` until Discord has said.
@@ -250,6 +268,10 @@ mod tests {
                 call: Some(1_700_000_000_000),
                 nitro: true,
                 idle: false,
+                update: Some(Update {
+                    version: "0.5.0".into(),
+                    folder: "/opt/ferrocord".into(),
+                }),
             },
             ToUi::Call { since: None },
             ToUi::Account { nitro: false },
@@ -287,6 +309,7 @@ mod tests {
             ToUi::Stats {
                 stats: Some(GuildStats {
                     guild_id: "100".into(),
+                    name: Some("Rust".into()),
                     online: Some(12_513),
                     members: None,
                     voice: 5,
@@ -298,7 +321,7 @@ mod tests {
             assert_eq!(decode::<ToUi>(&line).unwrap(), message);
         }
         let hello = encode(&ToProxy::Hello { version: VERSION }).unwrap();
-        assert_eq!(hello, "{\"type\":\"hello\",\"version\":6}\n");
+        assert_eq!(hello, "{\"type\":\"hello\",\"version\":8}\n");
         let clear = encode(&ToProxy::ClearGhosts {
             message_ids: vec!["3".into()],
         })

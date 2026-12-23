@@ -6,6 +6,10 @@
 //! shortcut: one powershell.exe per toast; fine for rare keyword hits, use a
 //! WinRT crate if toasts become frequent.
 
+use parking_lot::RwLock;
+
+use crate::config::Config;
+
 /// Deep link to a message: `discord://-/channels/<guild|@me>/<channel>/<message>`.
 pub fn message_link(guild_id: Option<&str>, channel_id: &str, message_id: &str) -> String {
     format!(
@@ -14,9 +18,53 @@ pub fn message_link(guild_id: Option<&str>, channel_id: &str, message_id: &str) 
     )
 }
 
+/// Shows a notification, unless it's quiet hours. Clicking it opens `url`,
+/// where that works. Returns whether it was shown; an error only warns.
+pub fn toast(config: &RwLock<Config>, title: &str, body: &str, url: &str) -> bool {
+    if minute_of_day().is_some_and(|now| config.read().quiet_at(now)) {
+        return false;
+    }
+    show(title, body, url);
+    true
+}
+
+/// Minutes since midnight on the PC's clock.
+#[cfg(unix)]
+fn minute_of_day() -> Option<u16> {
+    unsafe extern "C" {
+        // Not in the libc crate for these systems.
+        fn tzset();
+    }
+    // SAFETY: plain calls; `tm` is a C struct of integers and a pointer, valid
+    // when zeroed, and `localtime_r` writes only to it.
+    let now = unsafe {
+        let at = libc::time(std::ptr::null_mut());
+        let mut now: libc::tm = std::mem::zeroed();
+        // `localtime_r` alone may miss a time zone changed since we started.
+        tzset();
+        if libc::localtime_r(&at, &mut now).is_null() {
+            return None;
+        }
+        now
+    };
+    u16::try_from(now.tm_hour * 60 + now.tm_min).ok()
+}
+
+/// Minutes since midnight on the PC's clock.
+#[cfg(windows)]
+fn minute_of_day() -> Option<u16> {
+    // SAFETY: a plain call that fills in a struct of integers.
+    let now = unsafe {
+        let mut now = std::mem::zeroed();
+        windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut now);
+        now
+    };
+    Some(now.wHour * 60 + now.wMinute)
+}
+
 /// Show a toast; clicking it opens `url`. Fire-and-forget: errors only warn.
 #[cfg(windows)]
-pub fn toast(title: &str, body: &str, url: &str) {
+fn show(title: &str, body: &str, url: &str) {
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -70,7 +118,7 @@ fn icon_path() -> Option<std::ffi::OsString> {
 /// shortcut: clicking it doesn't open `url`; that needs a D-Bus connection kept
 /// open until the click.
 #[cfg(target_os = "linux")]
-pub fn toast(title: &str, body: &str, _url: &str) {
+fn show(title: &str, body: &str, _url: &str) {
     use std::process::{Command, Stdio};
     if cfg!(test) {
         return; // plugin tests must not pop real notifications
@@ -100,7 +148,7 @@ fn escape_markup(text: &str) -> String {
 /// Show a notification through AppleScript. Errors only warn.
 /// shortcut: clicking it doesn't open `url`; that needs a signed app of our own.
 #[cfg(target_os = "macos")]
-pub fn toast(title: &str, body: &str, _url: &str) {
+fn show(title: &str, body: &str, _url: &str) {
     use std::process::{Command, Stdio};
     if cfg!(test) {
         return; // plugin tests must not pop real notifications
@@ -130,7 +178,7 @@ pub fn toast(title: &str, body: &str, _url: &str) {
 }
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
-pub fn toast(_title: &str, _body: &str, _url: &str) {}
+fn show(_title: &str, _body: &str, _url: &str) {}
 
 #[cfg(test)]
 mod tests {
@@ -140,6 +188,27 @@ mod tests {
     #[test]
     fn notification_text_is_not_markup() {
         assert_eq!(escape_markup("<b>a & b"), "&lt;b&gt;a &amp; b");
+    }
+
+    #[test]
+    fn nothing_is_shown_in_quiet_hours() {
+        let config = |text: &str| RwLock::new(toml::from_str::<Config>(text).unwrap());
+        let shown = |config: &RwLock<Config>| toast(config, "title", "body", "url");
+        assert!(shown(&config("")));
+        assert!(minute_of_day().unwrap() < 24 * 60);
+        // Two halves of the day: it's always one of them.
+        let half = |from: &str, to: &str| {
+            config(&format!(
+                "[quiet_hours]\nenabled = true\nfrom = \"{from}\"\nto = \"{to}\"\n"
+            ))
+        };
+        let before = minute_of_day();
+        let (day, night) = (
+            shown(&half("06:00", "18:00")),
+            shown(&half("18:00", "06:00")),
+        );
+        // Unless one of them began just now.
+        assert!(day != night || minute_of_day() != before);
     }
 
     #[test]

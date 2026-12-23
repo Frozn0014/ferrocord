@@ -52,17 +52,7 @@ pub fn install(_channels: &[String]) -> Result<()> {
     std::fs::write(&plist, agent_plist(&exe, &log)?)
         .with_context(|| format!("writing {}", plist.display()))?;
     // Restart the proxy so it runs this build and reads ReviveDeleted afresh.
-    stop_agent()?;
-    stop_running()?;
-    start_agent(&plist)?;
-    // Up to 10s for the new proxy to answer; launchd can take a while.
-    if !crate::owner::ferrocord_listening(crate::LISTEN, 50) {
-        bail!(
-            "the proxy didn't start listening on {}; see {} (is another program using the port?)",
-            crate::LISTEN,
-            log.display()
-        );
-    }
+    restart(&exe)?;
     // Last, so a failure above leaves the network settings alone.
     let commands: Vec<_> = services()?
         .into_iter()
@@ -75,6 +65,31 @@ pub fn install(_channels: &[String]) -> Result<()> {
         })
         .collect();
     network_setup(&commands, |p| p.is_ours())
+}
+
+/// Stop the running proxy, start it again and wait until it answers. The login
+/// agent starts it, or `program` itself without one (`ferrocord` run by hand).
+pub fn restart(program: &Path) -> Result<()> {
+    let plist = plist_path()?;
+    stop_agent()?;
+    stop_running()?;
+    if plist.is_file() {
+        start_agent(&plist)?;
+    } else {
+        Command::new(program)
+            .arg("background")
+            .spawn()
+            .context("starting the background proxy")?;
+    }
+    // Up to 10s for the new proxy to answer; launchd can take a while.
+    if !crate::owner::ferrocord_listening(crate::LISTEN, 50) {
+        bail!(
+            "the proxy didn't start listening on {}; see {} (is another program using the port?)",
+            crate::LISTEN,
+            default_ca_dir()?.join("proxy.log").display()
+        );
+    }
+    Ok(())
 }
 
 pub fn uninstall() -> Result<()> {

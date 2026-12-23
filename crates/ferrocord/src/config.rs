@@ -35,6 +35,42 @@ pub struct Config {
     install: InstallSettings,
     #[serde(default)]
     ui: UiSettings,
+    #[serde(default)]
+    update: UpdateSettings,
+    /// `[servers.<id>]`: plugin switches for one server, before `[plugins]`.
+    #[serde(default)]
+    servers: HashMap<String, HashMap<String, bool>>,
+    #[serde(default)]
+    quiet_hours: QuietHours,
+}
+
+/// `[quiet_hours]`: when Ferrocord shows no notifications, on the PC's clock.
+#[derive(Deserialize, PartialEq)]
+#[serde(default)]
+struct QuietHours {
+    enabled: bool,
+    /// `22:00`
+    from: String,
+    /// `08:00`; earlier than `from` to go past midnight.
+    to: String,
+}
+
+impl Default for QuietHours {
+    fn default() -> Self {
+        QuietHours {
+            enabled: false,
+            from: ferrocord_core::QUIET_FROM.to_owned(),
+            to: ferrocord_core::QUIET_TO.to_owned(),
+        }
+    }
+}
+
+/// `[update]`.
+#[derive(Deserialize, Default, PartialEq)]
+struct UpdateSettings {
+    /// Ask GitHub once a day for a new version. Only if this says so: nobody
+    /// who hasn't been asked gets it.
+    check: Option<bool>,
 }
 
 /// `[ui]`. The overlay keeps its own keys here too, so `enabled` may be absent.
@@ -104,6 +140,40 @@ impl Config {
         ferrocord_core::plugin_enabled(name, self.plugins.get(name).copied())
     }
 
+    /// Whether a plugin runs in a server, which may have a switch of its own
+    /// for it. `None`: a DM, or not about a server at all.
+    pub fn enabled_in(&self, name: &str, server: Option<&str>) -> bool {
+        let own = server.and_then(|id| self.servers.get(id)?.get(name).copied());
+        ferrocord_core::plugin_enabled_in(name, self.plugins.get(name).copied(), own)
+    }
+
+    /// Whether it's quiet hours at `minute` of the day. From the first time up
+    /// to the second, past midnight if that's earlier; never if they're the
+    /// same or one can't be read.
+    pub fn quiet_at(&self, minute: u16) -> bool {
+        let time = ferrocord_core::parse_time;
+        let quiet = &self.quiet_hours;
+        let (true, Some(from), Some(to)) = (quiet.enabled, time(&quiet.from), time(&quiet.to))
+        else {
+            return false;
+        };
+        if from <= to {
+            (from..to).contains(&minute)
+        } else {
+            minute >= from || minute < to
+        }
+    }
+
+    /// Says so if a time in `[quiet_hours]` can't be read. Not an error: that
+    /// would throw out the rest of the config with it.
+    fn check_quiet_hours(&self) {
+        for time in [&self.quiet_hours.from, &self.quiet_hours.to] {
+            if ferrocord_core::parse_time(time).is_none() {
+                tracing::warn!("[quiet_hours]: {time:?} isn't a time like 22:00; ignoring them");
+            }
+        }
+    }
+
     /// Whether the config lists the plugin as `true`: the installer's preselection,
     /// so a fresh install starts with no plugins ticked.
     pub fn chosen(&self, name: &str) -> bool {
@@ -137,6 +207,12 @@ impl Config {
         self.install.channels.as_deref()
     }
 
+    /// Whether to look for a new version once a day; `None` if never asked,
+    /// which means no.
+    pub fn check_updates(&self) -> Option<bool> {
+        self.update.check
+    }
+
     /// Whether to load the overlay: on unless `[ui] enabled = false`.
     pub fn ui_enabled(&self) -> bool {
         self.ui.enabled
@@ -148,6 +224,7 @@ pub struct Choices<'a> {
     pub channels: &'a [String],
     pub plugins: &'a [(&'a str, bool)],
     pub keywords: Option<&'a [String]>,
+    pub check_updates: bool,
 }
 
 /// Merge `choices` into the config file, keeping every other key. A malformed
@@ -169,6 +246,7 @@ pub fn save(path: &Path, choices: &Choices) -> anyhow::Result<()> {
     if let Some(words) = choices.keywords {
         table(&mut doc, "KeywordLogger").insert("keywords".into(), words.to_vec().into());
     }
+    table(&mut doc, "update").insert("check".into(), choices.check_updates.into());
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -202,13 +280,15 @@ fn read(path: &Path) -> anyhow::Result<Config> {
 
 /// Load once at startup, warning (not failing) on a bad file.
 pub fn load(path: &Path) -> Config {
-    read(path).unwrap_or_else(|e| {
+    let config = read(path).unwrap_or_else(|e| {
         tracing::warn!(
             "config {}: {e}; using defaults (all plugins and the overlay on)",
             path.display()
         );
         Config::default()
-    })
+    });
+    config.check_quiet_hours();
+    config
 }
 
 /// Poll the file every 2s and swap `shared` when it changes. A bad edit keeps
@@ -226,6 +306,7 @@ pub fn watch(path: PathBuf, shared: Arc<RwLock<Config>>) {
                 }
             };
             if *shared.read() != next {
+                next.check_quiet_hours();
                 *shared.write() = next;
                 tracing::info!("config reloaded from {}", path.display());
             }
@@ -274,6 +355,7 @@ mod tests {
                 channels: &channels,
                 plugins: &[("NoTrack", true), ("SilentTyping", false)],
                 keywords: Some(&words),
+                check_updates: true,
             },
         )
         .unwrap();
@@ -282,6 +364,7 @@ mod tests {
         assert!(cfg.enabled("NoTrack") && !cfg.enabled("SilentTyping") && cfg.enabled("Other"));
         assert_eq!(cfg.channels(), Some(&channels[..]));
         assert_eq!(cfg.keywords(), ["rust"]);
+        assert_eq!(cfg.check_updates(), Some(true));
         let raw: toml::Table = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(raw["custom"]["x"].as_integer(), Some(1)); // untouched
 
@@ -292,7 +375,8 @@ mod tests {
                 &Choices {
                     channels: &channels,
                     plugins: &[],
-                    keywords: None
+                    keywords: None,
+                    check_updates: false,
                 }
             )
             .is_err()
@@ -308,12 +392,48 @@ mod tests {
     }
 
     #[test]
+    fn updates_are_checked_only_if_the_config_says_so() {
+        let check = |text: &str| toml::from_str::<Config>(text).unwrap().check_updates();
+        assert_eq!(check(""), None); // upgraded from before the question existed
+        assert_eq!(check("[update]\ncheck = false\n"), Some(false));
+        assert_eq!(check("[update]\ncheck = true\n"), Some(true));
+    }
+
+    #[test]
     fn overlay_is_on_unless_turned_off() {
         let on = |text: &str| toml::from_str::<Config>(text).unwrap().ui_enabled();
         assert!(on(""));
         // The overlay's menu writes its own switches without `enabled`.
         assert!(on("[ui]\nmember_counts = false\n"));
         assert!(!on("[ui]\nenabled = false\n"));
+    }
+
+    #[test]
+    fn servers_override_the_plugin_switches() {
+        let cfg: Config = toml::from_str(
+            "[plugins]\nSilentTyping = false\n[servers.5]\nSilentTyping = true\nNoTrack = false\n",
+        )
+        .unwrap();
+        assert!(cfg.enabled_in("SilentTyping", Some("5")));
+        assert!(!cfg.enabled_in("SilentTyping", Some("6")));
+        assert!(!cfg.enabled_in("SilentTyping", None));
+        assert!(cfg.enabled_in("NoTrack", Some("5"))); // not one for servers
+    }
+
+    #[test]
+    fn quiet_hours_can_go_past_midnight() {
+        let quiet = |text: &str, hour: u16| {
+            let text = format!("[quiet_hours]\n{text}\n");
+            toml::from_str::<Config>(&text).unwrap().quiet_at(hour * 60)
+        };
+        assert!(!quiet("", 23)); // off unless turned on
+        let night = "enabled = true"; // 22:00 to 08:00
+        assert!(quiet(night, 22) && quiet(night, 0) && quiet(night, 7));
+        assert!(!quiet(night, 8) && !quiet(night, 21));
+        let day = "enabled = true\nfrom = \"9:00\"\nto = \"17:00\"";
+        assert!(quiet(day, 9) && quiet(day, 16) && !quiet(day, 17) && !quiet(day, 8));
+        assert!(!quiet("enabled = true\nfrom = \"8:00\"\nto = \"8:00\"", 8));
+        assert!(!quiet("enabled = true\nfrom = \"late\"", 23));
     }
 
     #[test]
