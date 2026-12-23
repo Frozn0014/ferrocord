@@ -20,7 +20,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT,
     TrackMouseEvent, VIRTUAL_KEY, VK_A, VK_BACK, VK_CONTROL, VK_DELETE, VK_END, VK_ESCAPE, VK_F12,
     VK_HOME, VK_LBUTTON, VK_LEFT, VK_MBUTTON, VK_MENU, VK_RBUTTON, VK_RETURN, VK_RIGHT, VK_SHIFT,
-    VK_XBUTTON1, VK_XBUTTON2, VK_Z,
+    VK_SPACE, VK_TAB, VK_V, VK_XBUTTON1, VK_XBUTTON2, VK_Z,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, GetCursorPos, HTCLIENT, IDC_ARROW, IDC_HAND, IDC_IBEAM, IDC_NO, IDC_SIZEALL,
@@ -422,6 +422,9 @@ fn route(hwnd: isize, msg: u32, wparam: WPARAM, event: Pointer) -> Handled {
             w.gui.push(Event::PointerGone);
             fed = true;
         }
+        if matches!(event, Pointer::Down(..)) {
+            w.gui.take_over();
+        }
         let outcome = w.router.handle(over, event);
         if outcome.route == Route::Overlay
             && let Some(input) = egui_event(&w.gui, msg, wparam, event)
@@ -581,6 +584,8 @@ thread_local! {
     /// Keys whose key-down went to the overlay, so their key-up does too,
     /// even if the field lost the keyboard in between.
     static TAKEN_KEYS: RefCell<Vec<u16>> = const { RefCell::new(Vec::new()) };
+    /// The characters being typed into the overlay.
+    static UNITS: RefCell<crate::text::Units> = RefCell::default();
 }
 
 /// Called with each message for one of our windows as it leaves the queue:
@@ -597,20 +602,26 @@ pub fn typed(msg: &MSG) -> bool {
     match msg.message {
         WM_KEYDOWN => {
             TAKEN_KEYS.with_borrow_mut(|keys| keys.retain(|&k| k != vk));
+            window::with(hwnd, |w| w.gui.take_over());
             if [VK_SHIFT.0, VK_CONTROL.0, VK_MENU.0].contains(&vk) || !typing(hwnd) {
                 return false;
             }
             TAKEN_KEYS.with_borrow_mut(|keys| keys.push(vk));
-            match editing_key(vk, modifiers()) {
-                Some(key) => {
-                    feed(hwnd, key_event(key, true));
-                }
-                // The app would have done this for its own keys. It posts
-                // the characters the key types as WM_CHAR.
-                None => {
-                    // SAFETY: a plain call with a message from the queue.
-                    let _ = unsafe { TranslateMessage(msg) };
-                }
+            let held = modifiers();
+            // Not with Alt: see `editing_key`.
+            if vk == VK_V.0 && held.ctrl && !held.alt {
+                crate::gui::paste();
+                return true;
+            }
+            let key = editing_key(vk, modifiers());
+            if let Some(key) = key {
+                feed(hwnd, key_event(key, true));
+            }
+            // The app would have done this for its own keys. It posts the
+            // characters the key types as WM_CHAR.
+            if matches!(key, None | Some(Key::Space)) {
+                // SAFETY: a plain call with a message from the queue.
+                let _ = unsafe { TranslateMessage(msg) };
             }
             true
         }
@@ -626,10 +637,8 @@ pub fn typed(msg: &MSG) -> bool {
             taken
         }
         WM_CHAR | WM_DEADCHAR if typing(hwnd) => {
-            // Halves of a surrogate pair are dropped: no plugin's name or
-            // description has such a character.
             if msg.message == WM_CHAR
-                && let Some(c) = char::from_u32(msg.wParam.0 as u32)
+                && let Some(c) = UNITS.with_borrow_mut(|units| units.push(vk))
                 && !c.is_control()
             {
                 feed(hwnd, Event::Text(c.to_string()));
@@ -666,6 +675,9 @@ fn editing_key(vk: u16, modifiers: Modifiers) -> Option<Key> {
         VK_HOME => Key::Home,
         VK_END => Key::End,
         VK_RETURN => Key::Enter,
+        VK_TAB => Key::Tab,
+        // For a button reached with Tab; `typed` types it too.
+        VK_SPACE => Key::Space,
         VK_ESCAPE => Key::Escape,
         // Not with Alt: AltGr, which types characters, reads as Ctrl+Alt.
         VK_A if modifiers.ctrl && !modifiers.alt => Key::A,

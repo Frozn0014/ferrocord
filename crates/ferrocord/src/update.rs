@@ -16,7 +16,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use ferrocord_core::ca::default_ca_dir;
@@ -477,6 +477,12 @@ pub async fn run() -> Result<()> {
             .filter(|file| folder.old_files().join(file).exists())
             .collect();
         folder.put_back(&moved)?;
+        if cfg!(windows) {
+            // This program may be the new one, now in the work folder, which
+            // Windows can't delete while it runs.
+            println!("Done. Run `ferrocord update` again to update.");
+            return Ok(());
+        }
     }
     let release = Release::latest()
         .await
@@ -507,8 +513,16 @@ async fn replace(
 ) -> Result<()> {
     let result = replace_files(folder, release, restart).await;
     if result.is_ok() {
-        // Failing to write this only keeps the old files around.
-        let _ = std::fs::write(folder.done(), "");
+        // Without `done`, old files look like a cut-off update's, which the next
+        // one would put back. So they have to go now.
+        if std::fs::write(folder.done(), "").is_err()
+            && let Err(e) = std::fs::remove_dir_all(folder.old_files())
+        {
+            println!(
+                "Couldn't remove the old version's files ({e}). Delete {} before the next update.",
+                folder.work().display()
+            );
+        }
         folder.clean_up();
     } else if !folder.done().exists() && !folder.cut_off() {
         // Not with old files in it: the last update's, still in use, or this
@@ -568,6 +582,9 @@ const DAY: u64 = 24 * 60 * 60;
 const RETRY: u64 = 60 * 60;
 /// How often to look whether there's something to do.
 const TICK: Duration = Duration::from_secs(10);
+/// How long the overlay may take to connect once Discord has logged in. After
+/// that it isn't running, so there's no menu to show a new version in.
+const OVERLAY_WAIT: Duration = Duration::from_secs(5 * 60);
 
 /// What the last check found, kept in `update.json` so that restarting the proxy
 /// neither asks again nor forgets the answer.
@@ -622,13 +639,21 @@ pub async fn watch(config: Arc<RwLock<Config>>) {
     };
     let mut checked = Checked::load(&path);
     let mut not_before = 0;
+    let mut overlay_seen = false;
+    let mut logged_in: Option<Instant> = None;
     loop {
         folder.clean_up();
+        overlay_seen |= link::client().overlay_connected();
+        if crate::gateway::seen_ready() {
+            logged_in.get_or_insert_with(Instant::now);
+        }
+        let overlay_missing =
+            !overlay_seen && logged_in.is_some_and(|since| since.elapsed() >= OVERLAY_WAIT);
         let (on, has_menu) = {
             let config = config.read();
             (
                 config.check_updates() == Some(true),
-                config.ui_enabled() && launch::overlay_available(),
+                config.ui_enabled() && launch::overlay_available() && !overlay_missing,
             )
         };
         let now = unix_seconds();
@@ -654,12 +679,14 @@ pub async fn watch(config: Arc<RwLock<Config>>) {
         if let Some(version) = newer.map(|version| version.to_string())
             && !has_menu
             && checked.notified != version
-        {
-            notify::toast(
+            // In quiet hours it waits for their end.
+            && notify::toast(
+                &config,
                 &format!("Ferrocord {version} is available"),
                 &format!("Run `ferrocord update` in {}", folder.0.display()),
                 RELEASES,
-            );
+            )
+        {
             checked.notified = version;
             checked.save(&path);
         }

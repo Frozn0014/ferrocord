@@ -174,6 +174,7 @@ impl Sessions {
         let Some(data) = value.get_mut("d") else {
             return msg;
         };
+        crate::link::client().on_client_message(op, data);
         let mut changed = false;
         for (name, session) in &mut self.sessions {
             // Lock only for the check, as in `dispatch`.
@@ -361,15 +362,21 @@ fn dispatch(plugins: &[Box<dyn Plugin>], config: &RwLock<Config>, value: &Value)
     }
     // Lock only for the on/off check, never while a plugin runs: a plugin that
     // reads the config itself (KeywordLogger) would deadlock behind a waiting writer.
+    let server = crate::link::client().server_of_event(data);
     first_action(
         plugins,
-        |n| config.read().enabled(n),
+        |n| config.read().enabled_in(n, server.as_deref()),
         |p| p.on_gateway_event(event, data),
     )
 }
 
 /// Whether any gateway connection in this process has seen a READY.
 static SEEN_READY: AtomicBool = AtomicBool::new(false);
+
+/// Whether Discord has logged in through this proxy.
+pub fn seen_ready() -> bool {
+    SEEN_READY.load(Ordering::Relaxed)
+}
 
 /// A client RESUME (op 6). Client→Discord frames are plain JSON text.
 fn is_resume(msg: &Message) -> bool {
@@ -435,6 +442,36 @@ mod tests {
             dispatch(&plugins, &on, &json(r#"{"op":11}"#)),
             Action::Pass
         ));
+    }
+
+    #[test]
+    fn a_server_has_its_own_switches_for_events() {
+        struct HideTyping;
+        impl Plugin for HideTyping {
+            fn name(&self) -> &'static str {
+                "HideOthersTyping"
+            }
+            fn on_gateway_event(&self, event: &str, _data: &Value) -> Action {
+                match event {
+                    "TYPING_START" | "MESSAGE_DELETE" => Action::Drop,
+                    _ => Action::Pass,
+                }
+            }
+        }
+        let plugins: Vec<Box<dyn Plugin>> = vec![Box::new(HideTyping)];
+        let config =
+            "[plugins]\nHideOthersTyping = false\n[servers.990]\nHideOthersTyping = true\n";
+        let config = RwLock::new(toml::from_str(config).unwrap());
+        let dropped = |event: &str, data: Value| {
+            let value = serde_json::json!({ "op": 0, "t": event, "d": data });
+            matches!(dispatch(&plugins, &config, &value), Action::Drop)
+        };
+        let ids = |channel: &str, guild: &str| serde_json::json!({ "channel_id": channel, "guild_id": guild });
+        assert!(dropped("TYPING_START", ids("9901", "990")));
+        assert!(!dropped("TYPING_START", ids("9911", "991")));
+        // Without the server's id, by the channel seen above.
+        assert!(dropped("MESSAGE_DELETE", json(r#"{"channel_id":"9901"}"#)));
+        assert!(!dropped("MESSAGE_DELETE", json(r#"{"channel_id":"9999"}"#)));
     }
 
     struct DeleteToUpdate;

@@ -87,6 +87,8 @@ Things to know:
 - `name()` is also the plugin's key in `config.toml` (`[plugins] HideTyping = false`). It can't be changed later without breaking people's configs.
 - Plugins are shared across connections, so `&self` is all you get. Keep state in a `parking_lot::Mutex`, and cap any cache so it can't grow forever (see `MessageLogger`).
 - For settings, read a table named after your plugin from the live config (see `KeywordLogger`). Edits apply without a restart.
+- To let people switch your plugin per server, add it to `PER_SERVER` in `crates/ferrocord-core/src/lib.rs`. That covers `on_request`, `on_request_body` and `on_gateway_event`; the other hooks don't look at the server yet.
+- Show notifications with `notify::toast`, which keeps quiet hours.
 - Field names in Discord's payloads are often taken from Discord's API docs and may differ in Phoenix. If you checked against real Phoenix traffic, say so in the PR.
 
 Third-party plugins loaded at runtime aren't supported yet. For now every plugin is built in.

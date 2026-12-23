@@ -38,6 +38,10 @@ webpki-roots = "1.0.12"
 [build-dependencies]
 winresource = "0.1.34"
 
+[target.'cfg(unix)'.dependencies]
+# The local time, for quiet hours.
+libc = "0.2"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 # How long the PC has gone unused, for CustomIdle.
 x11rb = { version = "0.13", features = ["screensaver"] }

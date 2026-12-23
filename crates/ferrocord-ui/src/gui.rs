@@ -8,6 +8,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::sync::Mutex;
 use std::thread::LocalKey;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -15,7 +16,7 @@ use egui::epaint::{ClippedPrimitive, ImageData, TextureId};
 use egui::{Color32, Context, CursorIcon, Event, Pos2, RawInput, Rect, Vec2, ViewportId};
 use ferrocord_core::link::{Change, Update};
 
-use crate::config::{self, Switches};
+use crate::config::{self, Settings, Switches};
 use crate::dock::Dock;
 use crate::history::{self, Filter, History};
 use crate::log::log;
@@ -131,15 +132,30 @@ impl Gui {
         self.events.push(event);
     }
 
-    /// Whether one of the overlay's text fields has the keyboard, so key
-    /// presses are for it rather than the app.
+    /// Whether one of the overlay's text fields has the keyboard, or a button
+    /// Tab went on to from one, so key presses are for it rather than the app.
     pub fn typing(&self) -> bool {
         self.ctx.text_edit_focused()
+            || self
+                .ctx
+                .memory(|memory| memory.focused_via())
+                .is_some_and(|via| via != egui::FocusDirection::None)
     }
 
-    /// Gives the keyboard back to the app.
+    /// The user is in this window now: saves a setting still being typed in
+    /// another one, and takes the keyboard from it.
+    pub fn take_over(&self) {
+        let other = EDITING.with_borrow_mut(|editing| editing.take_if(|ctx| *ctx != self.ctx));
+        if let Some(ctx) = other {
+            ctx.memory_mut(|memory| memory.stop_text_input());
+            commit_settings();
+        }
+    }
+
+    /// Gives the keyboard back to the app, and saves a setting being typed.
     pub fn stop_typing(&self) {
         self.ctx.memory_mut(|memory| memory.stop_text_input());
+        commit_settings();
     }
 
     /// The cursor egui asked for in its last run.
@@ -162,6 +178,12 @@ impl Gui {
     ) -> Frame {
         self.pixels_per_point = pixels_per_point;
         self.use_discord_font();
+        if self.typing()
+            && let Some((text, at)) = PASTED.lock().ok().and_then(|mut pasted| pasted.take())
+            && at.elapsed() < PASTE_WAIT
+        {
+            self.events.push(Event::Paste(text));
+        }
         let mut input = RawInput {
             screen_rect: Some(Rect::from_min_size(
                 Pos2::ZERO,
@@ -258,11 +280,50 @@ impl Gui {
     }
 }
 
+impl Drop for Gui {
+    /// A window closed while typing in it mustn't hold up saving for good.
+    fn drop(&mut self) {
+        stop_editing(&self.ctx);
+    }
+}
+
 /// The menu's pages.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Plugins,
+    Server,
     Theme,
+}
+
+/// The clipboard's text, on its way to the text field that has the keyboard,
+/// and when it came.
+static PASTED: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+/// How long it may wait for that field. After that nobody wants it.
+const PASTE_WAIT: Duration = Duration::from_secs(1);
+/// The most characters pasted, a long message's worth: egui would hold up the
+/// app laying out a whole file.
+const PASTE_MOST: usize = 4000;
+
+/// What to paste of the clipboard's text: no line break at the end, which a
+/// text field would turn into a space.
+fn pasteable(text: &str) -> String {
+    let text: String = text.chars().take(PASTE_MOST).collect();
+    text.trim_end_matches(['\r', '\n']).to_owned()
+}
+
+/// Pastes the clipboard's text into the text field that has the keyboard. Read
+/// on a thread of its own: the app may be the one to hand it out, and its main
+/// thread is where this is called.
+pub fn paste() {
+    std::thread::spawn(|| {
+        if let Some(text) = crate::clipboard::text()
+            && let Ok(mut pasted) = PASTED.lock()
+        {
+            *pasted = Some((pasteable(&text), Instant::now()));
+            drop(pasted);
+            crate::window::repaint_all();
+        }
+    });
 }
 
 thread_local! {
@@ -272,6 +333,20 @@ thread_local! {
     static TAB: Cell<Tab> = const { Cell::new(Tab::Plugins) };
     /// What the plugin list is searched for.
     static SEARCH: RefCell<String> = const { RefCell::new(String::new()) };
+    /// What the deleted and edited messages are searched for.
+    static MESSAGE_SEARCH: RefCell<String> = const { RefCell::new(String::new()) };
+    /// The plugin whose settings are open in the list.
+    static SETTINGS_OF: Cell<Option<&'static str>> = const { Cell::new(None) };
+    /// A keyword, and a TextReplace rule, not added yet.
+    static NEW_KEYWORD: RefCell<String> = const { RefCell::new(String::new()) };
+    static NEW_RULE: RefCell<(String, String)> =
+        const { RefCell::new((String::new(), String::new())) };
+    /// How many TextReplace rules were removed. Part of the ids of the rules'
+    /// fields, so the rules after one don't get its fields' undo history.
+    static RULES_REMOVED: Cell<usize> = const { Cell::new(0) };
+    /// The window where a setting's text field has the keyboard, as of its
+    /// last run. Nothing is saved meanwhile, whichever window runs.
+    static EDITING: RefCell<Option<Context>> = const { RefCell::new(None) };
     static FILTER: RefCell<Filter> = RefCell::new(Filter::default());
     /// The panel asked for the colours of the app's frame.
     static SAMPLE_REQUESTED: Cell<bool> = const { Cell::new(false) };
@@ -321,6 +396,25 @@ fn with_switches<R>(f: impl FnOnce(Option<&mut Switches>) -> R) -> R {
         }
         f(switches)
     })
+}
+
+/// Saves the settings changed in the menu.
+fn commit_settings() {
+    SWITCHES.with_borrow_mut(|switches| {
+        if let Some(Some(switches)) = switches {
+            switches.commit();
+        }
+    });
+}
+
+/// The server you're in: its id, and its name if it's known. Don't call this
+/// inside `link::with`, which it takes itself.
+fn current_server() -> Option<(String, Option<String>)> {
+    crate::link::with(|history, connected| {
+        let stats = history.stats.as_ref().filter(|_| connected)?;
+        Some((stats.guild_id.clone(), stats.name.clone()))
+    })
+    .flatten()
 }
 
 /// One of the overlay's panel windows, shown and hidden by its docked
@@ -373,6 +467,7 @@ fn panel_window(ctx: &Context, panel: &Panel, add: impl FnOnce(&mut egui::Ui)) {
 
 /// The menu: turn the proxy's plugins on and off, and recolour the app.
 fn menu(ctx: &Context) {
+    stop_editing(ctx);
     panel_window(ctx, &MENU, |ui| {
         let update = crate::link::with(|history, _| history.update.clone()).flatten();
         if let Some(update) = update.filter(|_| config::features().check_updates) {
@@ -381,18 +476,37 @@ fn menu(ctx: &Context) {
         let mut tab = TAB.get();
         ui.horizontal(|ui| {
             ui.selectable_value(&mut tab, Tab::Plugins, "Plugins");
+            ui.selectable_value(&mut tab, Tab::Server, "Server");
             ui.selectable_value(&mut tab, Tab::Theme, "Theme");
         });
         TAB.set(tab);
         ui.separator();
-        match tab {
-            Tab::Plugins => with_switches(|switches| match switches {
-                Some(switches) => plugin_list(ui, switches),
-                None => {
-                    ui.label("Couldn't find Ferrocord's config folder.");
-                }
-            }),
-            Tab::Theme => theme_editor(ui),
+        let list = match tab {
+            Tab::Plugins => plugin_list,
+            Tab::Server => server_switches,
+            Tab::Theme => return theme_editor(ui),
+        };
+        with_switches(|switches| match switches {
+            Some(switches) => list(ui, switches),
+            None => {
+                ui.label("Couldn't find Ferrocord's config folder.");
+            }
+        });
+    });
+    // Also when the menu was closed while typing.
+    if EDITING.with_borrow(Option::is_none) {
+        commit_settings();
+    }
+}
+
+/// Forgets that a setting is being edited in this window.
+fn stop_editing(ctx: &Context) {
+    // It fails while the thread ends, when nothing is left to save.
+    let _ = EDITING.try_with(|editing| {
+        if let Ok(mut editing) = editing.try_borrow_mut()
+            && editing.as_ref() == Some(ctx)
+        {
+            *editing = None;
         }
     });
 }
@@ -891,7 +1005,10 @@ fn messages_button(ctx: &Context, rect: Rect) {
                 badge(painter, rect, count);
             }
         },
-        || FILTER.set(Filter::Current),
+        || {
+            FILTER.set(Filter::Current);
+            MESSAGE_SEARCH.take();
+        },
     );
 }
 
@@ -1006,13 +1123,18 @@ fn badge(painter: &egui::Painter, button: Rect, count: usize) {
 
 /// Deleted and edited messages, for the channel you're on or one you pick.
 fn messages(ui: &mut egui::Ui, switches: Option<&Switches>) {
+    let server = current_server().map(|(id, _)| id);
     let shown = crate::link::with(|history, connected| {
         FILTER.with_borrow_mut(|filter| {
             if !connected {
                 ui.colored_label(RED, "Not connected to the Ferrocord proxy.")
                     .on_hover_text("The list fills in once the proxy is running.");
-            } else if switches.is_some_and(|s| !s.enabled("MessageLogger")) {
+            } else if switches.is_some_and(|s| !s.enabled_somewhere("MessageLogger")) {
                 ui.colored_label(RED, "MessageLogger is off, so nothing new is logged.");
+            } else if *filter == Filter::Current
+                && switches.is_some_and(|s| !s.enabled_in("MessageLogger", server.as_deref()))
+            {
+                ui.colored_label(RED, "MessageLogger is off here, so nothing new is logged.");
             }
             let ghosts = history.ghost_count();
             if connected && ghosts > 0 {
@@ -1026,7 +1148,11 @@ fn messages(ui: &mut egui::Ui, switches: Option<&Switches>) {
             }
             channel_picker(ui, history, filter);
             ui.add_space(4.0);
-            entry_list(ui, history, filter);
+            MESSAGE_SEARCH.with_borrow_mut(|search| {
+                search_box(ui, search, "ferrocord-message-search", "Search messages");
+                ui.add_space(4.0);
+                entry_list(ui, history, filter, search);
+            });
         })
     });
     if shown.is_none() {
@@ -1065,7 +1191,7 @@ fn channel_picker(ui: &mut egui::Ui, history: &History, filter: &mut Filter) {
         });
 }
 
-fn entry_list(ui: &mut egui::Ui, history: &History, filter: &Filter) {
+fn entry_list(ui: &mut egui::Ui, history: &History, filter: &Filter, search: &str) {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64);
@@ -1075,7 +1201,7 @@ fn entry_list(ui: &mut egui::Ui, history: &History, filter: &Filter) {
         .auto_shrink([false, true])
         .max_height(ui.ctx().content_rect().height() * 0.6)
         .show(ui, |ui| {
-            for entry in history.select(filter) {
+            for entry in history.search(filter, search) {
                 any = true;
                 ui.horizontal_wrapped(|ui| {
                     ui.strong(&entry.author);
@@ -1100,7 +1226,11 @@ fn entry_list(ui: &mut egui::Ui, history: &History, filter: &Filter) {
                 ui.separator();
             }
             if !any {
-                ui.weak("Nothing deleted or edited here since the proxy started.");
+                ui.weak(if history.select(filter).next().is_some() {
+                    "No message matches."
+                } else {
+                    "Nothing deleted or edited here since the proxy started."
+                });
             }
         });
 }
@@ -1116,7 +1246,7 @@ fn text_or_empty(text: &str) -> &str {
 
 fn plugin_list(ui: &mut egui::Ui, switches: &mut Switches) {
     SEARCH.with_borrow_mut(|search| {
-        search_box(ui, search);
+        search_box(ui, search, "ferrocord-search", "Search plugins");
         ui.add_space(4.0);
         plugin_switches(ui, switches, search);
     });
@@ -1148,6 +1278,7 @@ fn plugin_list(ui: &mut egui::Ui, switches: &mut Switches) {
     {
         switches.error = Some(e);
     }
+    quiet_hours(ui, &mut switches.settings);
     ui.add_space(4.0);
     ui.separator();
     ui.small("Changes reach the running proxy within two seconds.");
@@ -1159,20 +1290,243 @@ fn plugin_list(ui: &mut egui::Ui, switches: &mut Switches) {
         .on_hover_text("Ferrocord's config file");
 }
 
-/// Narrows the plugin list as you type. While it has the keyboard, the app
+/// When Ferrocord shows no notifications.
+fn quiet_hours(ui: &mut egui::Ui, settings: &mut Settings) {
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut settings.quiet, "Quiet hours")
+            .on_hover_text(
+                "no notifications from Ferrocord between these times, by this PC's clock; \
+             logs and highlights carry on",
+            );
+        if !settings.quiet {
+            return;
+        }
+        let time = ferrocord_core::parse_time;
+        let same = time(&settings.quiet_from) == time(&settings.quiet_to);
+        for (text, id, joined) in [
+            (&mut settings.quiet_from, "ferrocord-quiet-from", ""),
+            (&mut settings.quiet_to, "ferrocord-quiet-to", "to"),
+        ] {
+            if !joined.is_empty() {
+                ui.label(joined);
+            }
+            let valid = !same && time(text).is_some();
+            setting_field(ui, text, id, "22:00", 52.0, valid)
+                .on_hover_text("24-hour time, such as 22:00. Two different times.");
+        }
+    });
+}
+
+/// A text field for one of the settings, red while what's in it can't be used.
+/// What's typed is saved once no such field has the keyboard.
+fn setting_field(
+    ui: &mut egui::Ui,
+    text: &mut String,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    hint: &str,
+    width: f32,
+    valid: bool,
+) -> egui::Response {
+    let mut field = egui::TextEdit::singleline(text)
+        .id_salt(id)
+        .hint_text(hint)
+        .desired_width(width);
+    if !valid {
+        field = field.text_color(RED);
+    }
+    let response = ui.add(field);
+    if response.has_focus() {
+        EDITING.set(Some(ui.ctx().clone()));
+    }
+    response
+}
+
+/// A row laid out from the right: first a button, then a field in all the
+/// room that leaves. A field any wider would widen the window every frame.
+fn field_and_button(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    let layout = egui::Layout::right_to_left(egui::Align::Center);
+    ui.horizontal(|ui| ui.with_layout(layout, add));
+}
+
+/// Whether Enter was just pressed in a text field.
+fn entered(ui: &egui::Ui, field: &egui::Response) -> bool {
+    field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter))
+}
+
+/// The plugins with settings in the menu.
+const WITH_SETTINGS: &[&str] = &["TextReplace", "KeywordLogger", "CustomIdle"];
+
+/// A plugin's settings, under its switch.
+fn plugin_settings(ui: &mut egui::Ui, name: &str, settings: &mut Settings) {
+    match name {
+        "TextReplace" => replace_rules(ui, &mut settings.rules),
+        "KeywordLogger" => keywords(ui, &mut settings.keywords),
+        "CustomIdle" => {
+            ui.horizontal(|ui| {
+                ui.label("Idle after");
+                let valid = config::idle_minutes(&settings.idle_timeout).is_some();
+                setting_field(
+                    ui,
+                    &mut settings.idle_timeout,
+                    "ferrocord-idle",
+                    "10",
+                    40.0,
+                    valid,
+                );
+                ui.label("minutes (0 for never)");
+            });
+            ui.checkbox(&mut settings.remain_in_idle, "Ask before going back online");
+        }
+        _ => {}
+    }
+}
+
+/// The words KeywordLogger looks for, and a field to add one.
+fn keywords(ui: &mut egui::Ui, keywords: &mut Vec<String>) {
+    let mut remove = None;
+    ui.horizontal_wrapped(|ui| {
+        for (i, word) in keywords.iter().enumerate() {
+            let button = ui.small_button(format!("{word} ×"));
+            if button.on_hover_text("Remove this keyword").clicked() {
+                remove = Some(i);
+            }
+        }
+    });
+    if let Some(i) = remove {
+        keywords.remove(i);
+    }
+    NEW_KEYWORD.with_borrow_mut(|new| {
+        field_and_button(ui, |ui| {
+            let some = !new.trim().is_empty();
+            let add = ui.add_enabled(some, egui::Button::new("Add")).clicked();
+            let field = ui.add(
+                egui::TextEdit::singleline(new)
+                    .id_salt("ferrocord-new-keyword")
+                    .hint_text("New keyword")
+                    .desired_width(ui.available_width()),
+            );
+            if some && (add || entered(ui, &field)) {
+                keywords.push(std::mem::take(new));
+                field.request_focus();
+            }
+        });
+    });
+}
+
+/// TextReplace's rules in the order they apply, and fields to add one. A new
+/// one has to be added by hand: half a rule would change what you send.
+fn replace_rules(ui: &mut egui::Ui, rules: &mut Vec<(String, String)>) {
+    // Two fields and a button beside each other.
+    let width = ((ui.available_width() - 76.0) / 2.0).max(40.0);
+    let mut remove = None;
+    let removed = RULES_REMOVED.get();
+    for (i, (find, replace)) in rules.iter_mut().enumerate() {
+        ui.horizontal(|ui| {
+            setting_field(
+                ui,
+                find,
+                ("ferrocord-find", i, removed),
+                "Find",
+                width,
+                true,
+            );
+            // The other font has no arrow.
+            ui.monospace("→");
+            let id = ("ferrocord-replace", i, removed);
+            setting_field(ui, replace, id, "(nothing)", width, true);
+            if ui.small_button("×").on_hover_text("Remove").clicked() {
+                remove = Some(i);
+            }
+        });
+    }
+    if let Some(i) = remove {
+        rules.remove(i);
+        RULES_REMOVED.set(removed + 1);
+    }
+    NEW_RULE.with_borrow_mut(|new| {
+        ui.horizontal(|ui| {
+            let mut add = |text: &mut String, id: &str, hint: &str| {
+                ui.add(
+                    egui::TextEdit::singleline(text)
+                        .id_salt(id)
+                        .hint_text(hint)
+                        .desired_width(width),
+                )
+            };
+            let find = add(&mut new.0, "ferrocord-new-find", "Find");
+            let replace = add(&mut new.1, "ferrocord-new-replace", "Replace with");
+            let some = !new.0.is_empty();
+            let add = ui.add_enabled(some, egui::Button::new("Add")).clicked();
+            if some && (add || entered(ui, &replace)) {
+                rules.push(std::mem::take(new));
+                find.request_focus();
+            }
+        });
+    });
+}
+
+/// The switches the server you're in can have of its own.
+fn server_switches(ui: &mut egui::Ui, switches: &mut Switches) {
+    let Some((server, name)) = current_server() else {
+        let connected = crate::link::with(|_, connected| connected).unwrap_or(false);
+        ui.label(if connected {
+            "Open a channel in a server to choose what's different there."
+        } else {
+            "Not connected to the Ferrocord proxy."
+        });
+        return;
+    };
+    ui.add(
+        egui::Label::new(egui::RichText::new(name.as_deref().unwrap_or("This server")).strong())
+            .truncate(),
+    );
+    ui.small("Only for this server. Default follows the Plugins page.");
+    ui.add_space(4.0);
+    egui::Grid::new("ferrocord-server").show(ui, |ui| {
+        for &plugin in ferrocord_core::PER_SERVER {
+            let description = ferrocord_core::CATALOG
+                .iter()
+                .flat_map(|category| category.plugins)
+                .find(|(name, _)| *name == plugin)
+                .map_or("", |(_, description)| description);
+            ui.label(plugin).on_hover_text(description);
+            let before = switches.own(plugin, &server);
+            let mut own = before;
+            let default = match switches.enabled(plugin) {
+                true => "Default (on)",
+                false => "Default (off)",
+            };
+            ui.selectable_value(&mut own, None, default);
+            ui.selectable_value(&mut own, Some(true), "On");
+            ui.selectable_value(&mut own, Some(false), "Off");
+            ui.end_row();
+            if own != before {
+                switches.set_in(plugin, &server, own);
+            }
+        }
+    });
+    ui.add_space(4.0);
+    ui.separator();
+    ui.small("Changes reach the running proxy within two seconds.");
+    if let Some(error) = &switches.error {
+        ui.colored_label(RED, error);
+    }
+}
+
+/// Narrows a list as you type. While it has the keyboard, the app
 /// gets no key presses (see `input::typed`); Escape or a click elsewhere
 /// gives it back.
-fn search_box(ui: &mut egui::Ui, search: &mut String) {
-    ui.horizontal(|ui| {
-        let clear = !search.is_empty();
-        let room = if clear { 28.0 } else { 0.0 };
+fn search_box(ui: &mut egui::Ui, search: &mut String, id: &'static str, hint: &str) {
+    field_and_button(ui, |ui| {
+        let clear =
+            !search.is_empty() && ui.button("×").on_hover_text("Clear the search").clicked();
         let field = ui.add(
             egui::TextEdit::singleline(search)
-                .id(egui::Id::unique("ferrocord-search"))
-                .hint_text("Search plugins")
-                .desired_width(ui.available_width() - room),
+                .id(egui::Id::unique(id))
+                .hint_text(hint)
+                .desired_width(ui.available_width()),
         );
-        if clear && ui.button("×").on_hover_text("Clear the search").clicked() {
+        if clear {
             search.clear();
             field.request_focus();
         }
@@ -1181,7 +1535,7 @@ fn search_box(ui: &mut egui::Ui, search: &mut String) {
 
 /// Room for the rest of the menu around the plugin list, in points, with a
 /// newer version and an error showing.
-const AROUND_LIST: f32 = 420.0;
+const AROUND_LIST: f32 = 444.0;
 
 /// The plugins `search` finds, under their categories.
 fn plugin_switches(ui: &mut egui::Ui, switches: &mut Switches, search: &str) {
@@ -1204,9 +1558,22 @@ fn plugin_switches(ui: &mut egui::Ui, switches: &mut Switches, search: &str) {
                 ui.strong(category.name);
                 for (name, description) in found {
                     let mut on = switches.enabled(name);
-                    let response = ui.checkbox(&mut on, name).on_hover_text(description);
-                    if response.changed() {
-                        switches.set(name, on);
+                    let open = SETTINGS_OF.get() == Some(name);
+                    ui.horizontal(|ui| {
+                        let response = ui.checkbox(&mut on, name).on_hover_text(description);
+                        if response.changed() {
+                            switches.set(name, on);
+                        }
+                        if WITH_SETTINGS.contains(&name)
+                            && ui.selectable_label(open, "Settings").clicked()
+                        {
+                            SETTINGS_OF.set((!open).then_some(name));
+                        }
+                    });
+                    if open {
+                        ui.indent(name, |ui| {
+                            plugin_settings(ui, name, &mut switches.settings);
+                        });
                     }
                 }
             }
@@ -1474,16 +1841,25 @@ fn pencil_icon(painter: &egui::Painter, button: Rect, color: Color32) {
 }
 
 /// Inside the message box: shows whether SilentTyping hides that you're
-/// typing, and switches it. The proxy reads the switch from its config
+/// typing, and switches it: for the server you're in if that has a switch of
+/// its own, else everywhere. The proxy reads the switch from its config
 /// within a couple of seconds.
 fn typing_button(ctx: &Context, rect: Rect) {
-    let Some(silent) = with_switches(|s| s.map(|s| s.enabled("SilentTyping"))) else {
+    const NAME: &str = "SilentTyping";
+    let server = current_server().map(|(id, _)| id);
+    let Some((silent, own)) = with_switches(|s| {
+        s.map(|s| {
+            let own = server.as_deref().filter(|id| s.own(NAME, id).is_some());
+            (s.enabled_in(NAME, server.as_deref()), own)
+        })
+    }) else {
         return;
     };
+    let place = if own.is_some() { " in this server" } else { "" };
     let hover = if silent {
-        "SilentTyping is on: others don't see you typing. Click to show it."
+        format!("SilentTyping is on{place}: others don't see you typing. Click to show it.")
     } else {
-        "SilentTyping is off: others see you typing. Click to hide it."
+        format!("SilentTyping is off{place}: others see you typing. Click to hide it.")
     };
     egui::Area::new(egui::Id::unique("ferrocord-silent-typing"))
         .fixed_pos(rect.min)
@@ -1495,10 +1871,10 @@ fn typing_button(ctx: &Context, rect: Rect) {
             let color = if lit { ICON_HOVER } else { ICON };
             typing_icon(&painter, response.rect, color, silent);
             if response.on_hover_text(hover).clicked() {
-                with_switches(|s| {
-                    if let Some(s) = s {
-                        s.set("SilentTyping", !silent);
-                    }
+                with_switches(|s| match (s, own) {
+                    (Some(s), Some(server)) => s.set_in(NAME, server, Some(!silent)),
+                    (Some(s), None) => s.set(NAME, !silent),
+                    (None, _) => {}
                 });
             }
         });
@@ -1552,7 +1928,9 @@ mod tests {
         };
         let mut output = gui.ctx.run_pass(input, |ctx| {
             if shown {
-                egui::Area::new(egui::Id::unique("test")).show(ctx, |ui| search_box(ui, search));
+                egui::Area::new(egui::Id::unique("test")).show(ctx, |ui| {
+                    search_box(ui, search, "ferrocord-search", "Search");
+                });
             }
         });
         output.textures_delta.clear();
@@ -1610,6 +1988,143 @@ mod tests {
         }
         assert!(shown.contains("Update available: 0.5.0"), "{shown}");
         assert!(shown.contains("ferrocord update` in a terminal in /opt/ferrocord"));
+    }
+
+    /// One pass over the menu, or over nothing.
+    fn menu_pass(gui: &Gui, events: Vec<Event>) {
+        let input = RawInput {
+            events,
+            focused: true,
+            ..RawInput::default()
+        };
+        let mut output = gui.ctx.run_pass(input, menu);
+        output.textures_delta.clear();
+    }
+
+    #[test]
+    fn a_setting_is_saved_once_nobody_is_typing_in_it() {
+        let name = format!("ferrocord-ui-menu-{}.toml", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        std::fs::write(&path, "[CustomIdle]\nidle_timeout = 5\n").unwrap();
+        SWITCHES.set(Some(Some(Switches::load(path.clone()))));
+        let saved = || {
+            let doc = config::read(&path).unwrap();
+            doc["CustomIdle"]["idle_timeout"].as_integer()
+        };
+        let edit = |text: &str| {
+            let mut field = None;
+            let gui = Gui::new();
+            // Drawn twice: focused in the first pass, typed into in the second.
+            for events in [vec![], vec![Event::Text(text.to_owned())]] {
+                let input = RawInput {
+                    events,
+                    focused: true,
+                    ..RawInput::default()
+                };
+                let mut output = gui.ctx.run_pass(input, |ctx| {
+                    egui::Area::new(egui::Id::unique("test")).show(ctx, |ui| {
+                        with_switches(|s| {
+                            let text = &mut s.unwrap().settings.idle_timeout;
+                            let response = setting_field(ui, text, "idle", "", 40.0, true);
+                            if field.is_none() {
+                                response.request_focus();
+                                field = Some(response.id);
+                            }
+                        })
+                    });
+                });
+                output.textures_delta.clear();
+            }
+            assert!(gui.typing());
+            gui
+        };
+        let gui = edit("7");
+        // Another window runs meanwhile.
+        menu_pass(&Gui::new(), Vec::new());
+        assert_eq!(saved(), Some(5));
+        gui.stop_typing();
+        let typed = saved().unwrap();
+        assert!(typed == 57 || typed == 75, "{typed}");
+        // The menu closes, so the field is gone.
+        let gui = edit("1");
+        assert_eq!(saved(), Some(typed));
+        gui.take_over(); // the same window
+        assert_eq!(saved(), Some(typed));
+        menu_pass(&gui, Vec::new());
+        assert_ne!(saved(), Some(typed));
+        // The window closes.
+        let typed = saved();
+        drop(edit("2"));
+        menu_pass(&Gui::new(), Vec::new());
+        assert_ne!(saved(), typed);
+        // A press in another window.
+        let typed = saved();
+        let gui = edit("3");
+        Gui::new().take_over();
+        assert_ne!(saved(), typed);
+        assert!(!gui.typing());
+        SWITCHES.set(None);
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn enter_adds_a_rule_but_leaving_the_field_does_not() {
+        let gui = Gui::new();
+        let mut rules = Vec::new();
+        let mut run = |events: Vec<Event>| {
+            let input = RawInput {
+                events,
+                focused: true,
+                ..RawInput::default()
+            };
+            let mut output = gui.ctx.run_pass(input, |ctx| {
+                egui::Area::new(egui::Id::unique("test"))
+                    .show(ctx, |ui| replace_rules(ui, &mut rules));
+            });
+            output.textures_delta.clear();
+            rules.clone()
+        };
+        let key = |key: egui::Key| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        run(Vec::new());
+        // Tab goes to the first field, then the second.
+        run(vec![key(egui::Key::Tab)]);
+        run(Vec::new());
+        run(vec![Event::Text("teh".to_owned())]);
+        gui.stop_typing();
+        assert!(run(Vec::new()).is_empty());
+        assert_eq!(NEW_RULE.with_borrow(|new| new.0.clone()), "teh");
+        NEW_RULE.with_borrow_mut(|new| new.0.clear());
+        run(vec![key(egui::Key::Tab)]);
+        run(Vec::new());
+        run(vec![Event::Text("teh".to_owned())]);
+        run(vec![key(egui::Key::Tab)]);
+        run(Vec::new());
+        run(vec![Event::Paste("the".to_owned())]);
+        // Tab goes on to Add, which keeps the keyboard for Enter.
+        run(vec![key(egui::Key::Tab)]);
+        run(Vec::new());
+        assert!(!gui.ctx.text_edit_focused() && gui.typing());
+        let rules = run(vec![key(egui::Key::Enter)]);
+        assert_eq!(rules, [("teh".to_owned(), "the".to_owned())]);
+        gui.stop_typing();
+        assert!(!gui.typing());
+        NEW_RULE.take();
+    }
+
+    #[test]
+    fn a_paste_is_cut_and_loses_its_last_line_break() {
+        assert_eq!(pasteable("teh\r\n"), "teh");
+        assert_eq!(pasteable(" a\nb "), " a\nb ");
+        assert_eq!(
+            pasteable(&"é".repeat(PASTE_MOST + 1)).chars().count(),
+            PASTE_MOST
+        );
     }
 
     /// Or the app would never get its keyboard back.
