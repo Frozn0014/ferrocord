@@ -678,7 +678,8 @@ mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    const FILES: [&str; 3] = ["a", "b", "c"];
+    // Windows adds an extension of its own to a program or library without one.
+    const FILES: [&str; 3] = ["a.exe", "b.dll", "c"];
 
     /// A folder with `FILES` installed and new ones unpacked beside them.
     struct Scene(Folder);
@@ -801,7 +802,7 @@ mod tests {
         let scene = Scene::new("clean");
         scene.0.swap(&FILES).unwrap();
         scene.0.clean_up();
-        assert!(scene.0.old_files().join("a").exists());
+        assert!(scene.0.old_files().join("a.exe").exists());
         std::fs::write(scene.0.done(), "").unwrap();
         scene.0.clean_up();
         assert!(!scene.0.work().exists());
@@ -869,7 +870,7 @@ mod tests {
         use windows_sys::Win32::System::LibraryLoader::LoadLibraryW;
 
         let scene = Scene::new("in-use");
-        let (exe, dll) = (scene.0.0.join("a"), scene.0.0.join("b"));
+        let (exe, dll) = (scene.0.0.join("a.exe"), scene.0.0.join("b.dll"));
         let system = Path::new(&std::env::var_os("SystemRoot").unwrap()).join("System32");
         std::fs::copy(system.join("PING.EXE"), &exe).unwrap();
         std::fs::copy(system.join("version.dll"), &dll).unwrap();
