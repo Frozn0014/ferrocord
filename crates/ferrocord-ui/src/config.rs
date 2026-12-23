@@ -124,6 +124,9 @@ pub struct Features {
     /// `[CopyEmojiMarkdown] copy_unicode`: standard emojis too.
     pub copy_unicode: bool,
     pub gif_paste: bool,
+    /// `[update] check`: the proxy looks for a new version once a day. Off
+    /// unless the file says otherwise.
+    pub check_updates: bool,
 }
 
 /// The overlay's own switches: `[ui]` key, label and description, in menu
@@ -173,6 +176,7 @@ impl Features {
             copy_emoji: plugin("CopyEmojiMarkdown"),
             copy_unicode: on("CopyEmojiMarkdown", "copy_unicode"),
             gif_paste: plugin("GifPaste"),
+            check_updates: said("update", "check").and_then(toml::Value::as_bool) == Some(true),
         }
     }
 
@@ -236,9 +240,18 @@ pub fn features() -> Features {
 
 /// Turns one of the overlay's own switches on or off: `[ui] key = on`.
 pub fn set_ui_switch(key: &str, on: bool) -> Result<(), String> {
+    set_switch("ui", key, on)
+}
+
+/// Turns the proxy's daily check for a new version on or off.
+pub fn set_check_updates(on: bool) -> Result<(), String> {
+    set_switch("update", "check", on)
+}
+
+fn set_switch(section: &str, key: &str, on: bool) -> Result<(), String> {
     let path = default_path().ok_or("couldn't find Ferrocord's config folder")?;
     update(&path, |doc| {
-        table(doc, "ui").insert(key.to_owned(), on.into());
+        table(doc, section).insert(key.to_owned(), on.into());
     })?;
     forget_features();
     Ok(())
@@ -372,6 +385,7 @@ mod tests {
                 copy_emoji: true,
                 copy_unicode: true,
                 gif_paste: true,
+                check_updates: false,
             }
         );
         let doc: toml::Table = toml::from_str(

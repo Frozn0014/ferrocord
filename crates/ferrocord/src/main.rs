@@ -14,6 +14,7 @@ mod picker;
 mod plugins;
 mod setup;
 mod trust;
+mod update;
 
 use std::sync::Arc;
 
@@ -172,8 +173,14 @@ async fn main() -> anyhow::Result<()> {
             }
             cmd_untrust()
         }
+        Some("update") => update::run().await,
         Some("trust") => cmd_trust(),
         Some("untrust") => cmd_untrust(),
+        Some("version" | "-V" | "--version") => {
+            // `ferrocord update` reads this from the version it's about to install.
+            println!("ferrocord {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
         Some("help" | "-h" | "--help") => {
             print_usage();
             Ok(())
@@ -244,8 +251,10 @@ fn print_usage() {
          ferrocord install         pick apps and plugins, then route Discord through\n  \
          \x20                      Ferrocord whenever you open it\n  \
          ferrocord uninstall       undo `install`\n  \
+         ferrocord update          replace this copy with the newest release\n  \
          ferrocord trust           install the local CA into your trust store\n  \
-         ferrocord untrust         remove the local CA from your trust store"
+         ferrocord untrust         remove the local CA from your trust store\n  \
+         ferrocord --version       print the version"
     );
 }
 
@@ -311,6 +320,7 @@ async fn run_proxy(launch: Option<std::process::Command>) -> anyhow::Result<()> 
     // startup, so changing it needs a restart (plugin on/off is still live).
     let revive = cfg.read().enabled("ReviveDeleted");
     config::watch(cfg_path, cfg.clone());
+    tokio::spawn(update::watch(cfg.clone()));
 
     let plugins = plugins::all(&ca_dir, revive, cfg.clone())?;
     tracing::info!(
@@ -334,7 +344,10 @@ async fn run_proxy(launch: Option<std::process::Command>) -> anyhow::Result<()> 
     #[cfg(any(windows, target_os = "linux"))]
     tokio::spawn(link::pipe::serve(link::client()));
 
-    tracing::info!("ferrocord listening on {LISTEN} (Ctrl+C to stop)");
+    tracing::info!(
+        "ferrocord {} listening on {LISTEN} (Ctrl+C to stop)",
+        env!("CARGO_PKG_VERSION")
+    );
 
     if let Some(cmd) = launch {
         start_client(cmd)?;

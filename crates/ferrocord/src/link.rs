@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use ferrocord_core::link::{
-    Change, Channel, EmojiQuery, Ghost, GuildStats, KeywordHit, Logged, ToUi,
+    Change, Channel, EmojiQuery, Ghost, GuildStats, KeywordHit, Logged, ToUi, Update,
 };
 use parking_lot::Mutex;
 use serde_json::Value;
@@ -70,6 +70,8 @@ struct Inner {
     idle: bool,
     /// Custom emojis by id: name, and whether it's animated.
     emojis: HashMap<String, (String, bool)>,
+    /// A newer Ferrocord, if the daily check found one.
+    update: Option<Update>,
 }
 
 /// What the proxy knows of a guild's members.
@@ -392,6 +394,15 @@ impl ClientState {
         let _ = self.updates.send(ToUi::Logged { entry });
     }
 
+    /// The newer Ferrocord the daily check found, if any.
+    pub fn set_update(&self, update: Option<Update>) {
+        let mut inner = self.inner.lock();
+        if inner.update != update {
+            inner.update.clone_from(&update);
+            let _ = self.updates.send(ToUi::Update { update });
+        }
+    }
+
     /// Everything held now, and the updates that follow it, with nothing lost
     /// between the two.
     #[cfg_attr(target_os = "macos", allow(dead_code))] // no overlay there
@@ -438,6 +449,7 @@ impl Inner {
             call: self.call.as_ref().map(|(_, since)| *since),
             nitro: self.nitro,
             idle: self.idle,
+            update: self.update.clone(),
         }
     }
 

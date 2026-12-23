@@ -31,9 +31,9 @@
 use anyhow::{Result, bail};
 
 #[cfg(target_os = "linux")]
-pub use crate::linux::{check_pac, install, installed, reapply, uninstall};
+pub use crate::linux::{check_pac, install, installed, reapply, restart, uninstall};
 #[cfg(target_os = "macos")]
-pub use crate::macos::{check_pac, install, installed, reapply, uninstall};
+pub use crate::macos::{check_pac, install, installed, reapply, restart, uninstall};
 
 /// Our login entry's name in the Run key.
 const RUN_NAME: &str = "Ferrocord";
@@ -42,8 +42,6 @@ const RUN_NAME: &str = "Ferrocord";
 /// Ferrocord, restore any other channel's shortcuts, and (re)start the proxy.
 #[cfg(windows)]
 pub fn install(channels: &[String]) -> Result<()> {
-    use anyhow::Context;
-
     let stub = stub_path()?;
     if stub.components().any(|c| c.as_os_str() == "target") {
         tracing::warn!(
@@ -60,9 +58,20 @@ pub fn install(channels: &[String]) -> Result<()> {
     let (wrapped, restored) = sync(Some(&stub), channels)?;
     tracing::info!("routed {wrapped} Discord shortcut(s) / startup entries, restored {restored}");
     // Restart the proxy so it runs this build and reads ReviveDeleted afresh.
+    restart(&stub)?;
+    // Last: once Windows routes Discord to us, Phoenix is offline without the
+    // proxy, so a failure above must not leave this set.
+    set_value(INTERNET_KEY, "AutoConfigURL", &pac_url())
+}
+
+/// Stop the running proxy, start one with `stub` and wait until it answers.
+#[cfg(windows)]
+pub fn restart(stub: &std::path::Path) -> Result<()> {
+    use anyhow::Context;
+
     stop_running();
     std::thread::sleep(std::time::Duration::from_millis(300));
-    std::process::Command::new(&stub)
+    std::process::Command::new(stub)
         .arg("background")
         .spawn()
         .context("starting the background proxy")?;
@@ -76,9 +85,7 @@ pub fn install(channels: &[String]) -> Result<()> {
                 .display()
         );
     }
-    // Last: once Windows routes Discord to us, Phoenix is offline without the
-    // proxy, so a failure above must not leave this set.
-    set_value(INTERNET_KEY, "AutoConfigURL", &pac_url())
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -151,6 +158,11 @@ pub fn installed() -> Vec<&'static str> {
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub fn install(_channels: &[String]) -> Result<()> {
     bail!("`ferrocord install` isn't supported on this system yet; use `ferrocord launch -- <cmd>`")
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+pub fn restart(_stub: &std::path::Path) -> Result<()> {
+    bail!("restarting the proxy isn't supported on this system yet")
 }
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]

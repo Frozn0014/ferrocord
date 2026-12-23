@@ -35,3 +35,7 @@ jobs:
       - run: cargo build --release --locked -p ferrocord
       - if: runner.os != 'macOS'
         run: cargo build --release --locked -p ferrocord-ui
+      # `shell`: plain `bash` on Windows can be WSL's.
+      - name: Update an installed copy
+        shell: bash
+        run: bash scripts/test-update.sh

@@ -46,7 +46,7 @@ All Discord traffic goes through the proxy, so a crash takes Discord offline.
 - **Never slice strings by byte index** on user text. Multi-byte characters will panic. Use `char_indices`, `split` and similar methods.
 - **Use `parking_lot` locks**, which don't poison if a thread panics while holding one.
 - **Never log tokens, `Authorization` headers or message content** to the console. Files that hold message content go through `JsonlLog`, which keeps them private.
-- **No network calls to third parties.** Plugins work on traffic that is already passing through and must not send your data anywhere else.
+- **No network calls to third parties.** Plugins work on traffic that is already passing through and must not send your data anywhere else. The one exception is `update.rs`, which asks GitHub for new versions if you allowed it.
 
 ## Writing a plugin
 

@@ -19,6 +19,8 @@ hyper = { version = "1.13.1", features = ["server", "client", "http1"] }
 hyper-util = { version = "0.1.22", features = ["tokio"] }
 inquire = "0.9.5"
 parking_lot = "0.13.0"
+# SHA-256 for `ferrocord update`; the version rustls uses.
+ring = "0.17.14"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tokio = { version = "1.54.1", features = ["full"] }

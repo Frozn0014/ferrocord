@@ -13,7 +13,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use egui::epaint::{ClippedPrimitive, ImageData, TextureId};
 use egui::{Color32, Context, CursorIcon, Event, Pos2, RawInput, Rect, Vec2, ViewportId};
-use ferrocord_core::link::Change;
+use ferrocord_core::link::{Change, Update};
 
 use crate::config::{self, Switches};
 use crate::dock::Dock;
@@ -374,6 +374,10 @@ fn panel_window(ctx: &Context, panel: &Panel, add: impl FnOnce(&mut egui::Ui)) {
 /// The menu: turn the proxy's plugins on and off, and recolour the app.
 fn menu(ctx: &Context) {
     panel_window(ctx, &MENU, |ui| {
+        let update = crate::link::with(|history, _| history.update.clone()).flatten();
+        if let Some(update) = update.filter(|_| config::features().check_updates) {
+            update_notice(ui, &update);
+        }
         let mut tab = TAB.get();
         ui.horizontal(|ui| {
             ui.selectable_value(&mut tab, Tab::Plugins, "Plugins");
@@ -391,6 +395,21 @@ fn menu(ctx: &Context) {
             Tab::Theme => theme_editor(ui),
         }
     });
+}
+
+/// Says that a newer Ferrocord is out, and how to get it.
+fn update_notice(ui: &mut egui::Ui, update: &Update) {
+    ui.colored_label(ONLINE, format!("Update available: {}", update.version));
+    ui.small(format!(
+        "Run `{} update` in a terminal in {}",
+        if cfg!(windows) {
+            r".\ferrocord"
+        } else {
+            "./ferrocord"
+        },
+        update.folder
+    ));
+    ui.separator();
 }
 
 /// Deleted and edited messages, in a window of their own.
@@ -1120,6 +1139,17 @@ fn plugin_list(ui: &mut egui::Ui, switches: &mut Switches) {
     ui.small("Deleted-message, edit-history and keyword marks follow their plugins.");
     ui.add_space(4.0);
     ui.separator();
+    let mut check = features.check_updates;
+    if ui
+        .checkbox(&mut check, "Check for updates")
+        .on_hover_text("asks GitHub once a day for a new version, and says so in this menu")
+        .changed()
+        && let Err(e) = config::set_check_updates(check)
+    {
+        switches.error = Some(e);
+    }
+    ui.add_space(4.0);
+    ui.separator();
     ui.small("Changes reach the running proxy within two seconds.");
     ui.small("ReviveDeleted applies after the proxy restarts.");
     if let Some(error) = &switches.error {
@@ -1543,6 +1573,38 @@ mod tests {
         assert!(!gui.typing());
         pass(&gui, &mut search, true, vec![Event::Text("x".to_owned())]);
         assert_eq!(search, "tele");
+    }
+
+    #[test]
+    fn a_newer_version_is_named_with_the_folder_to_update_it_in() {
+        fn text(shape: &egui::Shape, all: &mut String) {
+            match shape {
+                egui::Shape::Text(t) => all.push_str(t.galley.text()),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| text(s, all)),
+                _ => {}
+            }
+        }
+        let gui = Gui::new();
+        let update = Update {
+            version: "0.5.0".to_owned(),
+            folder: "/opt/ferrocord".to_owned(),
+        };
+        let mut shown = String::new();
+        // Areas are laid out on their first pass and drawn from the second.
+        for _ in 0..2 {
+            let mut output = gui.ctx.run_pass(RawInput::default(), |ctx| {
+                egui::Area::new(egui::Id::unique("test"))
+                    .show(ctx, |ui| update_notice(ui, &update));
+            });
+            output.textures_delta.clear();
+            shown.clear();
+            output
+                .shapes
+                .iter()
+                .for_each(|s| text(&s.shape, &mut shown));
+        }
+        assert!(shown.contains("Update available: 0.5.0"), "{shown}");
+        assert!(shown.contains("ferrocord update` in a terminal in /opt/ferrocord"));
     }
 
     /// Or the app would never get its keyboard back.

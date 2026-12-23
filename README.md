@@ -6,7 +6,7 @@
 ![A deleted message turning red, the edit history window and the Ferrocord plugin menu](docs/demo.gif)
 -->
 
-**[Download Ferrocord](https://github.com/Frozn0014/ferrocord/releases)** · [Plugins](#plugins) · [What it changes on your PC](#what-it-changes-on-your-pc) · [Uninstall](#uninstall)
+**[Download Ferrocord](https://github.com/Frozn0014/ferrocord/releases)** · [Plugins](#plugins) · [What it changes on your PC](#what-it-changes-on-your-pc) · [Update](#update) · [Uninstall](#uninstall)
 
 ## Install
 
@@ -61,7 +61,7 @@ This installs the proxy and its plugins, without the UI overlay.
 
 ## What it changes on your PC
 
-Ferrocord decrypts Discord's traffic, so you should know exactly what you're installing. `ferrocord install` asks which Discord apps to route through Ferrocord and which plugins to turn on. The plugin list is grouped by category; type to search it. Then it:
+Ferrocord decrypts Discord's traffic, so you should know exactly what you're installing. `ferrocord install` asks which Discord apps to route through Ferrocord, which plugins to turn on and whether to check for new versions. The plugin list is grouped by category; type to search it. Then it:
 
 - creates a local CA and adds it to your user certificate store (you'll see a Windows prompt to confirm),
 - points Windows' proxy auto-config (PAC) at Ferrocord, so only Discord domains go to the proxy,
@@ -71,9 +71,23 @@ Ferrocord decrypts Discord's traffic, so you should know exactly what you're ins
 **What limits it:**
 
 - The CA is created on your PC and name-constrained to Discord's domains, so it can't be used to sign certificates for any other site.
-- Ferrocord has no telemetry or update checks. See [Privacy](#privacy).
+- Ferrocord has no telemetry. It checks for new versions only if you say yes to that in setup. See [Privacy](#privacy).
 - The UI overlay is on by default: when you open Discord Phoenix, Ferrocord loads `ferrocord_ui.dll` (`libferrocord_ui.so` on Linux) into its process. To use only the proxy, [turn the overlay off](#ui-overlay).
 - [`ferrocord uninstall`](#uninstall) reverses all of the steps above.
+
+## Update
+
+```powershell
+ferrocord update
+```
+
+This downloads the newest release for your system from GitHub, checks it against the SHA-256 GitHub lists, replaces Ferrocord's files and restarts the proxy. If anything goes wrong, the old version stays or is put back. Discord loses its connection for a moment. Afterwards, fully quit Discord and open it again to load the new overlay.
+
+Setup asks whether to check for a new version once a day. If there is one, the [Ferrocord menu](#ui-overlay) says so, or a notification does if you don't use the overlay. Nothing is downloaded until you run `ferrocord update`. If you installed Ferrocord before it had this question, the check is off. You can switch it in the Ferrocord menu, by running `ferrocord install` again, or with `check` under `[update]` in the [config](#configuration).
+
+- The SHA-256 comes from GitHub, like the download. It catches a damaged download, but not a release published by someone who took over the GitHub account.
+- v0.4.0 and older don't have this command. Quit Discord, run `ferrocord uninstall`, replace the files with the new version's and run `ferrocord install`. Your settings are kept.
+- A copy installed with `cargo install` is updated with `cargo install`; `ferrocord update` shows the command.
 
 ## Uninstall
 
@@ -136,6 +150,9 @@ channels = ["canary"]
 [ui]
 # On by default. Set to false to start Discord without the overlay.
 enabled = true
+
+[update]
+check = true            # ask GitHub for a new version once a day; off if not set
 ```
 
 ### UI overlay
@@ -146,7 +163,7 @@ Discord still updates itself with the overlay on: Phoenix downloads updates whil
 
 The overlay adds:
 
-- **Ferrocord menu** (the Ferrocord logo in the title bar): plugin switches grouped by category with a search box, overlay switches and themes. Ctrl+Shift+F12 also opens it. While you type in the search box, Discord doesn't get your key presses; Escape or a click in Discord gives them back.
+- **Ferrocord menu** (the Ferrocord logo in the title bar): plugin switches grouped by category with a search box, overlay switches, the switch for update checks and themes. It also tells you when an [update](#update) is available. Ctrl+Shift+F12 also opens it. While you type in the search box, Discord doesn't get your key presses; Escape or a click in Discord gives them back.
 - **Messages panel** (MessageLogger, channel header): deleted and edited messages for the open channel or all channels, plus a button that clears every deleted message kept on screen.
 - **Deleted messages** (ReviveDeleted): red text. A bin button next to the message toolbar and a "Clear deleted message" row in the right-click menu remove that message only.
 - **Edit history** (EditHistory): a pencil next to "(edited)" opens a scrollable window listing every known version.
@@ -182,6 +199,7 @@ Everything is in `%LOCALAPPDATA%\ferrocord\`:
 | `keywords.log` | Keyword matches (KeywordLogger) |
 | `relationships.log` | Removed friends and servers (RelationshipNotifier) |
 | `proxy.log`, `launch.log` | Proxy output, for troubleshooting |
+| `update.json` | When Ferrocord last checked for a new version, and what it found |
 
 Logs are JSON Lines. Files over 10 MB are rotated at startup, and one old copy is kept.
 
@@ -192,9 +210,11 @@ Logs are JSON Lines. Files over 10 MB are rotated at startup, and one old copy i
 | `ferrocord` | Run the proxy in this terminal (Ctrl+C to stop). Double-clicked from Explorer, it runs `install` instead. |
 | `ferrocord install` | Interactive setup (see above). Rerun to change your choices. |
 | `ferrocord uninstall` | Undo everything `install` did |
+| `ferrocord update` | Replace this copy with the newest release ([details](#update)) |
 | `ferrocord launch [stable\|canary\|ptb]` | Start the proxy and a Discord client |
 | `ferrocord launch -- <cmd>` | Start the proxy and any command pointed at it |
 | `ferrocord trust` / `untrust` | Add or remove the local CA in the Windows store |
+| `ferrocord --version` | Print the version |
 
 Set `$env:RUST_LOG="debug"` for more detailed logs.
 
@@ -238,7 +258,8 @@ Install does three things:
 
 If a work or school proxy script is already set, install stops without changing anything. `./ferrocord uninstall` undoes all three. Settings, logs and the CA files stay in `~/Library/Application Support/ferrocord/`.
 
-- There's no UI overlay on macOS.
+- After `./ferrocord update` you don't need the `xattr` step again: only files downloaded by a browser are blocked.
+- There's no UI overlay on macOS, so a notification tells you about new versions.
 - Clicking a notification doesn't open the message.
 
 ## Disclaimer
@@ -250,7 +271,7 @@ If a work or school proxy script is already set, install stops without changing 
 
 ## Privacy
 
-Ferrocord sends nothing anywhere. It has no telemetry or update checks, and nothing leaves your PC except Discord's own traffic. Message content is written only to the local log files above, and never to the console. Tokens and `Authorization` headers are never logged.
+Ferrocord has no telemetry. Nothing leaves your PC except Discord's own traffic and, if you allow it, a request to GitHub about once a day for the newest version number. That request says nothing about you or your settings, but like any website, GitHub sees your IP address. `ferrocord update` also contacts GitHub, when you run it. Message content is written only to the local log files above, and never to the console. Tokens and `Authorization` headers are never logged.
 
 ## License
 

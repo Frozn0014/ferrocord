@@ -57,9 +57,17 @@ pub fn install(channels: &[String]) -> Result<()> {
     ca_bundle()?;
     // Restart the proxy so it runs this build and reads ReviveDeleted afresh.
     // Before the entries change, so a failure here leaves Discord as it was.
+    restart(&stub)?;
+    let (wrapped, restored) = Dirs::from_env()?.sync(Some(&stub), channels)?;
+    tracing::info!("routed {wrapped} Discord desktop entries, restored {restored}");
+    Ok(())
+}
+
+/// Stop the running proxy, start one with `stub` and wait until it answers.
+pub fn restart(stub: &Path) -> Result<()> {
     stop_running();
     std::thread::sleep(std::time::Duration::from_millis(300));
-    Command::new(&stub)
+    Command::new(stub)
         .arg("background")
         .status()
         .context("starting the background proxy")?;
@@ -71,8 +79,6 @@ pub fn install(channels: &[String]) -> Result<()> {
             default_ca_dir()?.join("proxy.log").display()
         );
     }
-    let (wrapped, restored) = Dirs::from_env()?.sync(Some(&stub), channels)?;
-    tracing::info!("routed {wrapped} Discord desktop entries, restored {restored}");
     Ok(())
 }
 

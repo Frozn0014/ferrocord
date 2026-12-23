@@ -7,7 +7,7 @@
 
 use std::collections::VecDeque;
 
-use ferrocord_core::link::{Change, Channel, Ghost, GuildStats, KeywordHit, Logged, ToUi};
+use ferrocord_core::link::{Change, Channel, Ghost, GuildStats, KeywordHit, Logged, ToUi, Update};
 
 /// Keep at most this many, like the proxy.
 const CAP: usize = 1000;
@@ -30,6 +30,8 @@ pub struct History {
     pub nitro: bool,
     /// CustomIdle keeps you idle until you say otherwise.
     pub idle: bool,
+    /// A newer Ferrocord, if the daily check found one.
+    pub update: Option<Update>,
 }
 
 /// Which messages the panel lists.
@@ -53,6 +55,7 @@ impl History {
             call: None,
             nitro: false,
             idle: false,
+            update: None,
         }
     }
 
@@ -68,6 +71,7 @@ impl History {
                 call,
                 nitro,
                 idle,
+                update,
             } => {
                 self.entries = entries.into();
                 self.channel = channel;
@@ -77,6 +81,7 @@ impl History {
                 self.call = call;
                 self.nitro = nitro;
                 self.idle = idle;
+                self.update = update;
                 self.trim();
             }
             ToUi::Logged { entry } => {
@@ -99,6 +104,7 @@ impl History {
             ToUi::Call { since } => self.call = since,
             ToUi::Account { nitro } => self.nitro = nitro,
             ToUi::Idle { held } => self.idle = held,
+            ToUi::Update { update } => self.update = update,
             // The answer to a request, which reads it on its own connection.
             ToUi::Emoji { .. } => {}
         }
@@ -249,6 +255,7 @@ mod tests {
             call: None,
             nitro: false,
             idle: false,
+            update: None,
         });
         h.apply(ToUi::Logged {
             entry: entry("1", "c"),
@@ -293,6 +300,7 @@ mod tests {
             call: None,
             nitro: false,
             idle: false,
+            update: None,
         });
         assert_eq!(ids(h.select(&Filter::All)), ["x"]);
         // Ghosts come and go with their own messages.

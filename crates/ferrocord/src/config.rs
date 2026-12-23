@@ -35,6 +35,16 @@ pub struct Config {
     install: InstallSettings,
     #[serde(default)]
     ui: UiSettings,
+    #[serde(default)]
+    update: UpdateSettings,
+}
+
+/// `[update]`.
+#[derive(Deserialize, Default, PartialEq)]
+struct UpdateSettings {
+    /// Ask GitHub once a day for a new version. Only if this says so: nobody
+    /// who hasn't been asked gets it.
+    check: Option<bool>,
 }
 
 /// `[ui]`. The overlay keeps its own keys here too, so `enabled` may be absent.
@@ -137,6 +147,12 @@ impl Config {
         self.install.channels.as_deref()
     }
 
+    /// Whether to look for a new version once a day; `None` if never asked,
+    /// which means no.
+    pub fn check_updates(&self) -> Option<bool> {
+        self.update.check
+    }
+
     /// Whether to load the overlay: on unless `[ui] enabled = false`.
     pub fn ui_enabled(&self) -> bool {
         self.ui.enabled
@@ -148,6 +164,7 @@ pub struct Choices<'a> {
     pub channels: &'a [String],
     pub plugins: &'a [(&'a str, bool)],
     pub keywords: Option<&'a [String]>,
+    pub check_updates: bool,
 }
 
 /// Merge `choices` into the config file, keeping every other key. A malformed
@@ -169,6 +186,7 @@ pub fn save(path: &Path, choices: &Choices) -> anyhow::Result<()> {
     if let Some(words) = choices.keywords {
         table(&mut doc, "KeywordLogger").insert("keywords".into(), words.to_vec().into());
     }
+    table(&mut doc, "update").insert("check".into(), choices.check_updates.into());
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -274,6 +292,7 @@ mod tests {
                 channels: &channels,
                 plugins: &[("NoTrack", true), ("SilentTyping", false)],
                 keywords: Some(&words),
+                check_updates: true,
             },
         )
         .unwrap();
@@ -282,6 +301,7 @@ mod tests {
         assert!(cfg.enabled("NoTrack") && !cfg.enabled("SilentTyping") && cfg.enabled("Other"));
         assert_eq!(cfg.channels(), Some(&channels[..]));
         assert_eq!(cfg.keywords(), ["rust"]);
+        assert_eq!(cfg.check_updates(), Some(true));
         let raw: toml::Table = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(raw["custom"]["x"].as_integer(), Some(1)); // untouched
 
@@ -292,7 +312,8 @@ mod tests {
                 &Choices {
                     channels: &channels,
                     plugins: &[],
-                    keywords: None
+                    keywords: None,
+                    check_updates: false,
                 }
             )
             .is_err()
@@ -305,6 +326,14 @@ mod tests {
     fn empty_config_runs_everything() {
         assert!(Config::default().enabled("anything"));
         assert!(Config::default().ui_enabled());
+    }
+
+    #[test]
+    fn updates_are_checked_only_if_the_config_says_so() {
+        let check = |text: &str| toml::from_str::<Config>(text).unwrap().check_updates();
+        assert_eq!(check(""), None); // upgraded from before the question existed
+        assert_eq!(check("[update]\ncheck = false\n"), Some(false));
+        assert_eq!(check("[update]\ncheck = true\n"), Some(true));
     }
 
     #[test]

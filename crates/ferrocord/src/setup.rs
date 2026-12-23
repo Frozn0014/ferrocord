@@ -106,7 +106,16 @@ pub fn run(cfg_path: &Path, installed: &[&'static str]) -> Result<Option<Vec<Str
         None
     };
 
-    // 4. Confirm.
+    // 4. The daily check for a new version.
+    let Some(check_updates) = ask(Confirm::new("Check for a new version once a day?")
+        .with_default(current.check_updates().unwrap_or(true))
+        .with_help_message("Asks GitHub, and only tells you; `ferrocord update` installs it")
+        .prompt())?
+    else {
+        return Ok(None);
+    };
+
+    // 5. Confirm.
     println!();
     println!("  Apps:    {}", join_labels(&channels));
     let enabled: Vec<&str> = plugins.iter().filter(|p| p.1).map(|p| p.0).collect();
@@ -128,6 +137,14 @@ pub fn run(cfg_path: &Path, installed: &[&'static str]) -> Result<Option<Vec<Str
             }
         );
     }
+    println!(
+        "  Updates: {}",
+        if check_updates {
+            "check once a day"
+        } else {
+            "don't check"
+        }
+    );
     println!();
     if cfg!(windows) {
         println!(
@@ -152,6 +169,7 @@ pub fn run(cfg_path: &Path, installed: &[&'static str]) -> Result<Option<Vec<Str
             channels: &channels,
             plugins: &plugins,
             keywords: keywords.as_deref(),
+            check_updates,
         },
     )?;
     Ok(Some(channels))
