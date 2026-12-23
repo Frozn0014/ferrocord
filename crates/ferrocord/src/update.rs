@@ -294,11 +294,10 @@ impl Folder {
     /// written to, which `prepare` explains.
     fn lock(&self) -> Result<Option<std::fs::File>> {
         let path = self.0.join(".ferrocord-update.lock");
-        let Ok(file) = std::fs::File::options()
-            .create(true)
-            .append(true)
-            .open(path)
-        else {
+        // Windows locks only a file opened for reading or writing.
+        let mut options = std::fs::File::options();
+        options.read(true).write(true).create(true).truncate(false);
+        let Ok(file) = options.open(path) else {
             return Ok(None);
         };
         if let Err(std::fs::TryLockError::WouldBlock) = file.try_lock() {
