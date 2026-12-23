@@ -12,7 +12,7 @@ use std::sync::atomic::AtomicBool;
 
 use ferrocord_core::link::EmojiQuery;
 #[cfg(windows)]
-use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::Foundation::{LPARAM, POINT, WPARAM};
 #[cfg(windows)]
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 #[cfg(windows)]

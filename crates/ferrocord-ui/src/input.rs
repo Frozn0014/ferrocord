@@ -125,6 +125,9 @@ pub fn handle(hwnd: isize, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Handled 
     if matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN) {
         crate::anchor::watch_menus();
     }
+    if matches!(msg, WM_MOUSEWHEEL | WM_POINTERWHEEL) {
+        crate::anchor::scrolled();
+    }
     if let Some(taken) = gif_click(hwnd, msg, lparam) {
         return taken;
     }

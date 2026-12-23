@@ -11,7 +11,8 @@
 //! Automation client mustn't run on the UI thread of the window it reads,
 //! and here that thread is the app's. It runs only while the overlay is
 //! shown: soon after the app presents a frame (its layout may have moved),
-//! at most every [`MIN_INTERVAL`], and every [`HEARTBEAT`] otherwise. What
+//! at most every [`MIN_INTERVAL`], and every [`HEARTBEAT`] otherwise. A
+//! second thread keeps the marks on messages as those scroll (`follow`). What
 //! it finds is kept in screen pixels, so moving the window needs no new
 //! look, and when it changes the window is asked to redraw the overlay. No
 //! lock is held during a UI Automation call, so the UI thread, which
@@ -22,16 +23,20 @@
 //! window's pixels rather than the screen's.
 
 mod actions;
+#[cfg(windows)]
+mod follow;
+#[cfg(windows)]
+mod frames;
 
 #[cfg(windows)]
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 #[cfg(windows)]
-use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Foundation::{HWND, RECT};
 #[cfg(windows)]
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
@@ -41,18 +46,15 @@ use windows::Win32::System::Variant::VARIANT;
 #[cfg(windows)]
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomation2, IUIAutomationCacheRequest,
-    IUIAutomationCondition, IUIAutomationElement, IUIAutomationTreeWalker, TreeScope_Children,
-    TreeScope_Descendants, TreeScope_Subtree, UIA_AutomationIdPropertyId,
-    UIA_BoundingRectanglePropertyId, UIA_ButtonControlTypeId, UIA_ControlTypePropertyId,
-    UIA_GroupControlTypeId, UIA_ListControlTypeId, UIA_MenuControlTypeId, UIA_NamePropertyId,
-    UIA_TitleBarControlTypeId,
+    IUIAutomationCondition, IUIAutomationElement, TreeScope_Children, TreeScope_Descendants,
+    TreeScope_Subtree, UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId,
+    UIA_ButtonControlTypeId, UIA_ControlTypePropertyId, UIA_ListControlTypeId,
+    UIA_MenuControlTypeId, UIA_NamePropertyId, UIA_TitleBarControlTypeId,
 };
 #[cfg(windows)]
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
 };
-#[cfg(windows)]
-use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 #[cfg(windows)]
 use windows::core::{Interface, Result};
 
@@ -76,6 +78,11 @@ pub use actions::{emoji_text, menu_emoji, take_gif_click};
 
 /// The least time between two looks.
 const MIN_INTERVAL: Duration = Duration::from_millis(200);
+/// The least time between two while messages scroll, which `follow` sees to.
+const SCROLL_INTERVAL: Duration = Duration::from_secs(1);
+/// How long after the last movement they still count as scrolling.
+/// The app's word on where they are comes that much later.
+const SCROLL_ENDS: Duration = Duration::from_millis(300);
 /// How often to check for menus while one is open: each frame, so the
 /// member list moves back as soon as it goes. Cheap then: the tree holds
 /// only the menu.
@@ -129,6 +136,14 @@ pub struct Seen {
 struct State {
     /// Something may have moved since the last look.
     dirty: bool,
+    /// The app drew something since messages were last followed.
+    #[cfg(windows)]
+    drew: bool,
+    /// When messages last moved, or the wheel turned.
+    scrolled: Option<Instant>,
+    /// The buttons of the bars over each window's messages, and the window's
+    /// own.
+    bars: BTreeMap<isize, Vec<Rect>>,
     found: BTreeMap<isize, Docks>,
     seen: BTreeMap<isize, Seen>,
     /// The deleted message kept on screen that the last right-click was on,
@@ -151,6 +166,10 @@ struct State {
 
 static STATE: Mutex<State> = Mutex::new(State {
     dirty: false,
+    #[cfg(windows)]
+    drew: false,
+    scrolled: None,
+    bars: BTreeMap::new(),
     found: BTreeMap::new(),
     seen: BTreeMap::new(),
     menu_ghost: None,
@@ -230,6 +249,8 @@ pub fn start() {
     static STARTED: AtomicBool = AtomicBool::new(false);
     if !STARTED.swap(true, Ordering::Relaxed) {
         std::thread::spawn(run);
+        #[cfg(windows)]
+        std::thread::spawn(follow::run);
     }
 }
 
@@ -239,6 +260,20 @@ pub fn refresh() {
     if let Ok(mut state) = STATE.lock() {
         state.dirty = true;
         WAKE.notify_one();
+        #[cfg(windows)]
+        {
+            state.drew = true;
+            follow::WAKE.notify_one();
+        }
+    }
+}
+
+/// Called when the wheel turned over the app: messages may be about to move.
+#[cfg(windows)]
+pub fn scrolled() {
+    if let Ok(mut state) = STATE.lock() {
+        state.scrolled = Some(Instant::now());
+        follow::WAKE.notify_one();
     }
 }
 
@@ -285,6 +320,7 @@ pub fn forget(hwnd: isize) {
         state.seen.remove(&hwnd);
         state.menus.remove(&hwnd);
         state.cells.remove(&hwnd);
+        state.bars.remove(&hwnd);
     }
 }
 
@@ -302,7 +338,10 @@ fn run() {
                 let every = if any_menu() { MENU_POLL } else { MENU_WAIT };
                 std::thread::sleep(every.max(rest(took)));
             } else {
-                wait();
+                wait(last_look, rest(took));
+                if watching_menus() {
+                    continue;
+                }
             }
             if !window::visible() {
                 continue;
@@ -335,10 +374,6 @@ fn run() {
             took = asked.elapsed();
             if due {
                 last_look = Some(Instant::now());
-            }
-            if !watching_menus() {
-                let since = last_look.map_or(MIN_INTERVAL, |t| t.elapsed());
-                pause(MIN_INTERVAL.max(rest(took)).saturating_sub(since));
             }
         }
     });
@@ -376,9 +411,7 @@ pub fn watch_menus() {
 /// Whether menus are checked for each frame: one is open, or a click was
 /// just made.
 fn watching_menus() -> bool {
-    STATE.lock().is_ok_and(|s| {
-        !s.menus.is_empty() || s.menu_watch.is_some_and(|until| Instant::now() < until)
-    })
+    STATE.lock().is_ok_and(|s| s.watching_menus())
 }
 
 /// Whether a menu is open in any window, as last seen.
@@ -391,11 +424,41 @@ fn take_dirty() -> bool {
     STATE.lock().is_ok_and(|mut s| std::mem::take(&mut s.dirty))
 }
 
-/// Sleeps for `time`, or less if menus come to be watched meanwhile.
-fn pause(time: Duration) {
-    let end = Instant::now() + time;
-    while Instant::now() < end && !watching_menus() {
-        std::thread::sleep(MENU_POLL.min(end - Instant::now()));
+impl State {
+    fn watching_menus(&self) -> bool {
+        !self.menus.is_empty() || self.menu_watch.is_some_and(|until| Instant::now() < until)
+    }
+
+    /// Whether messages are scrolling, as far as is known. Only the Windows
+    /// client follows them.
+    fn scrolling(&self) -> bool {
+        cfg!(windows) && self.scrolled.is_some_and(|t| t.elapsed() < SCROLL_ENDS)
+    }
+}
+
+/// Keeps what was seen on the window's messages, and redraws the overlay if
+/// it changed. While something is open over the app, only a full look says.
+#[cfg(windows)]
+fn put(hwnd: isize, mut seen: Seen, clear: Option<Found>) {
+    let changed = STATE.lock().is_ok_and(|mut state| {
+        if state.menus.contains_key(&hwnd) {
+            return false;
+        }
+        let old = state.seen.entry(hwnd).or_default();
+        seen.typed = old.typed;
+        let mut changed = *old != seen;
+        *old = seen;
+        if let Some(docks) = state.found.get_mut(&hwnd) {
+            changed |= docks.get(&Dock::Clear) != clear.as_ref();
+            match clear {
+                Some(found) => docks.insert(Dock::Clear, found),
+                None => docks.remove(&Dock::Clear),
+            };
+        }
+        changed
+    });
+    if changed {
+        window::post_repaint(hwnd);
     }
 }
 
@@ -420,21 +483,50 @@ fn check_menus(client: &Client, hwnd: isize) {
     }
 }
 
-/// Waits until a look is asked for, or for the heartbeat.
-fn wait() {
-    let Ok(state) = STATE.lock() else {
+/// Waits until a look is asked for and due, for the heartbeat, or until menus
+/// come to be watched. `rest`: the least time since the last look.
+fn wait(last_look: Option<Instant>, rest: Duration) {
+    let start = Instant::now();
+    let Ok(mut state) = STATE.lock() else {
         std::thread::sleep(HEARTBEAT);
         return;
     };
-    let Ok((mut state, _)) = WAKE.wait_timeout_while(state, HEARTBEAT, |s| !s.dirty) else {
-        return;
-    };
-    state.dirty = false;
+    loop {
+        if state.watching_menus() {
+            return;
+        }
+        let scrolling = state.scrolling();
+        let interval = if scrolling {
+            SCROLL_INTERVAL
+        } else {
+            MIN_INTERVAL
+        };
+        let look_at = match last_look {
+            _ if !state.dirty => start + HEARTBEAT,
+            Some(last) => last + interval.max(rest),
+            None => start,
+        };
+        let now = Instant::now();
+        if now >= look_at {
+            state.dirty = false;
+            return;
+        }
+        let mut time = look_at - now;
+        if scrolling {
+            // It may be due sooner once they stop.
+            time = time.min(SCROLL_ENDS);
+        }
+        match WAKE.wait_timeout(state, time) {
+            Ok((woken, _)) => state = woken,
+            Err(_) => return,
+        }
+    }
 }
 
 /// Looks for the window's docks and marked messages and keeps what's found.
 /// If it changed, the window redraws the overlay.
 fn look(client: &Client, hwnd: isize) {
+    let began = Instant::now();
     let menu_for_ghost = STATE.lock().is_ok_and(|s| s.menu_ghost.is_some());
     let Look {
         docks,
@@ -496,7 +588,17 @@ fn look(client: &Client, hwnd: isize) {
                 }
             }
         }
-        if let Some(seen) = seen {
+        if let Some(mut seen) = seen {
+            if state.scrolled.is_some_and(|t| t >= began) {
+                // The messages moved meanwhile, and `follow` knows better.
+                let typed = seen.typed;
+                seen = state.seen.get(&hwnd).cloned().unwrap_or_default();
+                seen.typed = typed;
+                docks.remove(&Dock::Clear);
+                if let Some(clear) = state.found.get(&hwnd).and_then(|f| f.get(&Dock::Clear)) {
+                    docks.insert(Dock::Clear, clear.clone());
+                }
+            }
             seen_changed |= state
                 .seen
                 .get(&hwnd)
@@ -583,30 +685,15 @@ struct Client {
     workspace: IUIAutomationCondition,
     /// One condition per dock found by `AutomationId`.
     conditions: Vec<(Dock, IUIAutomationCondition)>,
-    /// Matches the toolbar over a message.
-    actions: IUIAutomationCondition,
     /// Matches an open menu, such as the one a right-click opens.
     menu: IUIAutomationCondition,
     /// Matches the member list.
     members: IUIAutomationCondition,
     /// Matches any list, the messages' among them.
     lists: IUIAutomationCondition,
-    /// Matches the elements of the messages the overlay marks (see
-    /// [`Client::marked`]), made again only when which ones changes.
-    marks: RefCell<Option<(Vec<String>, IUIAutomationCondition)>>,
+    /// Fetches a list with everything in it, names too, in the same call.
+    whole_list: IUIAutomationCacheRequest,
     finders: Finders,
-}
-
-/// The `AutomationId` Phoenix gives a message's text.
-#[cfg(windows)]
-fn content_id(message_id: &str) -> String {
-    format!("message-content-{message_id}")
-}
-
-/// The `AutomationId` Phoenix gives a message's "(edited)" label.
-#[cfg(windows)]
-fn edited_id(message_id: &str) -> String {
-    format!("edited-{message_id}")
 }
 
 /// The message id in the `AutomationId` Phoenix gives a whole message,
@@ -630,6 +717,7 @@ fn channel_id(automation_id: &str) -> Option<&str> {
 
 /// How many rows from the bottom of a list to try for a message: the last
 /// may be a divider or the typing line.
+#[cfg(target_os = "linux")]
 const ROWS_TRIED: usize = 4;
 
 /// The messages to look for, each list newest first.
@@ -644,7 +732,7 @@ struct Wanted {
 }
 
 /// What a found element is.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Mark {
     /// A message's text, to recolour.
     Content(Tone, String),
@@ -653,6 +741,11 @@ enum Mark {
 }
 
 impl Wanted {
+    #[cfg(windows)]
+    fn is_empty(&self) -> bool {
+        self.ghosts.is_empty() && self.keywords.is_empty() && self.edited.is_empty()
+    }
+
     /// What the element with this `AutomationId` is, if it's one we want.
     fn mark(&self, automation_id: &str) -> Option<Mark> {
         if let Some(id) = automation_id.strip_prefix("message-content-") {
@@ -731,6 +824,9 @@ impl Client {
             cache.AddProperty(UIA_ControlTypePropertyId)?;
             // Says which message a `chat-messages-…` group is.
             cache.AddProperty(UIA_AutomationIdPropertyId)?;
+            let whole_list = cache.Clone()?;
+            whole_list.AddProperty(UIA_NamePropertyId)?;
+            whole_list.SetTreeScope(TreeScope_Subtree)?;
             let everything = uia.CreateTrueCondition()?;
             let by_id = |id: &str| {
                 uia.CreatePropertyCondition(UIA_AutomationIdPropertyId, &VARIANT::from(id))
@@ -749,13 +845,6 @@ impl Client {
             let menu = uia.CreatePropertyCondition(
                 UIA_ControlTypePropertyId,
                 &VARIANT::from(UIA_MenuControlTypeId.0),
-            )?;
-            let actions = uia.CreateAndCondition(
-                &uia.CreatePropertyCondition(UIA_NamePropertyId, &VARIANT::from(MESSAGE_ACTIONS))?,
-                &uia.CreatePropertyCondition(
-                    UIA_ControlTypePropertyId,
-                    &VARIANT::from(UIA_GroupControlTypeId.0),
-                )?,
             )?;
             let members = uia.CreateAndCondition(
                 &uia.CreatePropertyCondition(UIA_NamePropertyId, &VARIANT::from(MEMBERS))?,
@@ -776,11 +865,10 @@ impl Client {
                 everything,
                 workspace,
                 conditions,
-                actions,
                 menu,
                 members,
                 lists,
-                marks: RefCell::new(None),
+                whole_list,
                 finders,
             })
         }
@@ -919,111 +1007,22 @@ impl Client {
                     });
                 }
             }
-            // The toolbars over messages, each with its message's bounds, and
-            // those over deleted messages kept on screen apart: the Clear
-            // button only docks by those.
-            let wanted = wanted();
-            let mut toolbars = Vec::new();
-            let mut ghost_toolbars = Vec::new();
-            let mut ghost_toolbar_ids = Vec::new();
-            let mut list = None;
-            if let Ok(found) =
-                root.FindAllBuildCache(TreeScope_Descendants, &self.actions, &self.cache)
-            {
-                for i in 0..found.Length()? {
-                    let toolbar = found.GetElement(i)?;
-                    let message = walker.GetParentElementBuildCache(&toolbar, &self.cache)?;
-                    if list.is_none() {
-                        list = self.message_list(&walker, &message)?;
-                    }
-                    let pair = (bounds(&toolbar)?, bounds(&message)?);
-                    let id = message
-                        .CachedAutomationId()
-                        .map(|s| String::from_utf16_lossy(&s));
-                    if let Some(ghost) = id.ok().and_then(|id| {
-                        message_id(&id)
-                            .filter(|m| wanted.ghosts.iter().any(|g| g == m))
-                            .map(str::to_owned)
-                    }) {
-                        ghost_toolbars.push(pair);
-                        ghost_toolbar_ids.push(ghost);
-                    }
-                    toolbars.push(pair);
-                }
+            let pages = self.pages(&root)?;
+            let bars = self.window_buttons(&root).unwrap_or_default();
+            let (mut seen, clear) = follow::arranged(&pages, &bars);
+            if let Ok(mut state) = STATE.lock() {
+                state.bars.insert(hwnd, bars);
             }
-            let marked = self.marked(&root, &wanted)?;
-            if list.is_none()
-                && let Some((first, _)) = marked.first()
-            {
-                let message = walker.GetParentElementBuildCache(first, &self.cache)?;
-                list = self.message_list(&walker, &message)?;
-            }
-            let mut ghost_contents = Vec::new();
-            let mut keyword_contents = Vec::new();
-            let mut seen = Seen::default();
-            for (element, mark) in &marked {
-                let rect = bounds(element)?;
-                match mark {
-                    Mark::Edited(id) => {
-                        // Only labels wholly in view: not under the header.
-                        if !rect.is_tiny() && list.is_none_or(|l| l.intersect(&rect) == Some(rect))
-                        {
-                            seen.edited.push((id.clone(), rect));
-                        }
-                    }
-                    Mark::Content(tone, id) => {
-                        // The whole message, its author line included.
-                        let message = walker.GetParentElementBuildCache(element, &self.cache)?;
-                        let whole = bounds(&message)?;
-                        match tone {
-                            Tone::Deleted => {
-                                ghost_contents.push(rect);
-                                // For telling whether a right-click was on it.
-                                seen.ghost_messages.push((id.clone(), whole));
-                            }
-                            Tone::Keyword => {
-                                keyword_contents.push(rect);
-                                if let Some(shown) =
-                                    list.map_or(Some(whole), |l| whole.intersect(&l))
-                                {
-                                    seen.keyword_messages.push(shown);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            let mut toolbar_rects: Vec<Rect> = toolbars.iter().map(|(t, _)| *t).collect();
-            // Marks stay off the bars over the messages too.
-            toolbar_rects.extend(self.window_buttons(&root).unwrap_or_default());
-            // Deleted first: a deleted message with a keyword stays red.
-            for (contents, tone) in [
-                (&ghost_contents, Tone::Deleted),
-                (&keyword_contents, Tone::Keyword),
-            ] {
-                for area in dock::ghost_areas(contents, list, &toolbar_rects) {
-                    seen.tinted.push((area, tone));
-                }
+            if let Some(found) = clear {
+                docks.insert(Dock::Clear, found);
             }
             if features.character_counter {
                 seen.typed = self.typed(&root);
             }
-            seen.toolbars = toolbar_rects;
-            let mut cursor = POINT::default();
-            if GetCursorPos(&mut cursor).is_ok()
-                && let Some(found) =
-                    dock::message_actions(&ghost_toolbars, list, (cursor.x, cursor.y))
-            {
-                seen.toolbar_ghost = ghost_toolbars
-                    .iter()
-                    .position(|(toolbar, _)| *toolbar == found.anchor)
-                    .map(|i| ghost_toolbar_ids[i].clone());
-                docks.insert(Dock::Clear, found);
-            }
             Ok(Look {
                 docks,
                 seen: Some(seen),
-                channel: self.channel_on_screen(&root, &walker).ok().flatten(),
+                channel: pages.into_iter().find_map(|p| p.channel),
                 menus: popups,
                 cells: Some(cells),
             })
@@ -1126,111 +1125,6 @@ impl Client {
                 }
             }
             Ok(false)
-        }
-    }
-
-    /// The list of messages a message (`chat-messages-…` group) is in: its
-    /// parent is the list item, and that one's parent the list.
-    fn message_list(
-        &self,
-        walker: &IUIAutomationTreeWalker,
-        message: &IUIAutomationElement,
-    ) -> Result<Option<Rect>> {
-        // SAFETY: plain COM calls; a stale element fails with an error.
-        unsafe {
-            let item = walker.GetParentElementBuildCache(message, &self.cache)?;
-            let list = walker.GetParentElementBuildCache(&item, &self.cache)?;
-            (list.CachedControlType()? == UIA_ListControlTypeId)
-                .then(|| bounds(&list))
-                .transpose()
-        }
-    }
-
-    /// The elements of the messages the overlay marks that are in the
-    /// window's tree now: the text (`message-content-…`) of deleted messages
-    /// kept on screen and of those with your keywords, and the "(edited)"
-    /// label (`edited-…`) of edited ones, each with what it is.
-    fn marked(
-        &self,
-        root: &IUIAutomationElement,
-        wanted: &Wanted,
-    ) -> Result<Vec<(IUIAutomationElement, Mark)>> {
-        let mut ids: Vec<String> = Vec::new();
-        ids.extend(wanted.ghosts.iter().map(|id| content_id(id)));
-        ids.extend(wanted.keywords.iter().map(|id| content_id(id)));
-        ids.extend(wanted.edited.iter().map(|id| edited_id(id)));
-        if ids.is_empty() {
-            return Ok(Vec::new());
-        }
-        let mut cached = self.marks.borrow_mut();
-        if cached.as_ref().is_none_or(|(known, _)| *known != ids) {
-            *cached = Some((ids.clone(), self.any_id(&ids)?));
-        }
-        let (_, condition) = cached.as_ref().expect("made above");
-        // SAFETY: plain COM calls; a stale element fails with an error.
-        unsafe {
-            // Not found comes back as an error too.
-            let Ok(found) = root.FindAllBuildCache(TreeScope_Descendants, condition, &self.cache)
-            else {
-                return Ok(Vec::new());
-            };
-            let mut out = Vec::new();
-            for i in 0..found.Length()? {
-                let element = found.GetElement(i)?;
-                let id = String::from_utf16_lossy(&element.CachedAutomationId()?);
-                if let Some(mark) = wanted.mark(&id) {
-                    out.push((element, mark));
-                }
-            }
-            Ok(out)
-        }
-    }
-
-    /// A condition matching an element with any of the `AutomationId`s.
-    fn any_id(&self, ids: &[String]) -> Result<IUIAutomationCondition> {
-        // SAFETY: plain COM calls building conditions.
-        unsafe {
-            let by_id = |id: &str| {
-                self.uia
-                    .CreatePropertyCondition(UIA_AutomationIdPropertyId, &VARIANT::from(id))
-            };
-            let mut condition = by_id(&ids[0])?;
-            for id in &ids[1..] {
-                condition = self.uia.CreateOrCondition(&condition, &by_id(id)?)?;
-            }
-            Ok(condition)
-        }
-    }
-
-    /// The channel whose messages are on screen, from the `AutomationId` of
-    /// one of the last messages in the window's lists. The message list has
-    /// no `AutomationId` of its own; its rows hold the messages.
-    fn channel_on_screen(
-        &self,
-        root: &IUIAutomationElement,
-        walker: &IUIAutomationTreeWalker,
-    ) -> Result<Option<String>> {
-        // SAFETY: plain COM calls; a stale element fails with an error.
-        unsafe {
-            let Ok(lists) = root.FindAllBuildCache(TreeScope_Descendants, &self.lists, &self.cache)
-            else {
-                return Ok(None);
-            };
-            for i in 0..lists.Length()? {
-                let mut row =
-                    walker.GetLastChildElementBuildCache(&lists.GetElement(i)?, &self.cache);
-                for _ in 0..ROWS_TRIED {
-                    let Ok(this) = row else { break };
-                    if let Ok(message) = walker.GetFirstChildElementBuildCache(&this, &self.cache)
-                        && let Ok(id) = message.CachedAutomationId()
-                        && let Some(channel) = channel_id(&String::from_utf16_lossy(&id))
-                    {
-                        return Ok(Some(channel.to_owned()));
-                    }
-                    row = walker.GetPreviousSiblingElementBuildCache(&this, &self.cache);
-                }
-            }
-            Ok(None)
         }
     }
 
