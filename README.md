@@ -12,7 +12,7 @@
 
 You need **Windows 10/11** and **Discord Phoenix** (currently only available to Nitro users). For Linux and macOS, see [Other platforms](#other-platforms).
 
-1. Download `ferrocord-<version>-windows-x64.zip` from [Releases](https://github.com/Frozn0014/ferrocord/releases). The [UI overlay](#ui-overlay) needs v0.3.0 or later, and is on by default in versions after v0.3.0.
+1. Download `ferrocord-<version>-windows-x64.zip` from [Releases](https://github.com/Frozn0014/ferrocord/releases). The [UI overlay](#ui-overlay) is on by default from v0.4.0.
 2. **Unzip it to a folder you'll keep**, e.g. `%LOCALAPPDATA%\Programs\Ferrocord`. Your Discord shortcuts will point at this folder, so don't run it from Downloads. Keep all included files together, including `ferrocord_ui.dll`.
 3. Double-click `ferrocord.exe`, answer the setup questions, then restart Discord. (From a terminal, the same thing is `.\ferrocord.exe install`.)
 
@@ -50,6 +50,14 @@ This installs the proxy and its plugins, without the UI overlay.
 | **RelationshipNotifier** | Tells you when a friend removes you or you lose a server |
 | **FriendOnlineNotifier** | Shows a notification when a friend comes online |
 | **IgnoreActivities** | Hides what other people are playing or listening to |
+| **AlwaysTrust** | Skips the warnings for untrusted links and risky downloads. **Off unless you turn it on**, since those warnings protect you. Needs the UI overlay |
+| **CallTimer** | Shows how long you've been in a call. Needs the UI overlay |
+| **CharacterCounter** | Counts the characters in the message box, and how many are selected. Needs the UI overlay |
+| **CopyEmojiMarkdown** | Adds "Copy Emoji Markdown" to an emoji's right-click menu in the emoji picker. Needs the UI overlay |
+| **CustomIdle** | You choose when you go idle, and stay idle until you say you're back. Windows and Linux; on Wayland, GNOME only |
+| **DontRoundMyTimestamps** | Relative times in messages round down: 7.6 years ago is "7 years ago", not "8". **Off unless you turn it on**, since it replaces those times with plain English text |
+| **GifPaste** | Picking a GIF puts its link in the message box instead of sending it. Needs the UI overlay |
+| **iLoveSpam** | Messages from "likely spammers" aren't hidden |
 
 ## What it changes on your PC
 
@@ -91,7 +99,8 @@ Settings live in `%LOCALAPPDATA%\ferrocord\config.toml`. Edits apply live, excep
 
 ```toml
 [plugins]
-# Every plugin runs unless set to false here.
+# Every plugin runs unless set to false here, except AlwaysTrust and
+# DontRoundMyTimestamps, which run only if set to true.
 SilentTyping = false
 ReviveDeleted = true
 
@@ -103,6 +112,23 @@ keywords = ["ferrocord", "my-username"]
 rules = [
   { find = "{{shrug}}", replace = "¯\\_(ツ)_/¯" },
 ]
+
+[CustomIdle]
+idle_timeout = 10       # minutes without using the PC; 0 for never
+remain_in_idle = true   # ask before going back online (needs the UI overlay)
+
+[AlwaysTrust]           # needs AlwaysTrust = true under [plugins]
+domain = true           # links
+file = true             # downloads
+
+[CallTimer]
+format = "stopwatch"    # 01:02:03, or "human" for 1h 2m 3s
+
+[CharacterCounter]
+color_effects = true    # yellow, orange and red as the message fills up
+
+[CopyEmojiMarkdown]
+copy_unicode = true     # standard emojis too, not just custom ones
 
 [install]
 channels = ["canary"]
@@ -127,8 +153,14 @@ The overlay adds:
 - **Keyword highlights** (KeywordLogger): gold text and a gold bar on messages that contain your keywords.
 - **SilentTyping switch**: a speech-bubble button inside the message box, crossed out while your typing is hidden. A change takes up to two seconds to apply.
 - **Member counts**: online, total and in-voice members in a row above the member list, which moves down to make room. Hover the row for the full numbers.
+- **Call timer** (CallTimer): by the call's status above your user panel.
+- **Character counter** (CharacterCounter): above the right end of the message box, once you type.
+- **Copy Emoji Markdown** (CopyEmojiMarkdown): a row joined to the menu you get by right-clicking an emoji in the emoji picker.
+- **GIF links** (GifPaste): a click on a GIF copies its link through Discord's own menu, pastes it into the message box and puts your clipboard's text back. If that fails once, clicks send GIFs as usual until you restart Discord.
+- **Idle prompt** (CustomIdle): asks whether to go back online when you return.
+- **Trusted links and downloads** (AlwaysTrust): the warning is answered as soon as it opens. Links Discord blocks outright stay blocked.
 
-Each feature with a plugin in brackets shows only while that plugin is on (and MessageLogger, which the others need). The member counts and the SilentTyping switch have their own switches in the menu's Overlay section, saved under `[ui]` as `member_counts` and `typing_button`:
+Each feature with a plugin in brackets shows only while that plugin is on (and MessageLogger, for the message ones). The member counts and the SilentTyping switch have their own switches in the menu's Overlay section, saved under `[ui]` as `member_counts` and `typing_button`:
 
 ```toml
 [ui]
@@ -183,6 +215,7 @@ Install wraps Discord's menu entry, and its "open at login" entry if there is on
 - Keep `libferrocord_ui.so` beside `ferrocord`; it's the [UI overlay](#ui-overlay). It can't load from a folder with a space or colon in its path.
 - The overlay runs Discord on X11. On a Wayland desktop that means XWayland, where Discord can look blurry at fractional scaling. Turn the overlay off to have Discord on Wayland.
 - The overlay needs Vulkan. If Discord falls back to OpenGL, it runs without the overlay.
+- AlwaysTrust needs Discord in English.
 - Accents typed with dead keys or an input method don't reach the overlay's search box.
 - If something goes wrong, the overlay's log is `~/.config/ferrocord/ui.log`.
 - Notifications need `notify-send`, and clicking one doesn't open the message.

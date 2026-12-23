@@ -129,11 +129,38 @@ pub fn expose(window: isize) {
 
 /// Presses and releases Escape in the window, as far as the app can tell.
 pub fn press_escape(window: isize) {
+    let none = KeyButMask::default();
+    send_keys(
+        window,
+        &[
+            (Keysym::Escape, KEY_PRESS_EVENT, none),
+            (Keysym::Escape, KEY_RELEASE_EVENT, none),
+        ],
+    );
+}
+
+/// Ctrl+V, likewise.
+pub fn press_paste(window: isize) {
+    let (none, control) = (KeyButMask::default(), KeyButMask::CONTROL);
+    send_keys(
+        window,
+        &[
+            (Keysym::Control_L, KEY_PRESS_EVENT, none),
+            (Keysym::v, KEY_PRESS_EVENT, control),
+            (Keysym::v, KEY_RELEASE_EVENT, control),
+            (Keysym::Control_L, KEY_RELEASE_EVENT, control),
+        ],
+    );
+}
+
+/// Sends the window keys, each with the modifiers held as it's pressed or
+/// released.
+fn send_keys(window: isize, keys: &[(Keysym, u8, KeyButMask)]) {
     let Some(server) = server() else { return };
-    let Some(keycode) = keycode(Keysym::Escape) else {
-        return;
-    };
-    for kind in [KEY_PRESS_EVENT, KEY_RELEASE_EVENT] {
+    for &(key, kind, state) in keys {
+        let Some(keycode) = keycode(key) else {
+            return;
+        };
         let event = KeyPressEvent {
             response_type: kind,
             detail: keycode,
@@ -146,7 +173,7 @@ pub fn press_escape(window: isize) {
             root_y: 0,
             event_x: 0,
             event_y: 0,
-            state: KeyButMask::default(),
+            state,
             same_screen: true,
         };
         if let Ok(sent) =
@@ -506,6 +533,26 @@ impl Raw<'_> {
         })
     }
 
+    /// Makes a button event one of another button.
+    fn set_button(&mut self, input: &Input, button: u8) {
+        if input.xinput {
+            self.set(16, &(button as u32).to_ne_bytes());
+        } else {
+            self.0[1] = button;
+        }
+        // On a release, the buttons down before it include its own.
+        if input.kind == Kind::Release {
+            if input.xinput {
+                let others = self.u32(80) & !(1 << input.detail);
+                self.set(80, &(others | 1 << button).to_ne_bytes());
+            } else {
+                let bit = |b: u32| 1u16 << (7 + b);
+                let others = input.state & !bit(input.detail);
+                self.set(28, &(others | bit(button as u32)).to_ne_bytes());
+            }
+        }
+    }
+
     /// Moves a pointer event to another point in its window.
     fn move_to(&mut self, input: &Input, (x, y): (i32, i32)) {
         let (dx, dy) = (x - input.x, y - input.y);
@@ -753,6 +800,22 @@ fn pointer_event(event: &mut Raw<'_>, input: &Input) -> bool {
     if fed {
         window::post_repaint(input.window);
     }
+    if !overlay && input.detail == 1 {
+        // GifPaste: a click on a GIF opens its menu, where its link is,
+        // rather than sending it.
+        let theirs = match input.kind {
+            Kind::Press => {
+                let gif = visible && crate::anchor::take_gif_click(input.window, x, y);
+                GIF_PRESSED.set(gif);
+                gif
+            }
+            Kind::Release => GIF_PRESSED.take(),
+            _ => false,
+        };
+        if theirs {
+            event.set_button(input, 3);
+        }
+    }
     if overlay {
         if matches!(input.kind, Kind::Press | Kind::Release) {
             return true;
@@ -778,6 +841,8 @@ fn egui_button(b: Button) -> PointerButton {
 }
 
 thread_local! {
+    /// A press on a GIF became a right press; so does its release.
+    static GIF_PRESSED: Cell<bool> = const { Cell::new(false) };
     /// Keys whose press the overlay took, bit n for keycode n, so it takes
     /// their release too.
     static TAKEN: Cell<[u128; 2]> = const { Cell::new([0; 2]) };
@@ -921,6 +986,17 @@ mod tests {
         assert_eq!(input.buttons, Some(1 << 1));
         raw.move_to(&input, AWAY);
         assert_eq!(raw.read().unwrap().x, AWAY.0);
+        // Another button, and on release the mask follows.
+        raw.set_button(&input, 1);
+        assert_eq!(raw.read().unwrap().detail, 1);
+        bytes[0] = 5;
+        bytes[1] = 1;
+        // SAFETY: as above.
+        let mut raw = unsafe { Raw::new(bytes.as_mut_ptr()) };
+        let input = raw.read().unwrap();
+        raw.set_button(&input, 3);
+        let read = raw.read().unwrap();
+        assert_eq!((read.detail, read.buttons), (3, Some(1 << 3)));
         // Not a pointer or key event.
         bytes[0] = EXPOSE_EVENT;
         // SAFETY: as above.

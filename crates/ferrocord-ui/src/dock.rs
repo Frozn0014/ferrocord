@@ -139,6 +139,15 @@ pub enum Dock {
     /// Not a button: a row across the top of the member list, which is
     /// drawn again lower down to make room for it (see [`Shift`]).
     MemberStats,
+    /// How long you've been in your call. Not a button: text by the call's
+    /// status ("Voice Connected") above the user panel.
+    Call,
+    /// How many characters the message box holds. Not a button: text above
+    /// its right end.
+    Counter,
+    /// "Copy Emoji Markdown", joined to the menu you get by right-clicking an
+    /// emoji in the emoji picker, like [`Dock::MenuClear`].
+    MenuEmoji,
 }
 
 /// How a dock is put next to its anchor.
@@ -152,6 +161,10 @@ pub enum Place {
     InsideRight,
     /// Across the anchor's top, which moves down: [`shifted_strip`].
     Shifted,
+    /// Right of the anchor: [`after`].
+    After,
+    /// Above the anchor's right end: [`above_right`].
+    AboveRight,
 }
 
 /// What the overlay recolours a message's text to.
@@ -198,20 +211,25 @@ pub enum Locate {
 }
 
 impl Dock {
-    pub const ALL: [Dock; 6] = [
+    pub const ALL: [Dock; 9] = [
         Dock::Menu,
         Dock::Messages,
         Dock::Clear,
         Dock::MenuClear,
         Dock::Typing,
         Dock::MemberStats,
+        Dock::Call,
+        Dock::Counter,
+        Dock::MenuEmoji,
     ];
 
     pub fn place(self) -> Place {
         match self {
-            Dock::MenuClear => Place::MenuRow,
+            Dock::MenuClear | Dock::MenuEmoji => Place::MenuRow,
             Dock::Typing => Place::InsideRight,
             Dock::MemberStats => Place::Shifted,
+            Dock::Call => Place::After,
+            Dock::Counter => Place::AboveRight,
             Dock::Menu | Dock::Messages | Dock::Clear => Place::Beside,
         }
     }
@@ -223,10 +241,12 @@ impl Dock {
             // threads and DMs.
             Dock::Messages => Locate::Id("tb-pins"),
             Dock::Clear => Locate::MessageActions,
-            Dock::MenuClear => Locate::ContextMenu,
+            Dock::MenuClear | Dock::MenuEmoji => Locate::ContextMenu,
             // The message box.
-            Dock::Typing => Locate::Id("chat-composer"),
+            Dock::Typing | Dock::Counter => Locate::Id("chat-composer"),
             Dock::MemberStats => Locate::MemberList,
+            // "Voice Connected" and such.
+            Dock::Call => Locate::Id("rtc-status"),
         }
     }
 
@@ -243,40 +263,63 @@ impl Dock {
             Dock::Menu => (24.0, 12.0),
             Dock::Messages => (32.0, 8.0),
             Dock::Clear => (34.0, 4.0),
-            Dock::MenuClear => (52.0, 4.0),
+            Dock::MenuClear | Dock::MenuEmoji => (52.0, 4.0),
             Dock::Typing => (32.0, 4.0),
             Dock::MemberStats => (34.0, 16.0),
+            Dock::Call => (18.0, 6.0),
+            Dock::Counter => (18.0, 4.0),
+        }
+    }
+
+    /// How wide a dock that's text is, in points.
+    pub fn text_width(self) -> f32 {
+        match self {
+            Dock::Call => 84.0,
+            // Discord's emoji menu is narrower than the row's label.
+            Dock::MenuEmoji => 176.0,
+            _ => 120.0,
         }
     }
 }
 
-/// Where [`Dock::MenuClear`] goes: as wide as the menu (the anchor), `gap`
-/// below it, or above it if that leaves `bounds` (Discord fits its menus to
+/// Where [`Dock::MenuClear`] and [`Dock::MenuEmoji`] go: as wide as the menu
+/// (the anchor) but at least `min_width`, `gap` below it, or above it if that leaves `bounds` (Discord fits its menus to
 /// the window, so there's often no room below). `None` if neither fits.
-pub fn menu_row(found: &Found, height: i32, gap: i32) -> Option<Rect> {
+pub fn menu_row(found: &Found, min_width: i32, height: i32, gap: i32) -> Option<Rect> {
     let Found { anchor, bounds, .. } = found;
     if anchor.is_tiny() {
         return None;
     }
-    let below = Rect::new(anchor.left, anchor.bottom + gap, anchor.width(), height);
-    let above = Rect::new(
-        anchor.left,
-        anchor.top - gap - height,
-        anchor.width(),
-        height,
-    );
+    let width = anchor.width().max(min_width);
+    // A row wider than the menu moves left where it would leave the window.
+    let left = anchor.left.min(bounds.right - width).max(bounds.left);
+    let below = Rect::new(left, anchor.bottom + gap, width, height);
+    let above = Rect::new(left, anchor.top - gap - height, width, height);
     [below, above]
         .into_iter()
         .find(|r| r.top >= bounds.top && r.bottom <= bounds.bottom)
 }
 
 /// Where [`Dock::Typing`] goes: a `size` square inside the anchor's right
-/// end, `gap` from its edge and vertically centred. `None` if the anchor is
-/// too small to hold it.
+/// end, `gap` from its edge and vertically centred. In a box of several lines
+/// that would cover text, so there it goes under the button right of the
+/// anchor. `None` if the anchor is too small to hold it.
 pub fn inside_right(found: &Found, size: i32, gap: i32) -> Option<Rect> {
     let anchor = found.anchor;
     if anchor.width() < 4 * size || anchor.height() < size {
         return None;
+    }
+    let beside = found
+        .obstacles
+        .iter()
+        .filter(|o| !o.is_tiny() && o.left >= anchor.right - gap)
+        .filter(|o| o.top >= anchor.top && o.bottom <= anchor.bottom)
+        .min_by_key(|o| o.left);
+    if let Some(button) = beside
+        && button.bottom + size <= anchor.bottom
+    {
+        let left = button.left + (button.width() - size) / 2;
+        return Some(Rect::new(left, button.bottom, size, size));
     }
     Some(Rect::new(
         anchor.right - gap - size,
@@ -284,6 +327,69 @@ pub fn inside_right(found: &Found, size: i32, gap: i32) -> Option<Rect> {
         size,
         size,
     ))
+}
+
+/// Where [`Dock::Call`] goes: right of the anchor on its line; in the
+/// anchor's own right end if a button is there, since the anchor is wider
+/// than its text; or above its parent if that has no room either. `None` for
+/// a hidden anchor.
+pub fn after(found: &Found, width: i32, height: i32, gap: i32) -> Option<Rect> {
+    let Found {
+        anchor,
+        obstacles,
+        bounds,
+    } = found;
+    if anchor.is_tiny() {
+        return None;
+    }
+    let top = anchor.top + (anchor.height() - height) / 2;
+    let spot = Rect::new(anchor.right + gap, top, width, height);
+    let in_the_way = obstacles
+        .iter()
+        .filter(|o| !o.is_tiny() && o.overlaps(&spot))
+        .map(|o| o.left)
+        .min();
+    let end = in_the_way.map_or(bounds.right, |left| left - gap);
+    let left = spot.left.min(end - width);
+    let covered = anchor.right - left;
+    Some(if covered <= anchor.width() / 4 {
+        Rect::new(left, top, width, height)
+    } else {
+        Rect::new(bounds.left, bounds.top - gap - height, width, height)
+    })
+}
+
+/// Where [`Dock::Counter`] goes: in the strip above the anchor, at its
+/// parent's right end, or inside the anchor left of [`Dock::Typing`] if
+/// something's there. `None` if neither has room.
+pub fn above_right(found: &Found, width: i32, height: i32, gap: i32) -> Option<Rect> {
+    let Found {
+        anchor,
+        obstacles,
+        bounds,
+    } = found;
+    if anchor.is_tiny() {
+        return None;
+    }
+    let above = Rect::new(
+        bounds.right - 4 * gap - width,
+        anchor.top - gap - height,
+        width,
+        height,
+    );
+    // What the anchor lies on, like the message list on Linux, isn't in the way.
+    let in_the_way = |o: &Rect| !o.is_tiny() && o.overlaps(&above) && !o.overlaps(anchor);
+    if above.top >= bounds.top && !obstacles.iter().any(in_the_way) {
+        return Some(above);
+    }
+    (anchor.width() > 4 * width).then(|| {
+        Rect::new(
+            anchor.right - 2 * gap - 2 * height - width,
+            anchor.top + (anchor.height() - height) / 2,
+            width,
+            height,
+        )
+    })
 }
 
 /// Where the pencil for an edited message goes: a `size` square `gap` right
@@ -507,11 +613,81 @@ mod tests {
             inside_right(&found, 32, 4),
             Some(Rect::new(1858, 1058, 32, 32))
         );
+        // The buttons stay by the first line; the text wraps up to them.
+        let gift = Rect::new(1894, 1058, 32, 32);
+        let one_line = Found {
+            obstacles: vec![gift, gift.offset(40, 0)],
+            ..found.clone()
+        };
+        assert_eq!(
+            inside_right(&one_line, 32, 4),
+            Some(Rect::new(1858, 1058, 32, 32))
+        );
+        for height in [78, 276] {
+            let lines = Found {
+                anchor: Rect::new(743, 1046, 1151, height),
+                ..one_line.clone()
+            };
+            assert_eq!(
+                inside_right(&lines, 32, 4),
+                Some(Rect::new(1894, 1090, 32, 32))
+            );
+        }
         let squeezed = Found {
             anchor: Rect::new(0, 0, 100, 56),
             ..found
         };
         assert_eq!(inside_right(&squeezed, 32, 4), None);
+    }
+
+    #[test]
+    fn the_counter_goes_above_the_message_box_or_inside_it() {
+        // From the same dump as the message box above.
+        let mut found = Found {
+            anchor: Rect::new(743, 1046, 1151, 56),
+            obstacles: vec![Rect::new(1894, 1058, 32, 32)],
+            bounds: Rect::new(671, 1021, 1436, 90),
+        };
+        assert_eq!(
+            above_right(&found, 120, 18, 4),
+            Some(Rect::new(1971, 1024, 120, 18))
+        );
+        // The message list reaches behind the box.
+        found.obstacles.push(Rect::new(671, 200, 1436, 860));
+        assert_eq!(
+            above_right(&found, 120, 18, 4),
+            Some(Rect::new(1971, 1024, 120, 18))
+        );
+        // A reply's bar takes the strip.
+        found.obstacles.push(Rect::new(671, 1021, 1436, 24));
+        assert_eq!(
+            above_right(&found, 120, 18, 4),
+            Some(Rect::new(1730, 1065, 120, 18))
+        );
+    }
+
+    #[test]
+    fn the_call_timer_goes_after_the_status_or_above_it() {
+        let mut found = Found {
+            anchor: Rect::new(20, 100, 110, 18),
+            obstacles: vec![Rect::new(20, 100, 110, 18), Rect::new(20, 120, 180, 16)],
+            bounds: Rect::new(20, 98, 220, 40),
+        };
+        assert_eq!(after(&found, 84, 18, 6), Some(Rect::new(136, 100, 84, 18)));
+        found.obstacles.push(Rect::new(180, 98, 24, 24));
+        assert_eq!(after(&found, 84, 18, 6), Some(Rect::new(20, 74, 84, 18)));
+        // From a dump: the status is wider than "Voice Connected", which ends
+        // at 177, and reaches almost to the buttons.
+        let wide = Found {
+            anchor: Rect::new(60, 559, 155, 24),
+            obstacles: vec![
+                Rect::new(60, 559, 155, 24),
+                Rect::new(60, 582, 155, 18),
+                Rect::new(286, 564, 32, 32),
+            ],
+            bounds: Rect::new(8, 553, 359, 159),
+        };
+        assert_eq!(after(&wide, 84, 18, 6), Some(Rect::new(196, 562, 84, 18)));
     }
 
     #[test]
@@ -793,16 +969,36 @@ mod tests {
             obstacles: Vec::new(),
             bounds: window,
         };
-        assert_eq!(menu_row(&found, 52, 4), Some(Rect::new(915, 378, 222, 52)));
+        assert_eq!(
+            menu_row(&found, 120, 52, 4),
+            Some(Rect::new(915, 378, 222, 52))
+        );
         let high = Found {
             anchor: Rect::new(915, 200, 222, 300),
             ..found.clone()
         };
-        assert_eq!(menu_row(&high, 52, 4), Some(Rect::new(915, 504, 222, 52)));
+        assert_eq!(
+            menu_row(&high, 120, 52, 4),
+            Some(Rect::new(915, 504, 222, 52))
+        );
         let full = Found {
             anchor: Rect::new(915, 125, 222, 980),
             ..found
         };
-        assert_eq!(menu_row(&full, 52, 4), None);
+        assert_eq!(menu_row(&full, 120, 52, 4), None);
+        // A narrow menu gets a wider row, kept inside the window.
+        let narrow = Found {
+            anchor: Rect::new(700, 300, 148, 54),
+            ..full.clone()
+        };
+        let row = menu_row(&narrow, 176, 52, 4);
+        assert_eq!(row, Some(Rect::new(700, 358, 176, 52)));
+        let right = narrow.bounds.right;
+        let edge = Found {
+            anchor: Rect::new(right - 148, 300, 148, 54),
+            ..narrow
+        };
+        let row = menu_row(&edge, 176, 52, 4);
+        assert_eq!(row, Some(Rect::new(right - 176, 358, 176, 52)));
     }
 }

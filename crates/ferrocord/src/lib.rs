@@ -20,6 +20,19 @@ pub trait Plugin: Send + Sync {
         Action::Pass
     }
 
+    /// Gateway events on their way to the client, after `on_gateway_event`: as
+    /// Discord sent them, or as another plugin made them. Every enabled plugin
+    /// edits the data in place, in order, and says whether it changed it.
+    fn on_gateway_data(&self, _event: &str, _data: &mut Value) -> bool {
+        false
+    }
+
+    /// State for one new gateway connection, for plugins that need to see or
+    /// send what goes from the client to Discord.
+    fn client_session(&self) -> Option<Box<dyn ClientSession>> {
+        None
+    }
+
     /// HTTP requests client → Discord (e.g. block /science for NoTrack)
     fn on_request(&self, _method: &str, _path: &str) -> Action {
         Action::Pass
@@ -45,6 +58,25 @@ pub trait Plugin: Send + Sync {
     /// accepted. `query` is the client's original one. Like `on_request_body`,
     /// every such plugin edits in place.
     fn on_response_body(&self, _method: &str, _path: &str, _query: &str, _body: &mut Value) {}
+}
+
+/// A plugin's side of one gateway connection, kept until it closes. `on` says
+/// whether the plugin is enabled; one that's off should only watch.
+pub trait ClientSession: Send {
+    /// An event from Discord, as it came.
+    fn on_dispatch(&mut self, _event: &str, _data: &Value) {}
+
+    /// A message client → Discord, by its op and data. Edits the data in place
+    /// and says whether it changed it.
+    fn on_client_message(&mut self, _on: bool, _op: u64, _data: &mut Value) -> bool {
+        false
+    }
+
+    /// Asked about once a second: a message of its own to send to Discord, as
+    /// op and data.
+    fn poll(&mut self, _on: bool) -> Option<(u64, Value)> {
+        None
+    }
 }
 
 /// The dispatch rule for every hook: skip plugins `enabled` says are off, and

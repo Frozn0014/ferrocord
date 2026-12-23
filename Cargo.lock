@@ -558,7 +558,7 @@ dependencies = [
 
 [[package]]
 name = "ferrocord"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "crossterm",
@@ -580,11 +580,13 @@ dependencies = [
  "webpki-roots",
  "windows-sys 0.101.0",
  "winresource",
+ "x11rb",
+ "zbus",
 ]
 
 [[package]]
 name = "ferrocord-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "dirs",
@@ -598,7 +600,7 @@ dependencies = [
 
 [[package]]
 name = "ferrocord-ui"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "ash",
  "egui",

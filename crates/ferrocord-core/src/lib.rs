@@ -64,6 +64,18 @@ pub const CATALOG: &[Category] = &[
                 "TextReplace",
                 "replace text in messages you send ([TextReplace] rules)",
             ),
+            (
+                "CharacterCounter",
+                "count the characters in the message box (needs the overlay)",
+            ),
+            (
+                "CopyEmojiMarkdown",
+                "copy emojis as markdown from the emoji picker (needs the overlay)",
+            ),
+            (
+                "GifPaste",
+                "picking a GIF puts its link in the message box (needs the overlay)",
+            ),
         ],
     },
     Category {
@@ -77,6 +89,20 @@ pub const CATALOG: &[Category] = &[
             (
                 "EditHistory",
                 "show the old text under edited messages (needs MessageLogger)",
+            ),
+        ],
+    },
+    Category {
+        name: "Reading messages",
+        plugins: &[
+            (
+                "DontRoundMyTimestamps",
+                "round relative times down: 7.6 years ago is 7, not 8",
+            ),
+            ("iLoveSpam", "don't hide messages from likely spammers"),
+            (
+                "AlwaysTrust",
+                "skip the warnings for untrusted links and risky downloads (needs the overlay)",
             ),
         ],
     },
@@ -105,7 +131,32 @@ pub const CATALOG: &[Category] = &[
             ),
         ],
     },
+    Category {
+        name: "Calls & status",
+        plugins: &[
+            (
+                "CallTimer",
+                "show how long you've been in a call (needs the overlay)",
+            ),
+            (
+                "CustomIdle",
+                "choose when you go idle ([CustomIdle] idle_timeout)",
+            ),
+        ],
+    },
 ];
+
+/// Plugins that stay off until the config lists them as `true`, unlike the
+/// rest, which run unless listed as `false`. For ones nobody should get just
+/// by updating: AlwaysTrust takes a security warning away, and
+/// DontRoundMyTimestamps changes text in other people's messages.
+pub const OPT_IN: &[&str] = &["AlwaysTrust", "DontRoundMyTimestamps"];
+
+/// Whether a plugin runs, from what the config says about it. Both the proxy
+/// and the overlay ask this, so they agree.
+pub fn plugin_enabled(name: &str, listed: Option<bool>) -> bool {
+    listed.unwrap_or_else(|| !OPT_IN.contains(&name))
+}
 
 #[cfg(test)]
 mod tests {

@@ -31,7 +31,7 @@ pub fn socket_path() -> Option<std::path::PathBuf> {
 
 /// Bumped on a change one side can't read from the other. A side that gets a
 /// hello with another version closes the link.
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 
 /// Longest line either side accepts, so a broken peer can't make the other
 /// buffer without end. A backlog of a thousand long messages fits.
@@ -56,6 +56,12 @@ pub enum ToProxy {
     Viewing {
         channel_id: String,
     },
+    /// Go back online (CustomIdle). It answers with [`ToUi::Idle`].
+    ExitIdle,
+    /// The markdown of a custom emoji. It answers with [`ToUi::Emoji`].
+    Emoji {
+        emoji: EmojiQuery,
+    },
 }
 
 /// Proxy → overlay.
@@ -78,6 +84,15 @@ pub enum ToUi {
         /// The member counts of the server you're in, if you're in one.
         #[serde(default)]
         stats: Option<GuildStats>,
+        /// When you joined the call you're in, in Unix milliseconds.
+        #[serde(default)]
+        call: Option<u64>,
+        /// Whether you have full Nitro, which doubles the message length.
+        #[serde(default)]
+        nitro: bool,
+        /// CustomIdle keeps you idle until you say otherwise.
+        #[serde(default)]
+        idle: bool,
     },
     /// A message was deleted or edited.
     Logged {
@@ -104,6 +119,32 @@ pub enum ToUi {
     Stats {
         stats: Option<GuildStats>,
     },
+    /// You joined, moved between or left (`None`) voice channels.
+    Call {
+        since: Option<u64>,
+    },
+    /// Whether you have full Nitro.
+    Account {
+        nitro: bool,
+    },
+    /// You're back, but CustomIdle keeps you idle until you say otherwise;
+    /// or no longer.
+    Idle {
+        held: bool,
+    },
+    /// The answer to [`ToProxy::Emoji`]. `None`: the proxy doesn't know it.
+    Emoji {
+        emoji: EmojiQuery,
+        markdown: Option<String>,
+    },
+}
+
+/// A custom emoji as the overlay reads it from the emoji picker.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct EmojiQuery {
+    /// `None` if the app doesn't say; the name then has to be unique.
+    pub id: Option<String>,
+    pub name: String,
 }
 
 /// How many members the server you're in has: online, in all, and in a
@@ -206,6 +247,19 @@ mod tests {
                     keyword: "rust".into(),
                 }],
                 stats: None,
+                call: Some(1_700_000_000_000),
+                nitro: true,
+                idle: false,
+            },
+            ToUi::Call { since: None },
+            ToUi::Account { nitro: false },
+            ToUi::Idle { held: true },
+            ToUi::Emoji {
+                emoji: EmojiQuery {
+                    id: None,
+                    name: "crab".into(),
+                },
+                markdown: Some("<:crab:1>".into()),
             },
             ToUi::Logged { entry },
             ToUi::Channel {
@@ -244,7 +298,7 @@ mod tests {
             assert_eq!(decode::<ToUi>(&line).unwrap(), message);
         }
         let hello = encode(&ToProxy::Hello { version: VERSION }).unwrap();
-        assert_eq!(hello, "{\"type\":\"hello\",\"version\":5}\n");
+        assert_eq!(hello, "{\"type\":\"hello\",\"version\":6}\n");
         let clear = encode(&ToProxy::ClearGhosts {
             message_ids: vec!["3".into()],
         })

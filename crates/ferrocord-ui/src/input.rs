@@ -15,7 +15,7 @@
 //! fields has the keyboard (see [`typed`]).
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::Graphics::Gdi::ScreenToClient;
+use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT,
     TrackMouseEvent, VIRTUAL_KEY, VK_A, VK_BACK, VK_CONTROL, VK_DELETE, VK_END, VK_ESCAPE, VK_F12,
@@ -125,6 +125,12 @@ pub fn handle(hwnd: isize, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Handled 
     if matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN) {
         crate::anchor::watch_menus();
     }
+    if matches!(msg, WM_MOUSEWHEEL | WM_POINTERWHEEL) {
+        crate::anchor::scrolled();
+    }
+    if let Some(taken) = gif_click(hwnd, msg, lparam) {
+        return taken;
+    }
     if msg == WM_RBUTTONDOWN {
         // Before the app opens its menu: was it on a deleted message?
         let mut point = POINT::default();
@@ -177,6 +183,31 @@ pub fn handle(hwnd: isize, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Handled 
             }
             None => Handled::default(),
         },
+    }
+}
+
+thread_local! {
+    /// A press on a GIF was taken, and its release isn't for the app either.
+    static GIF_PRESSED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Takes a click on a GIF in the picker, for GifPaste.
+fn gif_click(hwnd: isize, msg: u32, lparam: LPARAM) -> Option<Handled> {
+    match msg {
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+            let (x, y) = words(lparam);
+            let mut point = POINT { x, y };
+            // SAFETY: a plain call with a valid in/out pointer.
+            let known = unsafe { ClientToScreen(HWND(hwnd as _), &mut point) }.as_bool();
+            let taken = known
+                && !over_overlay(hwnd, x, y)
+                && window::visible()
+                && crate::anchor::take_gif_click(hwnd, point.x, point.y);
+            GIF_PRESSED.set(taken);
+            taken.then(|| Handled::taken(0))
+        }
+        WM_LBUTTONUP if GIF_PRESSED.take() => Some(Handled::taken(0)),
+        _ => None,
     }
 }
 

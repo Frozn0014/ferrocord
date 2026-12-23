@@ -343,7 +343,9 @@ fn create_layer(
             Quality: 0,
         },
         BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-        BufferCount: 2,
+        // While messages scroll it's drawn more than once a refresh. With only
+        // two, that could clear the one on screen.
+        BufferCount: 3,
         Scaling: DXGI_SCALING_STRETCH,
         SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
         AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
@@ -373,8 +375,8 @@ fn create_layer(
     }
 }
 
-/// Our own device for the layer: hardware if there is one, otherwise WARP.
-fn create_device() -> Result<ID3D11Device> {
+/// A device of our own, such as the layer's: hardware if there is one, otherwise WARP.
+pub fn create_device() -> Result<ID3D11Device> {
     let mut last = None;
     for driver in [D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP] {
         let mut device = None;

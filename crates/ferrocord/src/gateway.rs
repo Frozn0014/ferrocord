@@ -2,8 +2,9 @@
 //!
 //! Terminates the client's gateway WebSocket, opens our own to Discord with the
 //! same query (version/encoding/compression), and pumps messages both ways.
-//! Discord→client dispatch events run through `on_gateway_event`; client→Discord
-//! is forwarded untouched (no hook for client ops yet).
+//! Discord→client dispatch events run through `on_gateway_event`, then
+//! `on_gateway_data`; client→Discord messages through each plugin's
+//! `client_session`.
 //!
 //! shortcut: only `encoding=json` (plain, `zlib-stream` or `zstd-stream`) is
 //! decoded; `encoding=etf` is forwarded byte-for-byte without dispatch. Add an
@@ -13,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
-use ferrocord::{Action, Plugin, first_action};
+use ferrocord::{Action, ClientSession, Plugin, first_action};
 use ferrocord_core::gateway::{ZlibDeflater, ZlibInflater, ZstdDeflater, ZstdInflater};
 use futures_util::{SinkExt, StreamExt};
 use parking_lot::RwLock;
@@ -72,6 +73,9 @@ where
     // The latest sequence number Discord sent, which our own events reuse.
     let mut seq = None;
     let mut injected = injector().subscribe();
+    let mut sessions = Sessions::new(&plugins, config.clone());
+    let mut tick = tokio::time::interval(POLL);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
     loop {
         tokio::select! {
@@ -79,7 +83,7 @@ where
                 let Some(msg) = msg else { break };
                 match msg? {
                     m @ (Message::Text(_) | Message::Binary(_)) if json => {
-                        for out in process_discord(&mut codec, m, &plugins, &config, &mut seq)? {
+                        for out in process_discord(&mut codec, m, &plugins, &config, &mut sessions, &mut seq)? {
                             client_tx.send(out).await?;
                         }
                     }
@@ -101,10 +105,17 @@ where
                     client_tx.send(reencode(&mut codec, br#"{"op":9,"d":false}"#, compressed)?).await?;
                     continue;
                 }
+                let msg = if json { sessions.on_client_message(msg) } else { msg };
                 let close = msg.is_close();
                 upstream_tx.send(msg).await?;
                 if close {
                     break;
+                }
+            }
+            // Once Discord has sent an event there's a session to speak in.
+            _ = tick.tick(), if json && seq.is_some() => {
+                for message in sessions.poll() {
+                    upstream_tx.send(message).await?;
                 }
             }
             events = injected.recv() => {
@@ -120,6 +131,74 @@ where
         }
     }
     Ok(())
+}
+
+/// How often plugins may send something of their own to Discord.
+const POLL: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The plugins' sides of one gateway connection, with each plugin's name.
+struct Sessions {
+    sessions: Vec<(&'static str, Box<dyn ClientSession>)>,
+    config: Arc<RwLock<Config>>,
+}
+
+impl Sessions {
+    fn new(plugins: &[Box<dyn Plugin>], config: Arc<RwLock<Config>>) -> Self {
+        Sessions {
+            sessions: plugins
+                .iter()
+                .filter_map(|p| Some((p.name(), p.client_session()?)))
+                .collect(),
+            config,
+        }
+    }
+
+    fn on_dispatch(&mut self, event: &str, data: &Value) {
+        for (_, session) in &mut self.sessions {
+            session.on_dispatch(event, data);
+        }
+    }
+
+    /// Offers a client's message to the plugins. Anything they leave alone,
+    /// and anything but plain JSON text, comes back byte for byte.
+    fn on_client_message(&mut self, msg: Message) -> Message {
+        let Message::Text(text) = &msg else {
+            return msg;
+        };
+        let Ok(mut value) = serde_json::from_str::<Value>(text.as_str()) else {
+            return msg;
+        };
+        let Some(op) = value.get("op").and_then(Value::as_u64) else {
+            return msg;
+        };
+        let Some(data) = value.get_mut("d") else {
+            return msg;
+        };
+        let mut changed = false;
+        for (name, session) in &mut self.sessions {
+            // Lock only for the check, as in `dispatch`.
+            let on = self.config.read().enabled(name);
+            changed |= session.on_client_message(on, op, data);
+        }
+        if changed {
+            Message::text(value.to_string())
+        } else {
+            msg
+        }
+    }
+
+    fn poll(&mut self) -> Vec<Message> {
+        let mut out = Vec::new();
+        for (name, session) in &mut self.sessions {
+            let on = self.config.read().enabled(name);
+            if let Some((op, d)) = session.poll(on) {
+                out.push(Message::text(
+                    serde_json::json!({ "op": op, "d": d }).to_string(),
+                ));
+            }
+        }
+        out
+    }
 }
 
 type Injected = Arc<Vec<(String, Value)>>;
@@ -183,6 +262,7 @@ fn process_discord(
     msg: Message,
     plugins: &[Box<dyn Plugin>],
     config: &RwLock<Config>,
+    sessions: &mut Sessions,
     seq: &mut Option<u64>,
 ) -> Result<Vec<Message>> {
     let (bytes, compressed) = match msg {
@@ -204,11 +284,22 @@ fn process_discord(
         *seq = Some(s);
     }
 
+    if let Some(event) = value.get("t").and_then(Value::as_str) {
+        sessions.on_dispatch(event, value.get("d").unwrap_or(&Value::Null));
+    }
+
     match dispatch(plugins, config, &value) {
-        Action::Pass => Ok(vec![reencode(codec, &bytes, compressed)?]),
+        Action::Pass => {
+            if edit(plugins, config, &mut value) {
+                let bytes = serde_json::to_vec(&value)?;
+                return Ok(vec![reencode(codec, &bytes, compressed)?]);
+            }
+            Ok(vec![reencode(codec, &bytes, compressed)?])
+        }
         Action::Drop => Ok(vec![]),
         Action::Replace(data) => {
             value["d"] = data;
+            edit(plugins, config, &mut value);
             Ok(vec![reencode(
                 codec,
                 &serde_json::to_vec(&value)?,
@@ -223,10 +314,29 @@ fn process_discord(
             .map(|(t, d)| {
                 value["t"] = Value::String(t);
                 value["d"] = d;
+                edit(plugins, config, &mut value);
                 reencode(codec, &serde_json::to_vec(&value)?, compressed)
             })
             .collect(),
     }
+}
+
+/// Runs every enabled plugin's `on_gateway_data` over a dispatch about to go
+/// to the client. Returns whether any changed it.
+fn edit(plugins: &[Box<dyn Plugin>], config: &RwLock<Config>, value: &mut Value) -> bool {
+    let Some(event) = value.get("t").and_then(Value::as_str).map(str::to_owned) else {
+        return false;
+    };
+    let Some(data) = value.get_mut("d") else {
+        return false;
+    };
+    let mut changed = false;
+    for p in plugins {
+        if config.read().enabled(p.name()) {
+            changed |= p.on_gateway_data(&event, data);
+        }
+    }
+    changed
 }
 
 /// First enabled plugin to return something other than `Pass` wins. Only op 0
@@ -348,6 +458,88 @@ mod tests {
         }
     }
 
+    fn no_sessions() -> Sessions {
+        Sessions::new(&[], Arc::new(RwLock::new(Config::default())))
+    }
+
+    /// Edits what others let through or made, and speaks for itself.
+    struct Editor;
+    impl Plugin for Editor {
+        fn name(&self) -> &'static str {
+            "editor"
+        }
+        fn on_gateway_data(&self, event: &str, data: &mut Value) -> bool {
+            if event != "MESSAGE_UPDATE" {
+                return false;
+            }
+            data["edited"] = true.into();
+            true
+        }
+        fn client_session(&self) -> Option<Box<dyn ClientSession>> {
+            struct Side;
+            impl ClientSession for Side {
+                fn on_client_message(&mut self, on: bool, op: u64, data: &mut Value) -> bool {
+                    if !on || op != 3 {
+                        return false;
+                    }
+                    data["status"] = "idle".into();
+                    true
+                }
+                fn poll(&mut self, on: bool) -> Option<(u64, Value)> {
+                    on.then_some((3, Value::Null))
+                }
+            }
+            Some(Box::new(Side))
+        }
+    }
+
+    #[test]
+    fn edits_also_reach_events_another_plugin_made() {
+        let plugins: Vec<Box<dyn Plugin>> = vec![Box::new(DeleteToUpdate), Box::new(Editor)];
+        let cfg = RwLock::new(Config::default());
+        let mut codec = Codec::Zlib(ZlibInflater::new(), ZlibDeflater::new());
+        let mut send = |text: &str| {
+            let out = process_discord(
+                &mut codec,
+                Message::text(text.to_owned()),
+                &plugins,
+                &cfg,
+                &mut no_sessions(),
+                &mut None,
+            );
+            json(out.unwrap()[0].to_text().unwrap())
+        };
+        let made = send(r#"{"op":0,"s":1,"t":"MESSAGE_DELETE","d":{"id":"1"}}"#);
+        assert_eq!(made["d"]["edited"], true);
+        let passed = send(r#"{"op":0,"s":2,"t":"MESSAGE_UPDATE","d":{"id":"1"}}"#);
+        assert_eq!(
+            (&passed["d"]["edited"], &passed["s"]),
+            (&true.into(), &2.into())
+        );
+        let other = send(r#"{"op":0,"s":3,"t":"MESSAGE_CREATE","d":{"id":"1"}}"#);
+        assert_eq!(other["d"].get("edited"), None);
+    }
+
+    #[test]
+    fn client_messages_change_only_where_a_plugin_says_so() {
+        let plugins: Vec<Box<dyn Plugin>> = vec![Box::new(Editor)];
+        let on = Arc::new(RwLock::new(Config::default()));
+        let mut sessions = Sessions::new(&plugins, on);
+        // Spacing no serializer would keep: untouched means byte for byte.
+        let raw = r#"{ "op":1, "d":5 }"#;
+        let out = sessions.on_client_message(Message::text(raw.to_owned()));
+        assert_eq!(out.to_text().unwrap(), raw);
+        let presence = Message::text(r#"{"op":3,"d":{"status":"online"}}"#.to_owned());
+        let out = sessions.on_client_message(presence.clone());
+        assert_eq!(json(out.to_text().unwrap())["d"]["status"], "idle");
+        assert_eq!(sessions.poll().len(), 1);
+
+        let off = toml::from_str::<Config>("[plugins]\neditor = false\n").unwrap();
+        let mut sessions = Sessions::new(&plugins, Arc::new(RwLock::new(off)));
+        assert_eq!(sessions.on_client_message(presence.clone()), presence);
+        assert!(sessions.poll().is_empty());
+    }
+
     fn run(text: &str) -> Option<Message> {
         run_all(text).pop()
     }
@@ -361,6 +553,7 @@ mod tests {
             Message::text(text.to_owned()),
             &plugins,
             &cfg,
+            &mut no_sessions(),
             &mut None,
         )
         .unwrap()
@@ -413,6 +606,7 @@ mod tests {
                 Message::binary(frame),
                 &plugins,
                 &cfg,
+                &mut no_sessions(),
                 &mut None,
             )
             .unwrap()

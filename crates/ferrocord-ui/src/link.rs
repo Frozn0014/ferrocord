@@ -10,7 +10,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use ferrocord_core::link::{self, MAX_LINE, ToProxy, ToUi, VERSION};
+use ferrocord_core::link::{self, EmojiQuery, MAX_LINE, ToProxy, ToUi, VERSION};
 
 use crate::history::History;
 use crate::log::log;
@@ -21,9 +21,24 @@ type Pipe = std::fs::File;
 #[cfg(unix)]
 type Pipe = std::os::unix::net::UnixStream;
 
+/// How long to keep trying while the proxy takes another connection.
+#[cfg(windows)]
+const BUSY: Duration = Duration::from_secs(1);
+
 #[cfg(windows)]
 fn connect() -> std::io::Result<Pipe> {
-    Pipe::options().read(true).write(true).open(link::PIPE_NAME)
+    /// `ERROR_PIPE_BUSY`: someone else just took the pipe, and the proxy
+    /// hasn't made the next one yet.
+    const PIPE_BUSY: i32 = 231;
+    let end = Instant::now() + BUSY;
+    loop {
+        match Pipe::options().read(true).write(true).open(link::PIPE_NAME) {
+            Err(e) if e.raw_os_error() == Some(PIPE_BUSY) && Instant::now() < end => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            result => return result,
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -114,10 +129,39 @@ pub fn viewing(channel_id: &str) {
     });
 }
 
+/// Goes back online, for CustomIdle's "Exit idle".
+pub fn exit_idle() {
+    std::thread::spawn(|| {
+        if let Err(e) = request(&ToProxy::ExitIdle, |reply| {
+            matches!(reply, ToUi::Idle { .. })
+        }) {
+            log!("couldn't go back online: {e}");
+        }
+    });
+}
+
+/// A custom emoji's markdown, if the proxy knows it. Waits for the answer.
+pub fn emoji_markdown(emoji: &EmojiQuery) -> std::io::Result<Option<String>> {
+    let mut answer = None;
+    request(
+        &ToProxy::Emoji {
+            emoji: emoji.clone(),
+        },
+        |reply| match reply {
+            ToUi::Emoji { emoji: e, markdown } if e == emoji => {
+                answer = markdown.clone();
+                true
+            }
+            _ => false,
+        },
+    )?;
+    Ok(answer)
+}
+
 /// Sends one request on a short connection of its own, and reads until
 /// `done` says the proxy has answered it, so the proxy isn't cut off
 /// mid-reply.
-fn request(message: &ToProxy, done: impl Fn(&ToUi) -> bool) -> std::io::Result<()> {
+fn request(message: &ToProxy, mut done: impl FnMut(&ToUi) -> bool) -> std::io::Result<()> {
     let mut pipe = connect()?;
     let hello =
         link::encode(&ToProxy::Hello { version: VERSION }).map_err(std::io::Error::other)?;

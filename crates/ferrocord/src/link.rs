@@ -8,10 +8,12 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::LazyLock;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use ferrocord_core::link::{Change, Channel, Ghost, GuildStats, KeywordHit, Logged, ToUi};
+use ferrocord_core::link::{
+    Change, Channel, EmojiQuery, Ghost, GuildStats, KeywordHit, Logged, ToUi,
+};
 use parking_lot::Mutex;
 use serde_json::Value;
 use tokio::sync::broadcast;
@@ -35,6 +37,8 @@ pub struct ClientState {
     updates: broadcast::Sender<ToUi>,
     /// Overlays connected right now.
     overlays: AtomicUsize,
+    /// How many times "Exit idle" was clicked (CustomIdle).
+    idle_exits: AtomicU64,
 }
 
 #[derive(Default)]
@@ -57,6 +61,15 @@ struct Inner {
     /// The counts last sent for the guild you're in, so an unchanged one
     /// isn't sent again.
     sent_stats: Option<GuildStats>,
+    /// Our own user id.
+    self_id: Option<String>,
+    /// The voice channel you're in, and since when in Unix milliseconds.
+    call: Option<(String, u64)>,
+    nitro: bool,
+    /// CustomIdle keeps you idle until you say otherwise.
+    idle: bool,
+    /// Custom emojis by id: name, and whether it's animated.
+    emojis: HashMap<String, (String, bool)>,
 }
 
 /// What the proxy knows of a guild's members.
@@ -76,6 +89,7 @@ impl ClientState {
             inner: Mutex::new(Inner::default()),
             updates: broadcast::channel(UPDATES_CAP).0,
             overlays: AtomicUsize::new(0),
+            idle_exits: AtomicU64::new(0),
         }
     }
 
@@ -111,6 +125,31 @@ impl ClientState {
             inner.keywords.pop_front();
         }
         let _ = self.updates.send(ToUi::Keyword { hit });
+    }
+
+    /// How many times "Exit idle" was clicked so far.
+    pub fn idle_exits(&self) -> u64 {
+        self.idle_exits.load(Ordering::Relaxed)
+    }
+
+    /// "Exit idle" was clicked. The overlay always hears back.
+    #[cfg_attr(target_os = "macos", allow(dead_code))] // no overlay there
+    pub fn exit_idle(&self) {
+        self.idle_exits.fetch_add(1, Ordering::Relaxed);
+        self.set_idle_held(false);
+    }
+
+    /// CustomIdle keeps you idle until you say otherwise, or no longer.
+    pub fn set_idle_held(&self, held: bool) {
+        self.inner.lock().idle = held;
+        let _ = self.updates.send(ToUi::Idle { held });
+    }
+
+    /// Answers with a custom emoji's markdown, if it's known.
+    #[cfg_attr(target_os = "macos", allow(dead_code))] // no overlay there
+    pub fn emoji(&self, emoji: EmojiQuery) {
+        let markdown = self.inner.lock().emoji_markdown(&emoji);
+        let _ = self.updates.send(ToUi::Emoji { emoji, markdown });
     }
 
     /// Forgets the ghosts with these message ids and returns them, for the
@@ -175,6 +214,7 @@ impl ClientState {
     /// names of channels and the guilds' member counts.
     pub fn on_gateway_event(&self, event: &str, data: &Value) {
         let mut inner = self.inner.lock();
+        self.account(&mut inner, event, data);
         match event {
             "GUILD_MEMBER_LIST_UPDATE" => {
                 let Some(guild) = str_field(data, "guild_id") else {
@@ -247,6 +287,7 @@ impl ClientState {
                     }
                 }
             }
+            "GUILD_EMOJIS_UPDATE" => inner.learn_emojis(data),
             // These say which guild a channel is in, for one whose guild
             // the proxy hasn't seen with its channels.
             "MESSAGE_CREATE" | "TYPING_START" => {
@@ -287,6 +328,50 @@ impl ClientState {
                 | "VOICE_STATE_UPDATE_BATCH"
         ) {
             self.push_stats(&mut inner);
+        }
+    }
+
+    /// Learns who you are, whether you have Nitro and which call you're in.
+    fn account(&self, inner: &mut Inner, event: &str, data: &Value) {
+        let call = inner.call.clone();
+        match event {
+            "READY" => {
+                let user = data.get("user").unwrap_or(&Value::Null);
+                inner.self_id = str_field(user, "id").map(str::to_owned);
+                self.set_nitro(inner, user);
+                inner.call = None;
+                for guild in array(data, "guilds") {
+                    for state in array(guild, "voice_states") {
+                        inner.own_voice(state);
+                    }
+                }
+            }
+            "USER_UPDATE" if str_field(data, "id") == inner.self_id.as_deref() => {
+                self.set_nitro(inner, data);
+            }
+            "VOICE_STATE_UPDATE" => inner.own_voice(data),
+            "VOICE_STATE_UPDATE_BATCH" => {
+                for state in array(data, "voice_states") {
+                    inner.own_voice(state);
+                }
+            }
+            _ => {}
+        }
+        if inner.call != call {
+            let since = inner.call.as_ref().map(|(_, since)| *since);
+            let _ = self.updates.send(ToUi::Call { since });
+        }
+    }
+
+    fn set_nitro(&self, inner: &mut Inner, user: &Value) {
+        let Some(kind) = user.get("premium_type") else {
+            return;
+        };
+        // 2 is full Nitro; Classic and Basic keep the shorter messages.
+        let nitro = kind.as_u64() == Some(2);
+        if inner.nitro != nitro {
+            inner.nitro = nitro;
+            let _ = self.updates.send(ToUi::Account { nitro });
         }
     }
 
@@ -350,6 +435,57 @@ impl Inner {
             ghosts: self.ghosts.iter().cloned().collect(),
             keywords: self.keywords.iter().cloned().collect(),
             stats: self.stats(),
+            call: self.call.as_ref().map(|(_, since)| *since),
+            nitro: self.nitro,
+            idle: self.idle,
+        }
+    }
+
+    /// Applies a voice state if it's yours: starts, moves or ends the call.
+    fn own_voice(&mut self, state: &Value) {
+        if self.self_id.is_none() || str_field(state, "user_id") != self.self_id.as_deref() {
+            return;
+        }
+        let Some(channel) = str_field(state, "channel_id") else {
+            self.call = None;
+            return;
+        };
+        let connected = state.get("connected_at").and_then(connected_at);
+        let running = self
+            .call
+            .as_ref()
+            .filter(|(id, _)| id == channel)
+            .map(|(_, since)| *since);
+        let since = connected.or(running).unwrap_or_else(unix_millis);
+        self.call = Some((channel.to_owned(), since));
+    }
+
+    /// The markdown of the emoji with this id, or the only one with this
+    /// name.
+    fn emoji_markdown(&self, emoji: &EmojiQuery) -> Option<String> {
+        // Phoenix tells emojis of one name apart as `name~1`.
+        let name = match emoji.name.rsplit_once('~') {
+            Some((name, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => name,
+            _ => emoji.name.as_str(),
+        };
+        let (id, (name, animated)) = match &emoji.id {
+            Some(id) => self.emojis.get_key_value(id)?,
+            None => {
+                let mut named = self.emojis.iter().filter(|(_, (n, _))| n == name);
+                named.next().filter(|_| named.next().is_none())?
+            }
+        };
+        let a = if *animated { "a" } else { "" };
+        Some(format!("<{a}:{name}:{id}>"))
+    }
+
+    fn learn_emojis(&mut self, holder: &Value) {
+        for emoji in array(holder, "emojis") {
+            if let (Some(id), Some(name)) = (str_field(emoji, "id"), str_field(emoji, "name")) {
+                let animated = emoji.get("animated").and_then(Value::as_bool) == Some(true);
+                self.emojis
+                    .insert(id.to_owned(), (name.to_owned(), animated));
+            }
         }
     }
 
@@ -393,6 +529,7 @@ impl Inner {
                 }
             }
         }
+        self.learn_emojis(guild);
         let suffix = name.map(str::to_owned);
         for channel in array(guild, "channels").chain(array(guild, "threads")) {
             self.learn_guild_channel(channel, id, suffix.as_deref());
@@ -489,6 +626,17 @@ fn voice_state(voice: &mut HashSet<String>, state: &Value) {
     } else {
         voice.remove(user);
     }
+}
+
+/// When a voice state says its user connected, in Unix milliseconds. Discord
+/// gives seconds; anything too big for those is taken as milliseconds.
+fn connected_at(value: &Value) -> Option<u64> {
+    let at = value
+        .as_u64()
+        .or_else(|| value.as_f64().map(|f| f as u64))
+        .or_else(|| value.as_str()?.parse().ok())
+        .filter(|&at| at > 0)?;
+    Some(if at < 100_000_000_000 { at * 1000 } else { at })
 }
 
 fn is_snowflake(s: &str) -> bool {
@@ -677,7 +825,7 @@ pub mod pipe {
                     "overlay speaks version {version}, the proxy {VERSION}"
                 )));
             }
-            Ok(ToProxy::ClearGhosts { .. } | ToProxy::Viewing { .. }) => {
+            Ok(_) => {
                 return Err(std::io::Error::other("no hello"));
             }
             Err(e) => return Err(std::io::Error::other(format!("bad hello: {e}"))),
@@ -718,6 +866,8 @@ pub mod pipe {
                         crate::gateway::delete_ghosts(&ghosts);
                     }
                     Some(Ok(ToProxy::Viewing { channel_id })) => state.viewing(&channel_id),
+                    Some(Ok(ToProxy::ExitIdle)) => state.exit_idle(),
+                    Some(Ok(ToProxy::Emoji { emoji })) => state.emoji(emoji),
                     Some(Ok(ToProxy::Hello { .. })) => {}
                 },
                 update = updates.recv() => match update {
@@ -1040,6 +1190,71 @@ mod tests {
         assert_eq!(viewed_channel("DELETE", &format!("{p}/messages/456")), None);
         assert_eq!(viewed_channel("GET", "/api/v9/channels/@me/messages"), None);
         assert_eq!(viewed_channel("GET", "/api/v9/users/@me"), None);
+    }
+
+    fn sent(updates: &mut broadcast::Receiver<ToUi>) -> Vec<ToUi> {
+        std::iter::from_fn(|| updates.try_recv().ok()).collect()
+    }
+
+    #[test]
+    fn the_call_timer_follows_your_own_voice_state() {
+        let state = ClientState::new();
+        state.on_gateway_event("READY", &json!({"user": {"id": "me", "premium_type": 2}}));
+        let (_, mut updates) = state.subscribe();
+        let voice = |user: &str, channel: Option<&str>, at: Value| {
+            state.on_gateway_event(
+                "VOICE_STATE_UPDATE",
+                &json!({"user_id": user, "channel_id": channel, "connected_at": at}),
+            );
+        };
+        // A call in a DM, which has no guild; then someone else, then muting.
+        voice("me", Some("1"), 1_700_000_000.into());
+        voice("them", Some("1"), 1_800_000_000.into());
+        voice("me", Some("1"), Value::Null);
+        assert_eq!(
+            sent(&mut updates),
+            [ToUi::Call {
+                since: Some(1_700_000_000_000)
+            }]
+        );
+        // Another channel starts over, by our own clock when Discord is silent.
+        voice("me", Some("2"), Value::Null);
+        let [ToUi::Call { since: Some(at) }] = sent(&mut updates)[..] else {
+            panic!("no call");
+        };
+        assert!(at > 1_700_000_000_000);
+        voice("me", None, Value::Null);
+        assert_eq!(sent(&mut updates), [ToUi::Call { since: None }]);
+        let ToUi::Backlog { nitro, call, .. } = state.backlog() else {
+            panic!("no backlog");
+        };
+        assert!(nitro && call.is_none());
+    }
+
+    #[test]
+    fn emojis_become_markdown_by_id_or_unique_name() {
+        let state = ClientState::new();
+        state.on_gateway_event(
+            "READY",
+            &json!({"guilds": [
+                {"id": "100", "emojis": [
+                    {"id": "1", "name": "crab"},
+                    {"id": "2", "name": "spin", "animated": true},
+                ]},
+                {"id": "200", "emojis": [{"id": "3", "name": "crab"}]},
+            ]}),
+        );
+        let markdown = |id: Option<&str>, name: &str| {
+            state.inner.lock().emoji_markdown(&EmojiQuery {
+                id: id.map(str::to_owned),
+                name: name.to_owned(),
+            })
+        };
+        assert_eq!(markdown(Some("3"), "crab~1").as_deref(), Some("<:crab:3>"));
+        assert_eq!(markdown(None, "spin~2").as_deref(), Some("<a:spin:2>"));
+        // Two are called that, and one isn't known.
+        assert_eq!(markdown(None, "crab"), None);
+        assert_eq!(markdown(Some("9"), "crab"), None);
     }
 
     #[test]

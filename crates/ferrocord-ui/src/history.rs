@@ -24,6 +24,12 @@ pub struct History {
     keywords: VecDeque<KeywordHit>,
     /// The member counts of the server you're in.
     pub stats: Option<GuildStats>,
+    /// When you joined the call you're in, in Unix milliseconds.
+    pub call: Option<u64>,
+    /// Whether you have full Nitro.
+    pub nitro: bool,
+    /// CustomIdle keeps you idle until you say otherwise.
+    pub idle: bool,
 }
 
 /// Which messages the panel lists.
@@ -44,6 +50,9 @@ impl History {
             ghosts: VecDeque::new(),
             keywords: VecDeque::new(),
             stats: None,
+            call: None,
+            nitro: false,
+            idle: false,
         }
     }
 
@@ -56,12 +65,18 @@ impl History {
                 ghosts,
                 keywords,
                 stats,
+                call,
+                nitro,
+                idle,
             } => {
                 self.entries = entries.into();
                 self.channel = channel;
                 self.ghosts = ghosts.into();
                 self.keywords = keywords.into();
                 self.stats = stats;
+                self.call = call;
+                self.nitro = nitro;
+                self.idle = idle;
                 self.trim();
             }
             ToUi::Logged { entry } => {
@@ -81,6 +96,11 @@ impl History {
                 self.trim();
             }
             ToUi::Stats { stats } => self.stats = stats,
+            ToUi::Call { since } => self.call = since,
+            ToUi::Account { nitro } => self.nitro = nitro,
+            ToUi::Idle { held } => self.idle = held,
+            // The answer to a request, which reads it on its own connection.
+            ToUi::Emoji { .. } => {}
         }
     }
 
@@ -226,6 +246,9 @@ mod tests {
             ghosts: Vec::new(),
             keywords: Vec::new(),
             stats: None,
+            call: None,
+            nitro: false,
+            idle: false,
         });
         h.apply(ToUi::Logged {
             entry: entry("1", "c"),
@@ -267,6 +290,9 @@ mod tests {
             }],
             keywords: Vec::new(),
             stats: None,
+            call: None,
+            nitro: false,
+            idle: false,
         });
         assert_eq!(ids(h.select(&Filter::All)), ["x"]);
         // Ghosts come and go with their own messages.

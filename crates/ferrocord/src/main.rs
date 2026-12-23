@@ -1,5 +1,6 @@
 mod config;
 mod gateway;
+mod idle;
 mod install;
 mod launch;
 mod link;
