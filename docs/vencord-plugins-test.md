@@ -1,17 +1,33 @@
 # Testing the Vencord plugins in a VM
 
-For the `vencord-plugins` branch, which adds nine plugins. The format, lint and
-unit tests pass on Windows. **None of the plugins has been seen working inside
-Discord yet.** The overlay ones find Phoenix's controls by `AutomationId`s that
-were read from strings in the program, not from a running window, so a wrong id
-is the first thing to suspect: the plugin then does nothing.
+For the `vencord-plugins` branch, which adds nine plugins. The unit tests pass on
+Windows, and all but iLoveSpam have been tried inside Discord there (2.0.102109
+to 2.0.102155). The overlay plugins find Phoenix's controls by
+`AutomationId`s that were first read from strings in the program, not from a
+running window, so a wrong id is the first thing to suspect: the plugin then does
+nothing.
 
 On Linux the overlay reads the same controls through AT-SPI, and there
 (2.0.102128) `emoji-cell-*`, `gif-picker-result-*` and `gif-picker-fav-*` don't
 exist: emoji are table cells in `emoji-picker-grid`, and GIFs are buttons in
-`gif-results`. The Windows code still looks for the old ids, so check
-CopyEmojiMarkdown and GifPaste there first. The buttons of the link warning have
-no ids on Linux either, only names.
+`gif-results`. The buttons of the link warning have no ids either, only names.
+
+Windows is the same. UI Automation shows:
+
+- Emoji: each is a `DataItem` holding a `Button`, both with names like
+  `:skull: :skeleton:` and no ids, inside `emoji-picker-grid`. The rows are
+  `DataItem`s too, named after all their emoji.
+- GIFs: buttons without ids inside `gif-results`, each holding the button of its
+  star. A category has no star.
+- Warnings: a `Window` named "Leaving Discord" with a "Visit Site" button, and one
+  named "Potential Dangerous Download" with a "Continue to download" button.
+
+- The emoji and GIF pickers sit beside the `workspace` pane, which keeps the app's
+  controls while they're open.
+
+The Linux code used to expect "Potentially Dangerous Download". Both systems now
+share the title seen on Windows, but the download warning hasn't been tried on
+Linux since.
 
 This list is written for a Claude Code session in the Claude desktop app inside
 the VM, driving Discord by screen, mouse and keyboard. It works by hand too.
@@ -99,24 +115,24 @@ Fill in the result: works, broken (and how), or not tested (and why).
 
 | Plugin | Do | Expect | Relies on | Result |
 |---|---|---|---|---|
-| CallTimer | Join the voice channel, wait, then leave | Green `00:00:05`, counting up, by the call status above the user panel; gone after leaving | `rtc-status` | Linux: works |
-| CallTimer | Set `[CallTimer] format = "human"` | `5s`, `1m 5s` | | Linux: works |
-| CharacterCounter | Type in the message box without sending | `12/2000` above its right end (`/4000` with full Nitro); nothing when empty | `chat-composer`, its Value pattern | Linux: works |
-| CharacterCounter | Select 3 of 12 characters | `3/12/2000` | Its Text pattern | Linux: works |
-| CharacterCounter | Fill the box to 50%, 75%, 90% | Yellow, orange, red | | Linux: works |
-| CopyEmojiMarkdown | Right-click a custom emoji in the emoji picker, click "Copy Emoji Markdown", paste | `<:name:id>`, or `<a:name:id>` if animated | `emoji-cell-*` | Linux: not tested (the server has no custom emoji) |
-| CopyEmojiMarkdown | The same with a standard emoji | The emoji, or `:name:` | `emoji-cell-*` and its name | Linux: works |
-| GifPaste | Copy some text, click a GIF in the picker | Nothing is sent; the picker closes and the GIF's link is in the message box; the clipboard has the first text again | `gif-picker-result-*`, `gif-picker-copy-link`, `chat-composer` | Linux: works |
-| GifPaste | Click the star on a GIF | It becomes a favourite; no link is pasted | `gif-picker-fav-*` | Linux: works |
-| MentionAvatars | View a message that mentions a user, and one that mentions the role with an icon | Avatar or role icon over the `@`; it follows scrolling and isn't drawn over menus | Mentions exposed as `@name` elements inside `message-content-*` | Linux: user mentions work and follow scrolling; roles and menus not tested |
-| CustomIdle | With status Online, use neither mouse nor keyboard for over a minute, then move the mouse | Idle after a minute; then "Welcome back! You're still shown as idle." | The proxy and the overlay | Linux: works |
-| CustomIdle | Click "Exit idle"; repeat with "Stay idle" | Back online; stays idle with the prompt gone | | Linux: works |
-| CustomIdle | Pick Do Not Disturb and wait over a minute | Stays Do Not Disturb | | Linux: works. Going back to Online while Discord thought you were away left you idle; fixed |
-| AlwaysTrust | The user clicks a link whose text hides an untrusted address, `[text](https://…)`; Discord doesn't warn about plain ones | The warning closes by itself and the browser opens the link | `masked-link-confirm` | Linux: the warning is answered and Firefox is started with the link; it didn't stay open on the test display |
-| AlwaysTrust | Download a harmless file that Discord warns about | The warning is answered | `suspicious-download-continue` | Linux: not tested |
-| DontRoundMyTimestamps | The second account sends the timestamp below | Reads as 1 day, not 2, and has no hover date | English client language | Linux: works |
-| DontRoundMyTimestamps | The first account sends the same one | Discord's own "2 days ago" | | Linux: not tested |
-| iLoveSpam | Read a message from an account Discord marks as a likely spammer | Not hidden. Hard to arrange; "not tested" is fine | The proxy | Linux: not tested |
+| CallTimer | Join the voice channel, wait, then leave | Green `00:00:05`, counting up, by the call status above the user panel; gone after leaving | `rtc-status` | Linux: works. Windows: works |
+| CallTimer | Set `[CallTimer] format = "human"` | `5s`, `1m 5s` | | Linux: works. Windows: works |
+| CharacterCounter | Type in the message box without sending | `12/2000` above its right end (`/4000` with full Nitro); nothing when empty | `chat-composer`, its Value pattern | Linux: works. Windows: works |
+| CharacterCounter | Select 3 of 12 characters | `3/12/2000` | Its Text pattern | Linux: works. Windows: works |
+| CharacterCounter | Fill the box to 50%, 75%, 90% | Yellow, orange, red | | Linux: works. Windows: works |
+| CopyEmojiMarkdown | Right-click a custom emoji in the emoji picker, click "Copy Emoji Markdown", paste | `<:name:id>`, or `<a:name:id>` if animated | Buttons in `emoji-picker-grid` | Linux: not tested (the server has no custom emoji). Windows: not tested (the server has no custom emoji) |
+| CopyEmojiMarkdown | The same with a standard emoji | The emoji, or `:name:` | Their names | Linux: works. Windows: works (`:skull:`) |
+| GifPaste | Copy some text, click a GIF in the picker | Nothing is sent; the picker closes and the GIF's link is in the message box; the clipboard has the first text again | Buttons in `gif-results`, `gif-picker-copy-link`, `chat-composer` | Linux: works. Windows: works |
+| GifPaste | Click the star on a GIF | It becomes a favourite; no link is pasted | The button in the GIF's | Linux: works. Windows: works |
+| MentionAvatars | View a message that mentions a user, and one that mentions the role with an icon | Avatar or role icon over the `@`; it follows scrolling and isn't drawn over menus | Mentions exposed as `@name` elements inside `message-content-*` | Linux: user mentions work and follow scrolling; roles and menus not tested. Windows: user mentions work, follow scrolling, and stay under menus, pickers and the "new messages" bar. Roles not tested (no role has an icon) |
+| CustomIdle | With status Online, use neither mouse nor keyboard for over a minute, then move the mouse | Idle after a minute; then "Welcome back! You're still shown as idle." | The proxy and the overlay | Linux: works. Windows: works. Discord's own window keeps showing Online; its servers have you as idle |
+| CustomIdle | Click "Exit idle"; repeat with "Stay idle" | Back online; stays idle with the prompt gone | | Linux: works. Windows: works |
+| CustomIdle | Pick Do Not Disturb and wait over a minute | Stays Do Not Disturb | | Linux: works. Going back to Online while Discord thought you were away left you idle; fixed. Windows: works, and so does going back to Online after it. Doing that while Discord thought you were away wasn't tested |
+| AlwaysTrust | The user clicks a link whose text hides an untrusted address, `[text](https://…)`; Discord doesn't warn about plain ones | The warning closes by itself and the browser opens the link | "Leaving Discord", "Visit Site" | Linux: the warning is answered and Firefox is started with the link; it didn't stay open on the test display. Windows: works |
+| AlwaysTrust | Download a harmless file that Discord warns about | The warning is answered | "Potential Dangerous Download", "Continue to download" | Linux: not tested. Windows: works |
+| DontRoundMyTimestamps | The second account sends the timestamp below | Reads as 1 day, not 2, and has no hover date | English client language | Linux: works. Windows: works |
+| DontRoundMyTimestamps | The first account sends the same one | Discord's own "2 days ago" | | Linux: not tested. Windows: works |
+| iLoveSpam | Read a message from an account Discord marks as a likely spammer | Not hidden. Hard to arrange; "not tested" is fine | The proxy | Linux: not tested. Windows: not tested (no such account) |
 
 For the timestamp, 45 hours ago:
 
@@ -126,6 +142,19 @@ For the timestamp, 45 hours ago:
 
 After the plugin checks, turn each one off in the Ferrocord menu and confirm its
 effect stops.
+
+Windows: done for CallTimer, CharacterCounter, CopyEmojiMarkdown, GifPaste,
+MentionAvatars, CustomIdle and DontRoundMyTimestamps (after restarting Discord);
+all stop. Not done for AlwaysTrust since it was fixed. iLoveSpam had nothing to
+show it on.
+
+Also on Windows: the SilentTyping button moves under the gift icon once a message
+wraps, and is in its old place on one line. "Copy Emoji Markdown" shows over the
+open picker.
+
+Seen on Windows with 2.0.102128, cause unknown: the whole overlay was missing for
+single frames while typing or using the GIF picker. The same steps on 2.0.102155
+didn't show it.
 
 ## When something does nothing
 

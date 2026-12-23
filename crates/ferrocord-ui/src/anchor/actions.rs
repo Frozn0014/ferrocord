@@ -2,8 +2,9 @@
 //! and what it presses there for you: AlwaysTrust, CopyEmojiMarkdown,
 //! GifPaste, CharacterCounter and MentionAvatars.
 //!
-//! All of it goes by the `AutomationId`s Phoenix gives its controls. One
-//! that isn't there means that plugin does nothing.
+//! All of it goes by the `AutomationId`s Phoenix gives its controls, and by
+//! names where there are none. One that isn't there means that plugin does
+//! nothing.
 //!
 //! The Linux half is in `atspi`.
 
@@ -17,8 +18,9 @@ use windows::Win32::Graphics::Gdi::ScreenToClient;
 #[cfg(windows)]
 use windows::Win32::UI::Accessibility::{
     IUIAutomationInvokePattern, IUIAutomationTextPattern, IUIAutomationValuePattern,
-    PropertyConditionFlags_MatchSubstring, UIA_EditControlTypeId, UIA_InvokePatternId,
-    UIA_TextPatternId, UIA_ValuePatternId,
+    PropertyConditionFlags_MatchSubstring, TreeScope, TreeScope_Element, UIA_CONTROLTYPE_ID,
+    UIA_EditControlTypeId, UIA_InvokePatternId, UIA_TextPatternId, UIA_ValuePatternId,
+    UIA_WindowControlTypeId,
 };
 #[cfg(windows)]
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -34,21 +36,16 @@ use super::*;
 #[cfg(windows)]
 use crate::clipboard;
 
-/// The button that goes on to an untrusted link, in the dialog that asks.
-#[cfg(windows)]
-const LINK_CONFIRM: &str = "masked-link-confirm";
-/// The button that downloads a file Discord can't vouch for.
-#[cfg(windows)]
-const DOWNLOAD_CONFIRM: &str = "suspicious-download-continue";
-#[cfg(windows)]
-const EMOJI_CELL: &str = "emoji-cell-";
-#[cfg(windows)]
-const GIF_PICKER: &str = "gif-picker-";
-#[cfg(windows)]
-const GIF_RESULT: &str = "gif-picker-result-";
-/// The star on a GIF, which keeps it as a favourite.
-#[cfg(windows)]
-const GIF_STAR: &str = "gif-picker-fav-";
+/// Discord's warnings about an untrusted link and a risky download: the
+/// dialog's title, and the button that goes on. Neither has an id.
+/// shortcut: English, like [`MESSAGE_ACTIONS`].
+pub(super) const LINK_WARNING: (&str, &str) = ("Leaving Discord", "Visit Site");
+pub(super) const DOWNLOAD_WARNING: (&str, &str) =
+    ("Potential Dangerous Download", "Continue to download");
+/// The grid of the emoji picker, and the panel of the GIF picker. What's in
+/// them has no ids.
+pub(super) const EMOJI_GRID: &str = "emoji-picker-grid";
+pub(super) const GIF_RESULTS: &str = "gif-results";
 pub(super) const GIF_COPY_LINK: &str = "gif-picker-copy-link";
 pub(super) const COMPOSER: &str = "chat-composer";
 
@@ -91,30 +88,15 @@ fn holds(r: &Rect, x: i32, y: i32) -> bool {
 }
 
 /// The emoji a picker cell shows, from a name like `:skull: :skeleton:`,
-/// which lists each name it goes by.
-#[cfg(target_os = "linux")]
+/// which lists each name it goes by. Other names, such as a category's, give
+/// none.
 pub(super) fn named_emoji(names: &str) -> Option<EmojiQuery> {
-    let name = names.split_whitespace().next()?.trim_matches(':');
+    let first = names.split_whitespace().next()?;
+    let name = first.strip_prefix(':')?.strip_suffix(':')?;
     (!name.is_empty()).then(|| EmojiQuery {
         id: None,
         name: name.to_owned(),
     })
-}
-
-/// The emoji a picker cell shows, from its `AutomationId` and name.
-#[cfg(windows)]
-fn emoji_query(automation_id: &str, name: &str) -> Option<EmojiQuery> {
-    let rest = automation_id.strip_prefix(EMOJI_CELL)?;
-    if rest == "menu" {
-        return None;
-    }
-    // Discord's ids have at least 17 digits; a shorter number is a position.
-    let id = rest
-        .split(|c: char| !c.is_ascii_digit())
-        .find(|digits| digits.len() >= 17)
-        .map(str::to_owned);
-    let name = name.trim().trim_matches(':').to_owned();
-    (id.is_some() || !name.is_empty()).then_some(EmojiQuery { id, name })
 }
 
 /// What to copy for an emoji: a custom one's markdown, or a standard one as
@@ -295,14 +277,24 @@ pub(super) fn wait_for<R>(mut step: impl FnMut() -> Option<R>) -> Option<R> {
 }
 
 #[cfg(windows)]
+/// Matches one of Discord's warnings, and in it the button that goes on.
+struct Warning {
+    dialog: IUIAutomationCondition,
+    button: IUIAutomationCondition,
+}
+
+#[cfg(windows)]
 /// The conditions and state this module's searches need.
 pub(super) struct Finders {
     /// Also fetches names, which the other searches have no use for.
     named: IUIAutomationCacheRequest,
-    link_confirm: IUIAutomationCondition,
-    download_confirm: IUIAutomationCondition,
-    emoji_cells: IUIAutomationCondition,
-    gif_picker: IUIAutomationCondition,
+    /// Also fetches the children, to tell a GIF by its star.
+    with_children: IUIAutomationCacheRequest,
+    link_warning: Warning,
+    download_warning: Warning,
+    emoji_grid: IUIAutomationCondition,
+    gif_results: IUIAutomationCondition,
+    buttons: IUIAutomationCondition,
     gif_copy_link: IUIAutomationCondition,
     composer: IUIAutomationCondition,
     edit: IUIAutomationCondition,
@@ -331,18 +323,36 @@ impl Finders {
                     PropertyConditionFlags_MatchSubstring,
                 )
             };
+            let with_children = uia.CreateCacheRequest()?;
+            with_children.AddProperty(UIA_BoundingRectanglePropertyId)?;
+            with_children.AddProperty(UIA_ControlTypePropertyId)?;
+            with_children.SetTreeScope(TreeScope(TreeScope_Element.0 | TreeScope_Children.0))?;
+            let kind = |kind: UIA_CONTROLTYPE_ID| {
+                uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(kind.0))
+            };
+            let called = |of: UIA_CONTROLTYPE_ID, name: &str| {
+                uia.CreateAndCondition(
+                    &uia.CreatePropertyCondition(UIA_NamePropertyId, &VARIANT::from(name))?,
+                    &kind(of)?,
+                )
+            };
+            let warning = |(title, button)| -> Result<Warning> {
+                Ok(Warning {
+                    dialog: called(UIA_WindowControlTypeId, title)?,
+                    button: called(UIA_ButtonControlTypeId, button)?,
+                })
+            };
             Ok(Finders {
                 named,
-                link_confirm: id(LINK_CONFIRM)?,
-                download_confirm: id(DOWNLOAD_CONFIRM)?,
-                emoji_cells: part(UIA_AutomationIdPropertyId, EMOJI_CELL)?,
-                gif_picker: part(UIA_AutomationIdPropertyId, GIF_PICKER)?,
+                with_children,
+                link_warning: warning(LINK_WARNING)?,
+                download_warning: warning(DOWNLOAD_WARNING)?,
+                emoji_grid: id(EMOJI_GRID)?,
+                gif_results: id(GIF_RESULTS)?,
+                buttons: kind(UIA_ButtonControlTypeId)?,
                 gif_copy_link: part(UIA_AutomationIdPropertyId, GIF_COPY_LINK)?,
                 composer: id(COMPOSER)?,
-                edit: uia.CreatePropertyCondition(
-                    UIA_ControlTypePropertyId,
-                    &VARIANT::from(UIA_EditControlTypeId.0),
-                )?,
+                edit: kind(UIA_EditControlTypeId)?,
                 at_names: part(UIA_NamePropertyId, "@")?,
                 answered: Cell::new(false),
             })
@@ -374,22 +384,28 @@ impl Client {
         }
         let finders = &self.finders;
         let mut asking = false;
-        for (condition, on) in [
-            (&finders.link_confirm, features.trust_links),
-            (&finders.download_confirm, features.trust_files),
+        for (warning, on) in [
+            (&finders.link_warning, features.trust_links),
+            (&finders.download_warning, features.trust_files),
         ] {
             if !on {
                 continue;
             }
-            // SAFETY: a plain COM call; not found comes back as an error.
-            let Ok(button) = (unsafe { root.FindFirst(TreeScope_Descendants, condition) }) else {
+            // Both have to match, so no other dialog is ever answered.
+            // SAFETY: plain COM calls; not found comes back as an error.
+            let Ok(button) = (unsafe {
+                root.FindFirst(TreeScope_Children, &warning.dialog)
+                    .and_then(|dialog| dialog.FindFirst(TreeScope_Children, &warning.button))
+            }) else {
                 continue;
             };
             asking = true;
-            if !finders.answered.replace(true)
-                && let Err(e) = invoke(&button)
-            {
-                log!("couldn't answer a warning: {e}");
+            if finders.answered.replace(true) {
+                continue;
+            }
+            match invoke(&button) {
+                Ok(()) => log!("answered a warning about a link or download"),
+                Err(e) => log!("couldn't answer a warning: {e}"),
             }
         }
         if !asking {
@@ -433,23 +449,70 @@ impl Client {
     pub(super) fn cells(&self, root: &IUIAutomationElement) -> Result<Cells> {
         let features = crate::config::features();
         let mut cells = Cells::default();
-        if features.copy_emoji {
-            for (_, id, name, rect) in self.named(root, &self.finders.emoji_cells)? {
-                cells
-                    .emojis
-                    .extend(emoji_query(&id, &name).map(|emoji| (emoji, rect)));
+        let finders = &self.finders;
+        // SAFETY: a plain COM call; not found comes back as an error.
+        let find = |condition: &IUIAutomationCondition| unsafe {
+            root.FindFirstBuildCache(TreeScope_Descendants, condition, &self.cache)
+        };
+        if features.copy_emoji
+            && let Ok(grid) = find(&finders.emoji_grid)
+        {
+            // SAFETY: its bounds were asked for.
+            let shown = unsafe { bounds(&grid)? };
+            // The cells' buttons: a row is named after all it holds.
+            for (_, _, name, rect) in self.named(&grid, &finders.buttons)? {
+                // It has more rows than show.
+                if let Some(rect) = rect.intersect(&shown)
+                    && let Some(emoji) = named_emoji(&name)
+                {
+                    cells.emojis.push((emoji, rect));
+                }
             }
         }
-        if features.gif_paste {
-            for (_, id, _, rect) in self.named(root, &self.finders.gif_picker)? {
-                if id.starts_with(GIF_RESULT) {
-                    cells.gifs.push(rect);
-                } else if id.starts_with(GIF_STAR) {
-                    cells.stars.push(rect);
+        if features.gif_paste
+            && let Ok(results) = find(&finders.gif_results)
+        {
+            // SAFETY: plain COM calls; a stale element fails with an error,
+            // and what's read was asked for.
+            unsafe {
+                let shown = bounds(&results)?;
+                let gifs = results.FindAllBuildCache(
+                    TreeScope_Children,
+                    &finders.buttons,
+                    &finders.with_children,
+                )?;
+                for i in 0..gifs.Length()? {
+                    let gif = gifs.GetElement(i)?;
+                    // A GIF has a star on it. A category, which only opens,
+                    // hasn't, and having no children is an error too.
+                    let Ok(parts) = gif.GetCachedChildren() else {
+                        continue;
+                    };
+                    for j in 0..parts.Length()? {
+                        let part = parts.GetElement(j)?;
+                        if part.CachedControlType()? == UIA_ButtonControlTypeId {
+                            cells.gifs.extend(bounds(&gif)?.intersect(&shown));
+                            cells.stars.extend(bounds(&part)?.intersect(&shown));
+                            break;
+                        }
+                    }
                 }
             }
         }
         Ok(cells)
+    }
+
+    /// The window's own buttons, among them those of the bars Discord puts
+    /// over the messages, such as "5 new messages".
+    pub(super) fn window_buttons(&self, root: &IUIAutomationElement) -> Result<Vec<Rect>> {
+        // SAFETY: plain COM calls; a stale element fails with an error.
+        unsafe {
+            let found =
+                root.FindAllBuildCache(TreeScope_Children, &self.finders.buttons, &self.cache)?;
+            (0..found.Length()?)
+                .map(|i| bounds(&found.GetElement(i)?))
+                .collect()
+        }
     }
 
     /// How many characters are selected and how many there are in the message
@@ -586,14 +649,14 @@ impl Client {
                 .filter(|text| text.starts_with("https://") && !text.contains(char::is_whitespace))
         })
         .ok_or("Copy Link copied no link")?;
-        // The picker empties the pane with the message box while it's open,
-        // so once that's back the picker is gone.
         let composer = wait_for(|| {
-            find(&finders.composer).or_else(|| {
-                window::close_app_menus();
-                std::thread::sleep(4 * STEP_POLL);
-                None
-            })
+            // Not whether anything is open: a tooltip may be, by now.
+            if find(&finders.gif_results).is_none() {
+                return find(&finders.composer);
+            }
+            window::close_app_menus();
+            std::thread::sleep(4 * STEP_POLL);
+            None
         })
         .ok_or("the picker didn't close")?;
         // SAFETY: plain calls. Phoenix gives the box the focus by itself when
@@ -617,7 +680,6 @@ mod tests {
     use super::*;
     use ferrocord_core::link::Mention;
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn an_emoji_goes_by_its_first_name() {
         let name = |names| named_emoji(names).map(|e| e.name);
@@ -625,25 +687,7 @@ mod tests {
         assert_eq!(name(":crab~1:").as_deref(), Some("crab~1"));
         assert_eq!(name(" "), None);
         assert_eq!(name("::"), None);
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn emoji_cells_give_an_id_or_a_name() {
-        let query = |id: Option<&str>, name: &str| {
-            Some(EmojiQuery {
-                id: id.map(str::to_owned),
-                name: name.to_owned(),
-            })
-        };
-        assert_eq!(
-            emoji_query("emoji-cell-3-1550649785743315065", ":crab:"),
-            query(Some("1550649785743315065"), "crab")
-        );
-        assert_eq!(emoji_query("emoji-cell-12", "crab"), query(None, "crab"));
-        assert_eq!(emoji_query("emoji-cell-menu", "Menu"), None);
-        assert_eq!(emoji_query("emoji-cell-12", " "), None);
-        assert_eq!(emoji_query("gif-picker-result-1", "crab"), None);
+        assert_eq!(name("Frequently Used"), None);
     }
 
     #[test]

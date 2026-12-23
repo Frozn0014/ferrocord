@@ -19,8 +19,8 @@ use futures_util::future::{join, join_all};
 use zbus::{OwnedObjectPath, OwnedVariant};
 
 use super::actions::{
-    COMPOSER, GIF_COPY_LINK, MENTION_LINE, STEP_POLL, just_clicked, mention_image, named_emoji,
-    wait_for,
+    COMPOSER, DOWNLOAD_WARNING, EMOJI_GRID, GIF_COPY_LINK, GIF_RESULTS, LINK_WARNING, MENTION_LINE,
+    STEP_POLL, just_clicked, mention_image, named_emoji, wait_for,
 };
 use super::{
     Cells, Docks, GifClick, Look, MEMBERS, MESSAGE_ACTIONS, Mark, ROWS_TRIED, Seen, Wanted,
@@ -43,14 +43,6 @@ const ROOT: &str = "/org/a11y/atspi/accessible/root";
 const WINDOW_COORDS: u32 = 1;
 /// How long one question may wait for the app.
 const TIMEOUT: Duration = Duration::from_secs(1);
-/// The grid of the emoji picker, and the panel of the GIF picker. What's in
-/// them has no ids.
-const EMOJI_GRID: &str = "emoji-picker-grid";
-const GIF_RESULTS: &str = "gif-results";
-/// Discord's warnings about an untrusted link and a risky download: the
-/// dialog's title, and the button that goes on.
-const LINK_WARNING: (&str, &str) = ("Leaving Discord", "Visit Site");
-const DOWNLOAD_WARNING: (&str, &str) = ("Potentially Dangerous Download", "Continue to download");
 /// The start of the id of a message's text.
 const MESSAGE_TEXT: &str = "message-content-";
 /// Controls remembered before starting over.
@@ -1023,7 +1015,7 @@ mod tests {
         let link = dialog("Leaving Discord", "Visit Site");
         assert_eq!(link.warning(LINK_WARNING), Some(11));
         assert_eq!(link.warning(DOWNLOAD_WARNING), None);
-        let file = dialog("Potentially Dangerous Download", "Continue to download");
+        let file = dialog("Potential Dangerous Download", "Continue to download");
         assert_eq!(file.warning(DOWNLOAD_WARNING), Some(11));
         for (title, button) in [
             ("Leave 'Leaving Discord'", "Visit Site"),

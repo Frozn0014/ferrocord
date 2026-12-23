@@ -898,25 +898,29 @@ impl Client {
                     docks,
                     seen: None,
                     channel: None,
-                    menus: self.menus(&root)?,
+                    menus: self.covers(&root)?,
                     cells: None,
                 });
             }
             // Anything else that opens over the app (the inbox, a dialog, a
-            // profile card) does much the same: the pane holding the app is
-            // emptied while it's open.
-            let popups = self.covering_popups(&root)?;
-            if !popups.is_empty() {
+            // profile card) may do much the same.
+            let popups = self.covers(&root)?;
+            let mut cells = Cells::default();
+            if popups.is_empty() {
+                self.uncovered();
+            } else {
                 self.trust(&root);
-                return Ok(Look {
-                    docks,
-                    seen: None,
-                    channel: None,
-                    menus: popups,
-                    cells: Some(self.cells(&root).unwrap_or_default()),
-                });
+                cells = self.cells(&root).unwrap_or_default();
+                if !self.holds_app(&root) {
+                    return Ok(Look {
+                        docks,
+                        seen: None,
+                        channel: None,
+                        menus: popups,
+                        cells: Some(cells),
+                    });
+                }
             }
-            self.uncovered();
             // The toolbars over messages, each with its message's bounds, and
             // those over deleted messages kept on screen apart: the Clear
             // button only docks by those.
@@ -991,7 +995,9 @@ impl Client {
                     }
                 }
             }
-            let toolbar_rects: Vec<Rect> = toolbars.iter().map(|(t, _)| *t).collect();
+            let mut toolbar_rects: Vec<Rect> = toolbars.iter().map(|(t, _)| *t).collect();
+            // Marks stay off the bars over the messages too.
+            toolbar_rects.extend(self.window_buttons(&root).unwrap_or_default());
             // Deleted first: a deleted message with a keyword stays red.
             for (contents, tone) in [
                 (&ghost_contents, Tone::Deleted),
@@ -1026,79 +1032,18 @@ impl Client {
                 docks,
                 seen: Some(seen),
                 channel: self.channel_on_screen(&root, &walker).ok().flatten(),
-                menus: Vec::new(),
-                cells: Some(Cells::default()),
+                menus: popups,
+                cells: Some(cells),
             })
         }
     }
 
-    /// Whether `menu` is the one a right-click on a message opens: its
-    /// items' `AutomationId`s end in `-root-reply`, `-root-copy-text` and
-    /// so on.
-    /// Where each open menu is, from the menu and everything in it: its own
-    /// bounds can stop short of its last rows. Its faint shadow is left out:
-    /// the list unmoved beside a menu shows as a seam, which is worse.
-    fn menus(&self, root: &IUIAutomationElement) -> Result<Vec<Rect>> {
-        // SAFETY: plain COM calls; a stale element fails with an error.
-        unsafe {
-            let menus = root.FindAllBuildCache(TreeScope_Descendants, &self.menu, &self.cache)?;
-            let mut found = Vec::new();
-            for i in 0..menus.Length()? {
-                let menu = menus.GetElement(i)?;
-                let parts =
-                    menu.FindAllBuildCache(TreeScope_Subtree, &self.everything, &self.cache)?;
-                let mut whole: Option<Rect> = None;
-                for j in 0..parts.Length()? {
-                    let part = bounds(&parts.GetElement(j)?)?;
-                    if part.is_tiny() {
-                        continue;
-                    }
-                    whole = Some(whole.map_or(part, |w| w.union(&part)));
-                }
-                if let Some(whole) = whole {
-                    found.push(whole);
-                }
-            }
-            Ok(found)
-        }
-    }
-
-    /// What covers the app now, as [`Client::menus`] gives for menus: the open
-    /// menus, or else, while the pane holding the app is empty or gone,
-    /// the popup that took its place (a profile card, say). Empty when
-    /// nothing does.
+    /// Where the menus and popups open over the app are, the biggest first:
+    /// only so many are left out of the member list's shift. They sit at the
+    /// top level of the tree, beside the pane holding the app and the
+    /// window's own buttons. A full-page one (channel settings, say) covers
+    /// the whole window. Quick, unless a menu is big: it looks at one level.
     fn covers(&self, root: &IUIAutomationElement) -> Result<Vec<Rect>> {
-        let menus = self.menus(root)?;
-        if !menus.is_empty() {
-            return Ok(menus);
-        }
-        self.covering_popups(root)
-    }
-
-    /// The popups covering the app, if the pane holding it is empty or gone
-    /// from the tree; empty if it holds the app. Whatever opens over the app
-    /// (the inbox, a dialog, a profile card) empties the pane and shows at
-    /// the tree's top level, beside it. Quick: it looks at two levels only.
-    fn covering_popups(&self, root: &IUIAutomationElement) -> Result<Vec<Rect>> {
-        // SAFETY: plain COM calls; a stale element fails with an error.
-        let holds_app = unsafe {
-            root.FindFirstBuildCache(TreeScope_Children, &self.workspace, &self.cache)
-                .and_then(|pane| {
-                    pane.FindFirstBuildCache(TreeScope_Children, &self.everything, &self.cache)
-                })
-                .is_ok()
-        };
-        if holds_app {
-            return Ok(Vec::new());
-        }
-        self.popups(root)
-    }
-
-    /// Where the window's popups are, while one is open: what sits at the
-    /// top level of the tree beside the emptied pane, other than the pane,
-    /// the title bar and the window's own buttons, clipped to the window. A
-    /// full-page one (channel settings, say) covers the whole window.
-    fn popups(&self, root: &IUIAutomationElement) -> Result<Vec<Rect>> {
         // SAFETY: plain COM calls; a stale element fails with an error.
         unsafe {
             let window = root.CurrentBoundingRectangle()?;
@@ -1110,28 +1055,73 @@ impl Client {
             };
             let children =
                 root.FindAllBuildCache(TreeScope_Children, &self.everything, &self.cache)?;
-            let mut popups = Vec::new();
+            let mut covers = Vec::new();
             let mut described = Vec::new();
             for i in 0..children.Length()? {
                 let child = children.GetElement(i)?;
-                let r = bounds(&child)?;
                 let kind = child.CachedControlType()?;
                 let id = String::from_utf16_lossy(&child.CachedAutomationId()?);
-                described.push(format!("{} {id:?} {r:?}", kind.0));
-                let part_of_window = id == WORKSPACE_ID
+                if id == WORKSPACE_ID
                     || kind == UIA_ButtonControlTypeId
-                    || kind == UIA_TitleBarControlTypeId;
-                if !part_of_window && !r.is_tiny() {
-                    popups.extend(r.intersect(&window));
+                    || kind == UIA_TitleBarControlTypeId
+                {
+                    continue;
+                }
+                let r = bounds(&child)?;
+                described.push(format!("{} {id:?} {r:?}", kind.0));
+                let whole = if kind == UIA_MenuControlTypeId {
+                    self.whole(&child)?
+                } else {
+                    r
+                };
+                if !whole.is_tiny() {
+                    covers.extend(whole.intersect(&window));
                 }
             }
-            log_popups(&described);
-            // Biggest first: only so many are left out of the member list shift.
-            popups.sort_by_key(|r| std::cmp::Reverse(r.width() as i64 * r.height() as i64));
-            Ok(popups)
+            if !covers.is_empty() {
+                log_popups(&described);
+            }
+            covers.sort_by_key(|r| std::cmp::Reverse(r.width() as i64 * r.height() as i64));
+            Ok(covers)
         }
     }
 
+    /// A menu and everything in it, as its own bounds can stop short of its
+    /// last rows. Its faint shadow is left out: the list unmoved beside a
+    /// menu shows as a seam, which is worse.
+    fn whole(&self, menu: &IUIAutomationElement) -> Result<Rect> {
+        // SAFETY: plain COM calls; a stale element fails with an error.
+        unsafe {
+            let mut whole = bounds(menu)?;
+            let parts =
+                menu.FindAllBuildCache(TreeScope_Descendants, &self.everything, &self.cache)?;
+            for i in 0..parts.Length()? {
+                let part = bounds(&parts.GetElement(i)?)?;
+                if !part.is_tiny() {
+                    whole = whole.union(&part);
+                }
+            }
+            Ok(whole)
+        }
+    }
+
+    /// Whether the pane holding the app still does. A dialog, say, empties it
+    /// while it's open, though the app is still on screen; the emoji and GIF
+    /// pickers don't.
+    fn holds_app(&self, root: &IUIAutomationElement) -> bool {
+        // SAFETY: plain COM calls; not found comes back as an error.
+        unsafe {
+            root.FindFirstBuildCache(TreeScope_Children, &self.workspace, &self.cache)
+                .and_then(|pane| {
+                    pane.FindFirstBuildCache(TreeScope_Children, &self.everything, &self.cache)
+                })
+                .is_ok()
+        }
+    }
+
+    /// Whether `menu` is the one a right-click on a message opens: its
+    /// items' `AutomationId`s end in `-root-reply`, `-root-copy-text` and
+    /// so on.
     fn is_message_menu(&self, menu: &IUIAutomationElement) -> Result<bool> {
         // SAFETY: plain COM calls; a stale element fails with an error.
         unsafe {
