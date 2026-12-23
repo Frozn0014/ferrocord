@@ -58,8 +58,14 @@ pub fn all(dir: &Path, revive: bool, config: Arc<RwLock<Config>>) -> Result<Vec<
             &dir.join("keywords.log"),
             config.clone(),
         )?),
-        Box::new(RelationshipNotifier::open(&dir.join("relationships.log"))?),
-        Box::new(FriendOnlineNotifier::default()),
+        Box::new(RelationshipNotifier::open(
+            &dir.join("relationships.log"),
+            config.clone(),
+        )?),
+        Box::new(FriendOnlineNotifier {
+            config: config.clone(),
+            ..FriendOnlineNotifier::default()
+        }),
         Box::new(MessageLogger::open(
             &dir.join("messages.log"),
             revive,
@@ -748,6 +754,7 @@ impl Plugin for KeywordLogger {
                             str_field(data, "id").unwrap_or_default(),
                         );
                         crate::notify::toast(
+                            &self.config,
                             &format!("\u{201c}{keyword}\u{201d} from {}", author_of(data)),
                             content,
                             &link,
@@ -786,6 +793,7 @@ fn contains_word(hay: &str, needle: &str) -> bool {
 /// are spotted from your own REST `DELETE` and logged with `by_you: true`.
 struct RelationshipNotifier {
     log: JsonlLog,
+    config: Arc<RwLock<Config>>,
     /// Display names by user or guild id (snowflakes don't collide), since the
     /// remove events carry only the id.
     names: Mutex<HashMap<String, String>>,
@@ -798,9 +806,10 @@ struct RelationshipNotifier {
 const BY_YOU_WINDOW: Duration = Duration::from_secs(60);
 
 impl RelationshipNotifier {
-    fn open(path: &Path) -> Result<Self> {
+    fn open(path: &Path, config: Arc<RwLock<Config>>) -> Result<Self> {
         Ok(Self {
             log: JsonlLog::open(path)?,
+            config,
             names: Mutex::new(HashMap::new()),
             by_you: Mutex::new(HashMap::new()),
         })
@@ -854,7 +863,7 @@ impl RelationshipNotifier {
             if let Some((title, text, url)) = notice {
                 tracing::info!("RelationshipNotifier: {text}");
                 // shortcut: no rate limit (removals are rare); add one like KeywordLogger's if they burst.
-                crate::notify::toast(title, &text, &url);
+                crate::notify::toast(&self.config, title, &text, &url);
             }
         }
     }
@@ -929,6 +938,7 @@ impl Plugin for RelationshipNotifier {
 /// idle or do-not-disturb. Friends appearing as invisible count as offline.
 #[derive(Default)]
 struct FriendOnlineNotifier {
+    config: Arc<RwLock<Config>>,
     state: Mutex<FriendState>,
     last_toast: Mutex<Option<Instant>>,
 }
@@ -1037,6 +1047,7 @@ impl Plugin for FriendOnlineNotifier {
                     if last.is_none_or(|t| t.elapsed() >= TOAST_GAP) {
                         *last = Some(Instant::now());
                         crate::notify::toast(
+                            &self.config,
                             "Friend online",
                             &format!("{name} is {}", status_label(status)),
                             &format!("discord://-/users/{id}"),
@@ -1991,7 +2002,7 @@ mod tests {
     #[test]
     fn stale_own_delete_does_not_hide_a_later_removal() {
         let path = temp_log("relationships-stale");
-        let n = RelationshipNotifier::open(&path).unwrap();
+        let n = RelationshipNotifier::open(&path, Arc::default()).unwrap();
         // Our DELETE long ago (it failed); the friend removes us now.
         if let Some(old) = Instant::now().checked_sub(BY_YOU_WINDOW * 2) {
             n.by_you.lock().insert("u1".into(), old);
@@ -2005,7 +2016,7 @@ mod tests {
     #[test]
     fn relationship_notifier_names_removals_and_spots_our_own() {
         let path = temp_log("relationships");
-        let n = RelationshipNotifier::open(&path).unwrap();
+        let n = RelationshipNotifier::open(&path, Arc::default()).unwrap();
         n.on_gateway_event(
             "READY",
             &json(r#"{"users":[{"id":"u1","username":"amy"}],

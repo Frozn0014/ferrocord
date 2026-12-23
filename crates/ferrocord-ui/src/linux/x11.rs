@@ -295,7 +295,7 @@ fn keysym(code: u8, state: u16) -> Option<Keysym> {
     with_keyboard(|server, k| {
         let row = code.checked_sub(server.first_keycode)? as usize * k.per;
         let row = k.keysyms.get(row..row + k.per)?;
-        pick_keysym(row, state)
+        pick_shortcut(row, state)
     })
     .flatten()
 }
@@ -329,6 +329,22 @@ fn pick_keysym(row: &[u32], state: u16) -> Option<Keysym> {
     Some(picked)
 }
 
+/// [`pick_keysym`], but with Ctrl a key of a layout without Latin letters is
+/// what it is in the other one: Ctrl+V is Ctrl+V in Russian too.
+fn pick_shortcut(row: &[u32], state: u16) -> Option<Keysym> {
+    let sym = pick_keysym(row, state)?;
+    let latin = |s: &Keysym| s.key_char().is_some_and(|c| c.is_ascii());
+    if state & CONTROL == 0 || sym.key_char().is_none() || latin(&sym) {
+        return Some(sym);
+    }
+    // The layout is in bits 13 and 14.
+    [state & !(3 << 13), state & !(3 << 13) | 1 << 13]
+        .into_iter()
+        .filter_map(|state| pick_keysym(row, state))
+        .find(latin)
+        .or(Some(sym))
+}
+
 fn modifiers(state: u16) -> Modifiers {
     let ctrl = state & CONTROL != 0;
     Modifiers {
@@ -352,6 +368,9 @@ fn editing_key(sym: Keysym, state: u16) -> Option<Key> {
         Keysym::End | Keysym::KP_End => Key::End,
         Keysym::Return | Keysym::KP_Enter => Key::Enter,
         Keysym::Escape => Key::Escape,
+        Keysym::Tab | Keysym::ISO_Left_Tab => Key::Tab,
+        // For a button reached with Tab; `key` types it too.
+        Keysym::space => Key::Space,
         Keysym::a | Keysym::A if ctrl => Key::A,
         Keysym::z | Keysym::Z if ctrl => Key::Z,
         _ => return None,
@@ -743,6 +762,9 @@ fn pointer_event(event: &mut Raw<'_>, input: &Input) -> bool {
                 fed = true;
             }
         }
+        if matches!(pointer, Pointer::Down(..)) {
+            w.gui.take_over();
+        }
         let over = visible && pointer.position().is_some_and(|(x, y)| w.gui.hit(x, y));
         let outcome = w.router.handle(over, pointer);
         if outcome.route == Route::Overlay {
@@ -864,8 +886,12 @@ fn take_key(code: u8, on: bool) -> bool {
 fn key(input: &Input) -> bool {
     let code = input.detail as u8;
     let state = input.state;
-    let typing =
-        window::visible() && window::with(input.window, |w| w.gui.typing()).unwrap_or(false);
+    let typing = window::visible()
+        && window::with(input.window, |w| {
+            w.gui.take_over();
+            w.gui.typing()
+        })
+        .unwrap_or(false);
     if input.kind == Kind::KeyRelease {
         let taken = take_key(code, false);
         if taken
@@ -896,9 +922,14 @@ fn key(input: &Input) -> bool {
     take_key(code, true);
     if let Some(key) = editing_key(sym, state) {
         feed(input.window, key_event(key, true, state));
-    } else if state & CONTROL == 0
-        && let Some(c) = sym.key_char().filter(|c| !c.is_control())
-    {
+        if key == Key::Space && state & CONTROL == 0 {
+            feed(input.window, Event::Text(" ".to_owned()));
+        }
+    } else if state & CONTROL != 0 {
+        if matches!(sym, Keysym::v | Keysym::V) {
+            crate::gui::paste();
+        }
+    } else if let Some(c) = sym.key_char().filter(|c| !c.is_control()) {
         feed(input.window, Event::Text(c.to_string()));
     }
     true
@@ -1028,6 +1059,16 @@ mod tests {
         let euro = [sym(Keysym::e), sym(Keysym::E), 0, 0, sym(Keysym::EuroSign)];
         assert_eq!(pick(&euro, ALT_GR), Keysym::EuroSign);
         assert!(pick_keysym(&[0, 0], 0).is_none());
+        // Shortcuts go by the Latin layout, whichever of the two that is.
+        let (v, em) = (
+            [Keysym::v, Keysym::V],
+            [Keysym::Cyrillic_em, Keysym::Cyrillic_EM],
+        );
+        for (row, russian) in [([v, em], 1 << 13), ([em, v], 0)] {
+            let row = row.concat().into_iter().map(sym).collect::<Vec<_>>();
+            assert_eq!(pick_shortcut(&row, russian), Some(Keysym::Cyrillic_em));
+            assert_eq!(pick_shortcut(&row, russian | CONTROL), Some(Keysym::v));
+        }
     }
 
     #[test]

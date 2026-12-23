@@ -40,7 +40,7 @@ This installs the proxy and its plugins, without the UI overlay.
 | **SilentTyping** | Others don't see when you're typing. With the UI overlay, a button in the message box shows whether it's on and switches it |
 | **NoReplyMention** | Replies don't ping the person you reply to |
 | **ClearURLs** | Strips tracking parameters (`utm_*`, `fbclid`, `si`, …) from links you send |
-| **TextReplace** | Replaces text in messages you send, by rules you set in the config |
+| **TextReplace** | Replaces text in messages you send, by rules you set in the [Ferrocord menu](#ui-overlay) or the config |
 | **MessageLogger** | Logs deleted and edited messages to a private file |
 | **ReviveDeleted** | Deleted messages stay visible with their text in red (needs MessageLogger; without the UI overlay they are marked `🗑️🔴 [DELETED]` instead). With the overlay you can clear one from its toolbar or right-click menu, or all of them from the Messages panel |
 | **EditHistory** | Edited messages show their earlier versions: with the UI overlay, in a window opened by a pencil next to "(edited)"; without it, as small text underneath (needs MessageLogger) |
@@ -83,7 +83,7 @@ ferrocord update
 
 This downloads the newest release for your system from GitHub, checks it against the SHA-256 GitHub lists, replaces Ferrocord's files and restarts the proxy. If anything goes wrong, the old version stays or is put back. Discord loses its connection for a moment. Afterwards, fully quit Discord and open it again to load the new overlay.
 
-Setup asks whether to check for a new version once a day. If there is one, the [Ferrocord menu](#ui-overlay) says so, or a notification does if you don't use the overlay. Nothing is downloaded until you run `ferrocord update`. If you installed Ferrocord before it had this question, the check is off. You can switch it in the Ferrocord menu, by running `ferrocord install` again, or with `check` under `[update]` in the [config](#configuration).
+Setup asks whether to check for a new version once a day. If there is one, the [Ferrocord menu](#ui-overlay) says so, or a notification does if the overlay is off or can't run. Nothing is downloaded until you run `ferrocord update`. If you installed Ferrocord before it had this question, the check is off. You can switch it in the Ferrocord menu, by running `ferrocord install` again, or with `check` under `[update]` in the [config](#configuration).
 
 - The SHA-256 comes from GitHub, like the download. It catches a damaged download, but not a release published by someone who took over the GitHub account.
 - v0.4.0 and older don't have this command. Quit Discord, run `ferrocord uninstall`, replace the files with the new version's and run `ferrocord install`. Your settings are kept.
@@ -153,7 +153,21 @@ enabled = true
 
 [update]
 check = true            # ask GitHub for a new version once a day; off if not set
+
+[quiet_hours]
+enabled = true          # off if not set
+from = "22:00"          # 24-hour time, by your PC's clock
+to = "08:00"            # earlier than `from`: the next morning
+
+[servers.123456789012345678]
+SilentTyping = false    # only in the server with this ID
 ```
+
+The [Ferrocord menu](#ui-overlay) can change most of these for you. It keeps your other settings when it saves, but not comments.
+
+**Per server:** SilentTyping, ClearURLs, NoReplyMention, TextReplace, MessageLogger, HideOthersTyping and KeywordLogger can be on or off in one server, whatever `[plugins]` says. A server without a setting of its own, and your DMs, follow `[plugins]`. The menu's Server page sets this for the server you're in. To do it by hand, turn on Developer Mode in Discord, then right-click the server and copy its ID.
+
+**Quiet hours:** Ferrocord shows no notifications of its own between these times. Keywords, removed friends and the rest are still logged, and keyword highlights still show. You won't be told afterwards what you missed, except about a new version, which waits until quiet hours are over. Discord's own notifications aren't affected.
 
 ### UI overlay
 
@@ -163,12 +177,12 @@ Discord still updates itself with the overlay on: Phoenix downloads updates whil
 
 The overlay adds:
 
-- **Ferrocord menu** (the Ferrocord logo in the title bar): plugin switches grouped by category with a search box, overlay switches, the switch for update checks and themes. It also tells you when an [update](#update) is available. Ctrl+Shift+F12 also opens it. While you type in the search box, Discord doesn't get your key presses; Escape or a click in Discord gives them back.
-- **Messages panel** (MessageLogger, channel header): deleted and edited messages for the open channel or all channels, plus a button that clears every deleted message kept on screen.
+- **Ferrocord menu** (the Ferrocord logo in the title bar): plugin switches grouped by category with a search box, overlay switches, the switch for update checks, [quiet hours](#configuration) and themes. **Settings** next to TextReplace, KeywordLogger and CustomIdle opens their rules, keywords and idle time. The Server page switches plugins for the server you're in. It also tells you when an [update](#update) is available. Ctrl+Shift+F12 also opens it. While you type in one of the overlay's text fields, Discord doesn't get your key presses; Escape or a click in Discord gives them back. A setting is saved when you leave its field; a new keyword or rule when you press Enter or click Add.
+- **Messages panel** (MessageLogger, channel header): deleted and edited messages for the open channel or all channels, since the proxy started, with a search box for their text and authors, plus a button that clears every deleted message kept on screen.
 - **Deleted messages** (ReviveDeleted): red text. A bin button next to the message toolbar and a "Clear deleted message" row in the right-click menu remove that message only.
 - **Edit history** (EditHistory): a pencil next to "(edited)" opens a scrollable window listing every known version.
 - **Keyword highlights** (KeywordLogger): gold text and a gold bar on messages that contain your keywords.
-- **SilentTyping switch**: a speech-bubble button inside the message box, crossed out while your typing is hidden. A change takes up to two seconds to apply.
+- **SilentTyping switch**: a speech-bubble button inside the message box, crossed out while your typing is hidden. In a server with its own SilentTyping setting it switches that one, elsewhere the one for everywhere. A change takes up to two seconds to apply.
 - **Member counts**: online, total and in-voice members in a row above the member list, which moves down to make room. Hover the row for the full numbers.
 - **Call timer** (CallTimer): by the call's status above your user panel.
 - **Character counter** (CharacterCounter): above the right end of the message box, once you type.
@@ -236,7 +250,7 @@ Install wraps Discord's menu entry, and its "open at login" entry if there is on
 - The overlay runs Discord on X11. On a Wayland desktop that means XWayland, where Discord can look blurry at fractional scaling. Turn the overlay off to have Discord on Wayland.
 - The overlay needs Vulkan. If Discord falls back to OpenGL, it runs without the overlay.
 - AlwaysTrust needs Discord in English.
-- Accents typed with dead keys or an input method don't reach the overlay's search box.
+- Accents typed with dead keys or an input method don't reach the overlay's text fields. Ctrl+V works.
 - If something goes wrong, the overlay's log is `~/.config/ferrocord/ui.log`.
 - Notifications need `notify-send`, and clicking one doesn't open the message.
 - A browser that Discord starts by opening a link inherits its proxy setting, so discord.com can show a certificate warning there. Open the browser yourself first to avoid it.

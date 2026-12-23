@@ -158,6 +158,42 @@ pub fn plugin_enabled(name: &str, listed: Option<bool>) -> bool {
     listed.unwrap_or_else(|| !OPT_IN.contains(&name))
 }
 
+/// Plugins that can be switched for one server (`[servers.<id>]`), in menu
+/// order. The proxy asks about the server only for `on_request`,
+/// `on_request_body` and `on_gateway_event`, so a plugin with other hooks
+/// needs more than a line here.
+pub const PER_SERVER: &[&str] = &[
+    "SilentTyping",
+    "ClearURLs",
+    "NoReplyMention",
+    "TextReplace",
+    "MessageLogger",
+    "HideOthersTyping",
+    "KeywordLogger",
+];
+
+/// [`plugin_enabled`] in a server, from what the config says about the plugin
+/// there and everywhere.
+pub fn plugin_enabled_in(name: &str, listed: Option<bool>, in_server: Option<bool>) -> bool {
+    let own = in_server.filter(|_| PER_SERVER.contains(&name));
+    plugin_enabled(name, own.or(listed))
+}
+
+/// Quiet hours for someone who turns them on without saying when.
+pub const QUIET_FROM: &str = "22:00";
+pub const QUIET_TO: &str = "08:00";
+
+/// A time of day such as `22:00`, `7:30` or `22`, in minutes since midnight.
+pub fn parse_time(text: &str) -> Option<u16> {
+    let (hours, minutes) = text.trim().split_once(':').unwrap_or((text.trim(), "00"));
+    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    if !matches!(hours.len(), 1 | 2) || minutes.len() != 2 || !digits(hours) || !digits(minutes) {
+        return None;
+    }
+    let (hours, minutes): (u16, u16) = (hours.parse().ok()?, minutes.parse().ok()?);
+    (hours < 24 && minutes < 60).then_some(hours * 60 + minutes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -178,6 +214,30 @@ mod tests {
         // Every word has to match, in any order.
         assert_eq!(found(" others  silent "), ["SilentTyping"]);
         assert!(found("silent nonsense").is_empty());
+    }
+
+    #[test]
+    fn a_server_overrides_only_plugins_that_work_per_server() {
+        assert!(!plugin_enabled_in("SilentTyping", Some(true), Some(false)));
+        assert!(plugin_enabled_in("SilentTyping", Some(false), Some(true)));
+        assert!(!plugin_enabled_in("SilentTyping", Some(false), None));
+        assert!(plugin_enabled_in("NoTrack", None, Some(false)));
+        let known = found("");
+        assert!(PER_SERVER.iter().all(|name| known.contains(name)));
+    }
+
+    #[test]
+    fn times_of_day_are_read() {
+        assert_eq!(parse_time("22:00"), Some(22 * 60));
+        assert_eq!(parse_time(" 7:30 "), Some(7 * 60 + 30));
+        assert_eq!(parse_time("8"), Some(8 * 60));
+        assert_eq!(parse_time("00:00"), Some(0));
+        for bad in [
+            "", ":", "24:00", "12:60", "7:5", "+7:30", "7pm", "123", "é:00",
+        ] {
+            assert_eq!(parse_time(bad), None, "{bad}");
+        }
+        assert!(parse_time(QUIET_FROM).is_some() && parse_time(QUIET_TO).is_some());
     }
 
     #[test]

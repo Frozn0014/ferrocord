@@ -23,6 +23,27 @@ pub fn call_time(seconds: u64, human: bool) -> String {
     }
 }
 
+/// Characters typed as UTF-16, which Windows sends one unit at a time: an
+/// emoji comes in two halves.
+#[derive(Default)]
+pub struct Units(Option<u16>);
+
+impl Units {
+    /// The character `unit` completes, if it does. A half without its other
+    /// half is dropped.
+    pub fn push(&mut self, unit: u16) -> Option<char> {
+        let units = self.0.take().into_iter().chain([unit]);
+        match char::decode_utf16(units).last()? {
+            Ok(c) => Some(c),
+            Err(half) => {
+                let half = half.unpaired_surrogate();
+                self.0 = (0xd800..0xdc00).contains(&half).then_some(half);
+                None
+            }
+        }
+    }
+}
+
 /// The most characters a message may have.
 pub fn message_limit(nitro: bool) -> usize {
     if nitro { 4000 } else { 2000 }
@@ -59,6 +80,23 @@ pub fn fill(count: usize, limit: usize) -> Fill {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn emojis_are_put_together_from_halves() {
+        let typed = |units: &[u16]| {
+            let mut typing = Units::default();
+            units
+                .iter()
+                .filter_map(|&u| typing.push(u))
+                .collect::<String>()
+        };
+        let text = "a🦀é";
+        assert_eq!(typed(&text.encode_utf16().collect::<Vec<_>>()), text);
+        // Halves on their own: the first, the first twice, the second.
+        assert_eq!(typed(&[0xd83e, 0x61]), "a");
+        assert_eq!(typed(&[0xd83e, 0xd83e, 0xdd80]), "🦀");
+        assert_eq!(typed(&[0xdd80, 0x61]), "a");
+    }
 
     #[test]
     fn call_times_read_both_ways() {
